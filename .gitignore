@@ -1,0 +1,10 @@
+node_modules/
+.env
+.tmp/
+.npm-cache/
+.electron-cache/
+.omnihub-data/
+dist/
+android/app/build/
+android/.gradle/
+server/data.json

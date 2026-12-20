@@ -1,0 +1,1015 @@
+const express = require('express');
+const http = require('http');
+const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { Server } = require('socket.io');
+
+const PORT = process.env.PORT || 3001;
+const DATA_FILE = path.join(__dirname, 'data.json');
+const ENV_FILE = path.join(__dirname, '..', '.env');
+
+// Load .env automatically so end-users don't need to enter API keys
+function loadEnvFile() {
+  try {
+    if (!fs.existsSync(ENV_FILE)) return;
+    const lines = fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
+      const idx = trimmed.indexOf('=');
+      const key = trimmed.slice(0, idx).trim();
+      const val = trimmed.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
+      if (key && val && !process.env[key]) {
+        process.env[key] = val;
+      }
+    }
+  } catch (err) {
+    console.error('Failed to load .env:', err.message);
+  }
+}
+loadEnvFile();
+
+// Simple per-IP rate limiter to protect server-side API keys
+const rateBuckets = new Map();
+function checkRateLimit(ip, maxReq = 25, windowMs = 60_000) {
+  const now = Date.now();
+  const entry = rateBuckets.get(ip);
+  if (!entry || now > entry.resetAt) {
+    rateBuckets.set(ip, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxReq) return false;
+  entry.count += 1;
+  return true;
+}
+
+const defaultData = {
+  secret: crypto.randomBytes(32).toString('hex'),
+  users: [],
+  rooms: ['chung', 'game', 'youtube'],
+  friends: {},
+  friendRequests: [],
+  groups: [],
+  follows: {},
+  posts: [
+    {
+      id: 'post-1',
+      author: 'OmniHub Bot',
+      avatar: '🤖',
+      badges: ['Google Verified'],
+      content: 'Chào mừng bạn đến với OmniHub v2! Đã nâng cấp: Tạo tài khoản & liên kết Google/Discord/Game ID, tìm kiếm YouTube qua Google API, Mini-player nổi, Voice có chia sẻ màn hình và Profile Auto Click.',
+      createdAt: new Date().toISOString(),
+      likes: 3,
+      likedBy: [],
+      comments: [
+        {
+          id: 'c-1',
+          author: 'Admin',
+          text: 'Hãy bấm vào nút "Tài khoản & Liên kết" ở góc dưới bên trái để đăng ký và liên kết Google nhé!',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    },
+  ],
+  messages: {
+    chung: [
+      {
+        id: 'm-1',
+        room: 'chung',
+        sender: 'Hệ thống',
+        text: 'Kênh #chung đã sẵn sàng. Bạn có thể tạo thêm phòng chat mới ở cột bên trái!',
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    game: [
+      {
+        id: 'm-2',
+        room: 'game',
+        sender: 'Hệ thống',
+        text: 'Kênh #game — chia sẻ cấu hình Auto Click & treo game tại đây.',
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  },
+};
+
+function loadData() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      return {
+        secret: parsed.secret || defaultData.secret,
+        users: parsed.users || [],
+        rooms: parsed.rooms || defaultData.rooms,
+        friends: parsed.friends || {},
+        friendRequests: parsed.friendRequests || [],
+        groups: parsed.groups || [],
+        follows: parsed.follows || {},
+        posts: parsed.posts || defaultData.posts,
+        messages: parsed.messages || defaultData.messages,
+      };
+    }
+  } catch (err) {
+    console.error('Failed to load data.json:', err.message);
+  }
+  return JSON.parse(JSON.stringify(defaultData));
+}
+
+function saveData(data) {
+  try {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Failed to save data.json:', err.message);
+  }
+}
+
+const store = loadData();
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verifyPassword(password, stored) {
+  const [salt, hash] = (stored || '').split(':');
+  if (!salt || !hash) return false;
+  const check = crypto.scryptSync(password, salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(check, 'hex'));
+}
+
+function signToken(userId) {
+  const payload = Buffer.from(JSON.stringify({ userId, iat: Date.now() })).toString('base64url');
+  const sig = crypto.createHmac('sha256', store.secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', store.secret).update(payload).digest('base64url');
+  if (sig !== expected) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    username: u.username,
+    email: u.email,
+    avatar: u.avatar,
+    createdAt: u.createdAt,
+    linkedAccounts: u.linkedAccounts || {},
+  };
+}
+
+function getAuthUser(req) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  const decoded = verifyToken(token);
+  if (!decoded) return null;
+  return store.users.find((u) => u.id === decoded.userId) || null;
+}
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '5mb' }));
+app.use(express.static(path.join(__dirname, '..', 'dist')));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, time: new Date().toISOString() });
+});
+
+function maskKey(k) {
+  if (!k || k.length < 8) return '';
+  return `${k.slice(0, 5)}...${k.slice(-3)}`;
+}
+
+app.get('/api/config/public', (_req, res) => {
+  const gKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+  res.json({
+    aiReady: Boolean(gKey || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
+    youtubeReady: Boolean(gKey),
+    googleKeyMasked: maskKey(gKey),
+    rateLimitPerMin: 25,
+  });
+});
+
+app.post('/api/config/keys', (req, res) => {
+  const { googleApiKey, openaiApiKey, groqApiKey } = req.body || {};
+  if (typeof googleApiKey === 'string' && googleApiKey.trim()) {
+    process.env.GEMINI_API_KEY = googleApiKey.trim();
+    process.env.GOOGLE_API_KEY = googleApiKey.trim();
+  }
+  if (typeof openaiApiKey === 'string' && openaiApiKey.trim()) {
+    process.env.OPENAI_API_KEY = openaiApiKey.trim();
+  }
+  if (typeof groqApiKey === 'string' && groqApiKey.trim()) {
+    process.env.GROQ_API_KEY = groqApiKey.trim();
+  }
+  const envContent = [
+    '# Lưu tự động bởi OmniHub — giữ nguyên khi cập nhật ứng dụng',
+    `GEMINI_API_KEY=${process.env.GEMINI_API_KEY || ''}`,
+    `GOOGLE_API_KEY=${process.env.GOOGLE_API_KEY || ''}`,
+    `OPENAI_API_KEY=${process.env.OPENAI_API_KEY || ''}`,
+    `GROQ_API_KEY=${process.env.GROQ_API_KEY || ''}`,
+    '',
+  ].join('\n');
+  try {
+    fs.writeFileSync(ENV_FILE, envContent, 'utf8');
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+  res.json({
+    ok: true,
+    aiReady: Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
+    googleKeyMasked: maskKey(process.env.GEMINI_API_KEY || ''),
+  });
+});
+
+// Auth & Account Linking
+app.post('/api/auth/register', (req, res) => {
+  const { username, email, password, avatar } = req.body || {};
+  if (!username?.trim() || !password || password.length < 4) {
+    return res.status(400).json({ error: 'Tên tài khoản và mật khẩu (>= 4 ký tự) là bắt buộc.' });
+  }
+  const cleanName = username.trim();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  const exists = store.users.find(
+    (u) => u.username.toLowerCase() === cleanName.toLowerCase() || (cleanEmail && u.email === cleanEmail)
+  );
+  if (exists) {
+    return res.status(409).json({ error: 'Tên tài khoản hoặc email đã tồn tại.' });
+  }
+  const newUser = {
+    id: `u-${Date.now()}`,
+    username: cleanName,
+    email: cleanEmail,
+    passwordHash: hashPassword(password),
+    avatar: avatar || '😎',
+    createdAt: new Date().toISOString(),
+    linkedAccounts: {},
+  };
+  store.users.push(newUser);
+  saveData(store);
+  res.status(201).json({ token: signToken(newUser.id), user: sanitizeUser(newUser) });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { identifier, password } = req.body || {};
+  const idLower = (identifier || '').trim().toLowerCase();
+  const user = store.users.find(
+    (u) => u.username.toLowerCase() === idLower || (u.email && u.email.toLowerCase() === idLower)
+  );
+  if (!user || !verifyPassword(password || '', user.passwordHash)) {
+    return res.status(401).json({ error: 'Sai tên tài khoản/email hoặc mật khẩu.' });
+  }
+  res.json({ token: signToken(user.id), user: sanitizeUser(user) });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Chưa đăng nhập.' });
+  res.json({ user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/link', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để liên kết tài khoản.' });
+  const { provider, value } = req.body || {};
+  if (!['google', 'youtube', 'discord', 'gameId'].includes(provider)) {
+    return res.status(400).json({ error: 'Nhà cung cấp liên kết không hợp lệ.' });
+  }
+  if (!user.linkedAccounts) user.linkedAccounts = {};
+  if (!value || (typeof value === 'string' && !value.trim())) {
+    delete user.linkedAccounts[provider];
+  } else {
+    user.linkedAccounts[provider] = value;
+  }
+  saveData(store);
+  res.json({ user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/avatar', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để đổi ảnh đại diện.' });
+  const { avatar } = req.body || {};
+  if (!avatar || typeof avatar !== 'string') {
+    return res.status(400).json({ error: 'Dữ liệu ảnh không hợp lệ.' });
+  }
+  user.avatar = avatar;
+  saveData(store);
+  res.json({ user: sanitizeUser(user) });
+});
+
+// Phone OTP Login (dev/demo OTP included when SMS gateway isn't configured)
+const phoneOtps = new Map();
+app.post('/api/auth/phone/send-otp', (req, res) => {
+  const phone = (req.body?.phone || '').replace(/\s+/g, '').trim();
+  if (!phone || phone.length < 8) {
+    return res.status(400).json({ error: 'Số điện thoại không hợp lệ.' });
+  }
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  phoneOtps.set(phone, { code, expiresAt: Date.now() + 5 * 60_000 });
+  res.json({ ok: true, demoOtp: code, message: `Đã gửi mã OTP tới ${phone}` });
+});
+
+app.post('/api/auth/phone/verify', (req, res) => {
+  const phone = (req.body?.phone || '').replace(/\s+/g, '').trim();
+  const otp = (req.body?.otp || '').trim();
+  const record = phoneOtps.get(phone);
+  if (!record || Date.now() > record.expiresAt || record.code !== otp) {
+    return res.status(401).json({ error: 'Mã OTP không đúng hoặc đã hết hạn.' });
+  }
+  phoneOtps.delete(phone);
+  let user = store.users.find((u) => u.linkedAccounts?.phone === phone);
+  if (!user) {
+    user = {
+      id: `u-${Date.now()}`,
+      username: `User_${phone.slice(-4)}`,
+      email: '',
+      passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      avatar: '📱',
+      createdAt: new Date().toISOString(),
+      linkedAccounts: { phone },
+    };
+    store.users.push(user);
+    saveData(store);
+  }
+  res.json({ token: signToken(user.id), user: sanitizeUser(user) });
+});
+
+// Social OAuth Login (Google & Facebook)
+app.post('/api/auth/oauth', (req, res) => {
+  const { provider, email, name } = req.body || {};
+  if (!['google', 'facebook'].includes(provider)) {
+    return res.status(400).json({ error: 'Nhà cung cấp không hợp lệ.' });
+  }
+  const cleanEmail = (email || `${provider}_${Date.now()}@omnihub.local`).trim().toLowerCase();
+  const cleanName = (name || cleanEmail.split('@')[0]).trim();
+  let user = store.users.find(
+    (u) =>
+      u.linkedAccounts?.[provider]?.email === cleanEmail ||
+      (cleanEmail && u.email === cleanEmail)
+  );
+  if (!user) {
+    user = {
+      id: `u-${Date.now()}`,
+      username: cleanName,
+      email: cleanEmail,
+      passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      avatar: provider === 'google' ? '🌐' : '📘',
+      createdAt: new Date().toISOString(),
+      linkedAccounts: {
+        [provider]: { email: cleanEmail, name: cleanName, linkedAt: new Date().toISOString() },
+      },
+    };
+    store.users.push(user);
+    saveData(store);
+  }
+  res.json({ token: signToken(user.id), user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/google-verify', async (req, res) => {
+  const { idToken } = req.body || {};
+  if (!idToken) return res.status(400).json({ error: 'Thiếu Google ID Token.' });
+  try {
+    const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+    const info = await resp.json();
+    if (!resp.ok || !info.email) {
+      return res.status(401).json({ error: 'Google Token không hợp lệ.' });
+    }
+    const authUser = getAuthUser(req);
+    if (authUser) {
+      authUser.linkedAccounts = authUser.linkedAccounts || {};
+      authUser.linkedAccounts.google = {
+        email: info.email,
+        name: info.name || info.email,
+        picture: info.picture,
+        linkedAt: new Date().toISOString(),
+      };
+      saveData(store);
+      return res.json({ token: signToken(authUser.id), user: sanitizeUser(authUser) });
+    }
+    let user = store.users.find((u) => u.linkedAccounts?.google?.email === info.email || u.email === info.email);
+    if (!user) {
+      user = {
+        id: `u-${Date.now()}`,
+        username: info.name || info.email.split('@')[0],
+        email: info.email,
+        passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+        avatar: '🌐',
+        createdAt: new Date().toISOString(),
+        linkedAccounts: {
+          google: { email: info.email, name: info.name || info.email, linkedAt: new Date().toISOString() },
+        },
+      };
+      store.users.push(user);
+      saveData(store);
+    }
+    res.json({ token: signToken(user.id), user: sanitizeUser(user) });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Lỗi xác thực Google.' });
+  }
+});
+
+// Rooms API
+app.get('/api/rooms', (_req, res) => {
+  res.json(store.rooms);
+});
+
+app.post('/api/rooms', (req, res) => {
+  const name = (req.body?.name || '').trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
+  if (!name) return res.status(400).json({ error: 'Tên phòng không hợp lệ.' });
+  if (!store.rooms.includes(name)) {
+    store.rooms.push(name);
+    store.messages[name] = store.messages[name] || [];
+    saveData(store);
+    io.emit('rooms-updated', store.rooms);
+  }
+  res.json(store.rooms);
+});
+
+// Posts / Feed API
+app.get('/api/posts', (_req, res) => {
+  res.json(store.posts);
+});
+
+app.post('/api/posts', (req, res) => {
+  const { author, avatar, content, imageUrl, badges } = req.body || {};
+  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim())) {
+    return res.status(400).json({ error: 'Vui lòng nhập nội dung hoặc chọn ảnh để đăng bài.' });
+  }
+  const newPost = {
+    id: `post-${Date.now()}`,
+    author: (author || 'Người dùng').trim(),
+    avatar: avatar || '😎',
+    badges: Array.isArray(badges) ? badges : [],
+    content: (content || '').trim(),
+    imageUrl: imageUrl ? imageUrl.trim() : '',
+    createdAt: new Date().toISOString(),
+    likes: 0,
+    likedBy: [],
+    reactions: {},
+    comments: [],
+  };
+  store.posts.unshift(newPost);
+  saveData(store);
+  io.emit('new-post', newPost);
+  res.status(201).json(newPost);
+});
+
+app.delete('/api/posts/:id', (req, res) => {
+  const idx = store.posts.findIndex((p) => p.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+  store.posts.splice(idx, 1);
+  saveData(store);
+  io.emit('post-deleted', req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/posts/:id/like', (req, res) => {
+  const { username, reaction = '👍' } = req.body || {};
+  const post = store.posts.find((p) => p.id === req.params.id);
+  if (!post) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+  const user = username || 'Người dùng';
+  if (!post.reactions) post.reactions = {};
+  if (post.reactions[user] === reaction) {
+    delete post.reactions[user];
+  } else {
+    post.reactions[user] = reaction;
+  }
+  post.likedBy = Object.keys(post.reactions);
+  post.likes = post.likedBy.length;
+  saveData(store);
+  io.emit('post-updated', post);
+  res.json(post);
+});
+
+// Follow / Unfollow APIs
+app.get('/api/follows', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  const following = username ? store.follows[username] || [] : [];
+  const followersCount = {};
+  for (const list of Object.values(store.follows)) {
+    for (const target of list) {
+      followersCount[target] = (followersCount[target] || 0) + 1;
+    }
+  }
+  res.json({ following, followersCount });
+});
+
+app.post('/api/follows/toggle', (req, res) => {
+  const { follower, target } = req.body || {};
+  if (!follower || !target || follower === target) {
+    return res.status(400).json({ error: 'Không thể tự theo dõi chính mình.' });
+  }
+  const current = store.follows[follower] || [];
+  const idx = current.indexOf(target);
+  if (idx >= 0) current.splice(idx, 1);
+  else current.push(target);
+  store.follows[follower] = current;
+  saveData(store);
+  io.emit('follows-updated');
+  res.json({ ok: true, following: current });
+});
+
+app.post('/api/posts/:id/comment', (req, res) => {
+  const { author, text } = req.body || {};
+  const post = store.posts.find((p) => p.id === req.params.id);
+  if (!post) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+  if (!text || !text.trim()) return res.status(400).json({ error: 'Bình luận không được trống.' });
+  post.comments.push({
+    id: `c-${Date.now()}`,
+    author: (author || 'Người dùng').trim(),
+    text: text.trim(),
+    createdAt: new Date().toISOString(),
+  });
+  saveData(store);
+  io.emit('post-updated', post);
+  res.json(post);
+});
+
+// Google APIs: Test Gemini Key + YouTube Data API v3 Search
+app.post('/api/google/test', async (req, res) => {
+  const key = (req.body?.apiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!key) return res.status(400).json({ ok: false, error: 'Chưa nhập Google/Gemini API Key.' });
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(key)}`;
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Trả lời ngắn: OK' }] }] }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) return res.status(resp.status).json({ ok: false, error: data?.error?.message || 'API Key không hợp lệ.' });
+    res.json({ ok: true, message: 'Kết nối Google Gemini API thành công!' });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Keyless + API YouTube Search (works even without Google API Key!)
+function extractYouTubeFromHtml(html) {
+  const results = [];
+  const marker = 'var ytInitialData = ';
+  const start = html.indexOf(marker);
+  if (start < 0) return results;
+  const end = html.indexOf(';</script>', start);
+  if (end < 0) return results;
+  try {
+    const data = JSON.parse(html.slice(start + marker.length, end));
+    const sections =
+      data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+    for (const sec of sections) {
+      const items = sec?.itemSectionRenderer?.contents || [];
+      for (const item of items) {
+        const vr = item.videoRenderer;
+        if (!vr?.videoId) continue;
+        results.push({
+          id: vr.videoId,
+          title: vr.title?.runs?.map((r) => r.text).join('') || 'Video YouTube',
+          channel: vr.ownerText?.runs?.[0]?.text || 'YouTube',
+          thumbnail:
+            vr.thumbnail?.thumbnails?.[vr.thumbnail.thumbnails.length - 1]?.url ||
+            `https://i.ytimg.com/vi/${vr.videoId}/hqdefault.jpg`,
+        });
+        if (results.length >= 12) return results;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  return results;
+}
+
+app.get('/api/youtube/search', async (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkRateLimit(`yt:${ip}`, 25, 60_000)) {
+    return res.status(429).json({ error: 'Bạn tìm kiếm quá nhanh, vui lòng đợi 1 phút.' });
+  }
+  const q = (req.query.q || 'nhac chill gaming').toString().trim();
+  const key = (req.query.key || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || '').toString().trim();
+
+  if (key) {
+    try {
+      const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12&q=${encodeURIComponent(q)}&key=${encodeURIComponent(key)}`;
+      const resp = await fetch(url);
+      const data = await resp.json();
+      if (resp.ok && Array.isArray(data.items)) {
+        const items = data.items.map((it) => ({
+          id: it.id?.videoId,
+          title: it.snippet?.title,
+          channel: it.snippet?.channelTitle,
+          thumbnail: it.snippet?.thumbnails?.medium?.url || it.snippet?.thumbnails?.default?.url,
+        }));
+        return res.json({ items, source: 'google-api' });
+      }
+    } catch {
+      // fall back to keyless search
+    }
+  }
+
+  try {
+    const resp = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.8',
+      },
+    });
+    const html = await resp.text();
+    const items = extractYouTubeFromHtml(html);
+    if (items.length > 0) {
+      return res.json({ items, source: 'youtube-public' });
+    }
+  } catch {
+    // fallback below
+  }
+
+  res.json({
+    source: 'fallback',
+    items: [
+      { id: 'jfKfPfyJRdk', title: 'lofi hip hop radio 📚 beats to relax/study to', channel: 'Lofi Girl', thumbnail: 'https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg' },
+      { id: '5qap5aO4i9A', title: 'Chill Gaming Music Mix', channel: 'Lofi Channel', thumbnail: 'https://i.ytimg.com/vi/5qap5aO4i9A/hqdefault.jpg' },
+      { id: 'eKFTSSKCzWA', title: 'Nature Sounds for Relaxing', channel: 'Relaxing Sounds', thumbnail: 'https://i.ytimg.com/vi/eKFTSSKCzWA/hqdefault.jpg' },
+    ],
+  });
+});
+
+// Public OmniHub REST APIs
+app.get('/api/stats', (_req, res) => {
+  res.json({
+    ok: true,
+    uptimeSec: Math.round(process.uptime()),
+    onlineCount: onlineUsers.size,
+    registeredUsers: store.users.length,
+    roomsCount: store.rooms.length,
+    postsCount: store.posts.length,
+  });
+});
+
+app.get('/api/users', (_req, res) => {
+  res.json(store.users.map(sanitizeUser));
+});
+
+app.get('/api/messages/:room', (req, res) => {
+  res.json(store.messages[req.params.room] || []);
+});
+
+app.post('/api/messages/:room', (req, res) => {
+  const room = req.params.room;
+  const { sender = 'API Bot', text } = req.body || {};
+  if (!text || !text.trim()) return res.status(400).json({ error: 'Thiếu nội dung tin nhắn (text).' });
+  if (!store.messages[room]) store.messages[room] = [];
+  const msg = {
+    id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    room,
+    sender,
+    text: text.trim(),
+    createdAt: new Date().toISOString(),
+  };
+  store.messages[room].push(msg);
+  saveData(store);
+  io.to(`chat:${room}`).emit('new-message', msg);
+  res.status(201).json(msg);
+});
+
+// Friends & Group Chat APIs
+app.get('/api/friends', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  if (!username) return res.json({ friends: [], incoming: [], outgoing: [] });
+  const friends = store.friends[username] || [];
+  const incoming = store.friendRequests.filter((r) => r.to === username);
+  const outgoing = store.friendRequests.filter((r) => r.from === username);
+  res.json({ friends, incoming, outgoing });
+});
+
+app.post('/api/friends/request', (req, res) => {
+  const { from, to } = req.body || {};
+  if (!from || !to || from === to) {
+    return res.status(400).json({ error: 'Tên người dùng không hợp lệ.' });
+  }
+  const alreadyFriends = (store.friends[from] || []).includes(to);
+  if (alreadyFriends) return res.status(409).json({ error: 'Hai bạn đã là bạn bè.' });
+  const exists = store.friendRequests.find(
+    (r) => (r.from === from && r.to === to) || (r.from === to && r.to === from)
+  );
+  if (exists) return res.status(409).json({ error: 'Đã có lời mời kết bạn đang chờ.' });
+
+  const reqObj = { id: `fr-${Date.now()}`, from, to, createdAt: new Date().toISOString() };
+  store.friendRequests.push(reqObj);
+  saveData(store);
+  io.emit('friends-updated');
+  res.status(201).json(reqObj);
+});
+
+app.post('/api/friends/respond', (req, res) => {
+  const { requestId, accept } = req.body || {};
+  const idx = store.friendRequests.findIndex((r) => r.id === requestId);
+  if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy lời mời kết bạn.' });
+  const [reqObj] = store.friendRequests.splice(idx, 1);
+  if (accept) {
+    store.friends[reqObj.from] = Array.from(new Set([...(store.friends[reqObj.from] || []), reqObj.to]));
+    store.friends[reqObj.to] = Array.from(new Set([...(store.friends[reqObj.to] || []), reqObj.from]));
+  }
+  saveData(store);
+  io.emit('friends-updated');
+  res.json({ ok: true });
+});
+
+app.get('/api/groups', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  const list = username
+    ? store.groups.filter((g) => g.members.includes(username) || g.createdBy === username)
+    : store.groups;
+  res.json(list);
+});
+
+app.post('/api/groups', (req, res) => {
+  const { name, members = [], createdBy } = req.body || {};
+  if (!name || !name.trim()) return res.status(400).json({ error: 'Tên nhóm chat không được trống.' });
+  const uniqueMembers = Array.from(new Set([createdBy, ...members].filter(Boolean)));
+  const group = {
+    id: `grp-${Date.now()}`,
+    name: name.trim(),
+    members: uniqueMembers,
+    createdBy: createdBy || 'Ẩn danh',
+    createdAt: new Date().toISOString(),
+  };
+  store.groups.push(group);
+  store.messages[group.id] = [
+    {
+      id: `m-${Date.now()}`,
+      room: group.id,
+      sender: 'Hệ thống',
+      text: `Nhóm "${group.name}" đã được tạo (${uniqueMembers.join(', ')}).`,
+      createdAt: new Date().toISOString(),
+    },
+  ];
+  saveData(store);
+  io.emit('groups-updated');
+  res.status(201).json(group);
+});
+
+// External Webhook Integrations (Discord & Telegram)
+app.post('/api/integrations/discord', async (req, res) => {
+  const { webhookUrl, content, username = 'OmniHub Bot' } = req.body || {};
+  if (!webhookUrl || !content) return res.status(400).json({ error: 'Thiếu Discord Webhook URL hoặc nội dung.' });
+  try {
+    const resp = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, content }),
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      return res.status(resp.status).json({ error: txt || 'Discord Webhook lỗi.' });
+    }
+    res.json({ ok: true, message: 'Đã gửi sang Discord thành công!' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/integrations/telegram', async (req, res) => {
+  const { botToken, chatId, text } = req.body || {};
+  if (!botToken || !chatId || !text) {
+    return res.status(400).json({ error: 'Thiếu Telegram Bot Token, Chat ID hoặc nội dung.' });
+  }
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      return res.status(resp.status).json({ error: data.description || 'Telegram API lỗi.' });
+    }
+    res.json({ ok: true, message: 'Đã gửi sang Telegram thành công!' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Multi-Provider AI Chat API (Google Gemini, OpenAI, Groq, Ollama/Custom)
+app.post('/api/ai/chat', async (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkRateLimit(`ai:${ip}`, 25, 60_000)) {
+    return res.status(429).json({ error: 'Bạn gửi quá nhiều câu hỏi liên tiếp, vui lòng đợi 1 phút.' });
+  }
+  const {
+    provider = 'google',
+    messages = [],
+    apiKey,
+    model = 'gemini-3.5-flash-lite',
+    baseUrl,
+    systemPrompt,
+  } = req.body || {};
+
+  const resolvedGoogleModel = model === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : model;
+
+  const sysText =
+    systemPrompt ||
+    'Bạn là trợ lý AI thông minh, thân thiện trong ứng dụng OmniHub. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.';
+  const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+
+  if (provider === 'google') {
+    const key = (apiKey || process.env.GEMINI_API_KEY || '').trim();
+    if (!key) {
+      return res.json({
+        mode: 'demo',
+        reply:
+          `[Chế độ Demo — chưa có Google Gemini API Key]\n\nBạn vừa hỏi: "${lastUserMsg}"\n\n` +
+          `Mở "API Hub & Cài đặt" ở góc dưới bên trái để dán Google Gemini API Key, OpenAI Key, Groq Key, hoặc dùng Ollama Local.`,
+      });
+    }
+    try {
+      const contents = messages.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      }));
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        resolvedGoogleModel
+      )}:generateContent?key=${encodeURIComponent(key)}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: sysText }] },
+          contents,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        return res.status(response.status).json({ error: data?.error?.message || 'Lỗi khi gọi Gemini API.' });
+      }
+      const reply = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || 'Không nhận được phản hồi.';
+      return res.json({ mode: 'live', reply });
+    } catch (err) {
+      return res.status(500).json({ error: err.message || 'Lỗi kết nối Gemini.' });
+    }
+  }
+
+  // OpenAI / Groq / Ollama (OpenAI-compatible)
+  const providerEndpoints = {
+    openai: 'https://api.openai.com/v1/chat/completions',
+    groq: 'https://api.groq.com/openai/v1/chat/completions',
+    ollama: 'http://localhost:11434/v1/chat/completions',
+  };
+  const endpoint = (baseUrl || providerEndpoints[provider] || providerEndpoints.openai).trim();
+  const key = (apiKey || '').trim();
+
+  if (provider !== 'ollama' && !key) {
+    return res.status(400).json({ error: `Chưa nhập API Key cho ${provider.toUpperCase()} trong API Hub.` });
+  }
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (key) headers.Authorization = `Bearer ${key}`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'system', content: sysText }, ...messages],
+      }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      return res.status(response.status).json({ error: data?.error?.message || `Lỗi ${provider} API.` });
+    }
+    const reply = data?.choices?.[0]?.message?.content || 'Không nhận được phản hồi.';
+    res.json({ mode: 'live', reply });
+  } catch (err) {
+    res.status(500).json({ error: err.message || `Không kết nối được tới ${provider}.` });
+  }
+});
+
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+const onlineUsers = new Map();
+const voiceRooms = new Map();
+
+function broadcastOnlineUsers() {
+  io.emit('online-users', Array.from(onlineUsers.values()));
+}
+
+function broadcastVoiceRooms() {
+  const summary = {};
+  for (const [roomId, members] of voiceRooms.entries()) {
+    summary[roomId] = Array.from(members.values());
+  }
+  io.emit('voice-rooms-state', summary);
+}
+
+io.on('connection', (socket) => {
+  socket.on('register-user', ({ username, avatar, linkedAccounts }) => {
+    onlineUsers.set(socket.id, {
+      socketId: socket.id,
+      username: username || `User-${socket.id.slice(0, 4)}`,
+      avatar: avatar || '😎',
+      linkedAccounts: linkedAccounts || {},
+    });
+    broadcastOnlineUsers();
+    broadcastVoiceRooms();
+  });
+
+  socket.on('join-room', ({ room }) => {
+    socket.join(`chat:${room}`);
+    socket.emit('room-history', { room, messages: store.messages[room] || [] });
+  });
+
+  socket.on('chat-typing', ({ room, username }) => {
+    socket.to(`chat:${room}`).emit('chat-typing', { room, username });
+  });
+
+  socket.on('send-message', ({ room, sender, text }) => {
+    if (!text || !text.trim()) return;
+    if (!store.messages[room]) store.messages[room] = [];
+    const msg = {
+      id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      room,
+      sender: sender || 'Ẩn danh',
+      text: text.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    store.messages[room].push(msg);
+    if (store.messages[room].length > 200) store.messages[room] = store.messages[room].slice(-200);
+    saveData(store);
+    io.to(`chat:${room}`).emit('new-message', msg);
+  });
+
+  socket.on('voice-join', ({ roomId, username }) => {
+    if (!voiceRooms.has(roomId)) voiceRooms.set(roomId, new Map());
+    const members = voiceRooms.get(roomId);
+    const existingPeers = Array.from(members.values());
+    members.set(socket.id, { socketId: socket.id, username, muted: false });
+    socket.join(`voice:${roomId}`);
+    socket.emit('voice-existing-peers', { roomId, peers: existingPeers });
+    socket.to(`voice:${roomId}`).emit('voice-peer-joined', {
+      roomId,
+      peer: { socketId: socket.id, username, muted: false },
+    });
+    broadcastVoiceRooms();
+  });
+
+  socket.on('voice-mute-toggle', ({ roomId, muted }) => {
+    const members = voiceRooms.get(roomId);
+    if (members && members.has(socket.id)) {
+      members.get(socket.id).muted = !!muted;
+      broadcastVoiceRooms();
+    }
+  });
+
+  socket.on('voice-leave', ({ roomId }) => {
+    const members = voiceRooms.get(roomId);
+    if (members && members.has(socket.id)) {
+      members.delete(socket.id);
+      if (members.size === 0) voiceRooms.delete(roomId);
+      socket.leave(`voice:${roomId}`);
+      socket.to(`voice:${roomId}`).emit('voice-peer-left', { roomId, socketId: socket.id });
+      broadcastVoiceRooms();
+    }
+  });
+
+  socket.on('voice-signal', ({ to, signal }) => {
+    io.to(to).emit('voice-signal', { from: socket.id, signal });
+  });
+
+  socket.on('call-invite', ({ toSocketId, fromUsername, roomId, mode = 'audio' }) => {
+    io.to(toSocketId).emit('incoming-call', { fromSocketId: socket.id, fromUsername, roomId, mode });
+  });
+
+  socket.on('call-response', ({ toSocketId, accepted, roomId, mode = 'audio' }) => {
+    io.to(toSocketId).emit('call-answered', { fromSocketId: socket.id, accepted, roomId, mode });
+  });
+
+  socket.on('youtube-sync', ({ videoId }) => {
+    socket.broadcast.emit('youtube-sync', { videoId });
+  });
+
+  socket.on('disconnect', () => {
+    onlineUsers.delete(socket.id);
+    for (const [roomId, members] of voiceRooms.entries()) {
+      if (members.has(socket.id)) {
+        members.delete(socket.id);
+        if (members.size === 0) voiceRooms.delete(roomId);
+        socket.to(`voice:${roomId}`).emit('voice-peer-left', { roomId, socketId: socket.id });
+      }
+    }
+    broadcastOnlineUsers();
+    broadcastVoiceRooms();
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(`[OmniHub Server] running on http://localhost:${PORT}`);
+});

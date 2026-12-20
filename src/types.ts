@@ -1,0 +1,98 @@
+export type TabId = 'chat' | 'feed' | 'youtube' | 'voice' | 'ai' | 'automation';
+
+export interface LinkedAccounts {
+  google?: {
+    email: string;
+    name?: string;
+    linkedAt?: string;
+  };
+  youtube?: string;
+  discord?: string;
+  gameId?: string;
+}
+
+export interface UserProfile {
+  id: string;
+  username: string;
+  email: string;
+  avatar: string;
+  linkedAccounts: LinkedAccounts;
+}
+
+export interface ChatMessage {
+  id: string;
+  room: string;
+  sender: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface OnlineUser {
+  socketId: string;
+  username: string;
+  avatar: string;
+  linkedAccounts?: LinkedAccounts;
+}
+
+export interface PostComment {
+  id: string;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface Post {
+  id: string;
+  author: string;
+  avatar: string;
+  badges?: string[];
+  content: string;
+  imageUrl?: string;
+  createdAt: string;
+  likes: number;
+  likedBy: string[];
+  reactions?: Record<string, string>;
+  comments: PostComment[];
+}
+
+export interface VoicePeer {
+  socketId: string;
+  username: string;
+  muted: boolean;
+}
+
+export interface YouTubeSearchItem {
+  id: string;
+  title: string;
+  channel: string;
+  thumbnail: string;
+}
+
+export interface AutoClickConfig {
+  intervalMs: number;
+  button: 'left' | 'right' | 'double';
+  useCoords: boolean;
+  x: number;
+  y: number;
+}
+
+export interface RunningApp {
+  ProcessName: string;
+  Id: number;
+  MainWindowTitle: string;
+}
+
+declare global {
+  interface Window {
+    omniNative?: {
+      isElectron: boolean;
+      startAutoClick: (config: AutoClickConfig) => Promise<{ running: boolean }>;
+      stopAutoClick: () => Promise<{ running: boolean; clickCount: number }>;
+      getCursorPos: () => Promise<{ x: number; y: number }>;
+      onAutoClickState: (cb: (state: { running: boolean; clickCount: number; hotkeyTriggered?: boolean }) => void) => () => void;
+      startAfk: (config: { intervalSec: number; action: string }) => Promise<{ active: boolean }>;
+      stopAfk: () => Promise<{ active: boolean }>;
+      getRunningApps: () => Promise<RunningApp[]>;
+    };
+  }
+}
