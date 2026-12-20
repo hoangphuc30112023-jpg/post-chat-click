@@ -70,6 +70,7 @@ export default function App() {
 
   const [token, setToken] = useState(() => localStorage.getItem('omni_token') || '');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [isGuest, setIsGuest] = useState(() => localStorage.getItem('omni_guest_active') === '1');
   const [authChecking, setAuthChecking] = useState(() => !!localStorage.getItem('omni_token'));
 
   const changeLang = (next: Lang) => {
@@ -102,7 +103,7 @@ export default function App() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => setShowSplash(false), 1800);
-    if (!showSplash && !authChecking && !userProfile) {
+    if (!showSplash && !authChecking && !userProfile && !isGuest) {
     return (
       <AuthGate
         serverUrl={apiSettings.serverUrl}
@@ -113,7 +114,13 @@ export default function App() {
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
           setUserProfile(newUser);
+          setIsGuest(false);
+          localStorage.removeItem('omni_guest_active');
           localStorage.setItem('omni_token', newToken);
+        }}
+        onGuestLogin={() => {
+          setIsGuest(true);
+          localStorage.setItem('omni_guest_active', '1');
         }}
       />
     );
@@ -181,7 +188,7 @@ export default function App() {
 
     if (socket.connected) onConnect();
 
-    if (!showSplash && !authChecking && !userProfile) {
+    if (!showSplash && !authChecking && !userProfile && !isGuest) {
     return (
       <AuthGate
         serverUrl={apiSettings.serverUrl}
@@ -192,7 +199,13 @@ export default function App() {
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
           setUserProfile(newUser);
+          setIsGuest(false);
+          localStorage.removeItem('omni_guest_active');
           localStorage.setItem('omni_token', newToken);
+        }}
+        onGuestLogin={() => {
+          setIsGuest(true);
+          localStorage.setItem('omni_guest_active', '1');
         }}
       />
     );
@@ -234,7 +247,7 @@ export default function App() {
     apiSettings.telegramToken,
   ].filter(Boolean).length;
 
-  if (!showSplash && !authChecking && !userProfile) {
+  if (!showSplash && !authChecking && !userProfile && !isGuest) {
     return (
       <AuthGate
         serverUrl={apiSettings.serverUrl}
@@ -245,7 +258,13 @@ export default function App() {
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
           setUserProfile(newUser);
+          setIsGuest(false);
+          localStorage.removeItem('omni_guest_active');
           localStorage.setItem('omni_token', newToken);
+        }}
+        onGuestLogin={() => {
+          setIsGuest(true);
+          localStorage.setItem('omni_guest_active', '1');
         }}
       />
     );
@@ -320,7 +339,7 @@ export default function App() {
 
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          if (!showSplash && !authChecking && !userProfile) {
+          if (!showSplash && !authChecking && !userProfile && !isGuest) {
     return (
       <AuthGate
         serverUrl={apiSettings.serverUrl}
@@ -331,7 +350,13 @@ export default function App() {
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
           setUserProfile(newUser);
+          setIsGuest(false);
+          localStorage.removeItem('omni_guest_active');
           localStorage.setItem('omni_token', newToken);
+        }}
+        onGuestLogin={() => {
+          setIsGuest(true);
+          localStorage.setItem('omni_guest_active', '1');
         }}
       />
     );
@@ -461,7 +486,7 @@ export default function App() {
       <nav className="mobile-nav">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          if (!showSplash && !authChecking && !userProfile) {
+          if (!showSplash && !authChecking && !userProfile && !isGuest) {
     return (
       <AuthGate
         serverUrl={apiSettings.serverUrl}
@@ -472,7 +497,13 @@ export default function App() {
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
           setUserProfile(newUser);
+          setIsGuest(false);
+          localStorage.removeItem('omni_guest_active');
           localStorage.setItem('omni_token', newToken);
+        }}
+        onGuestLogin={() => {
+          setIsGuest(true);
+          localStorage.setItem('omni_guest_active', '1');
         }}
       />
     );

@@ -48,6 +48,7 @@ export interface Post {
   badges?: string[];
   content: string;
   imageUrl?: string;
+  videoUrl?: string;
   createdAt: string;
   likes: number;
   likedBy: string[];

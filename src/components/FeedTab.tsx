@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, MessageSquare, Search, Send, Share2, Trash2, UserCheck, UserPlus, X } from 'lucide-react';
+import {
+  Film,
+  ImagePlus,
+  MessageSquare,
+  Search,
+  Send,
+  Share2,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { LinkedAccounts, Post } from '../types';
 import type { ApiSettings } from './ApiHubModal';
@@ -38,17 +49,49 @@ function resizePostImage(file: File): Promise<string> {
   });
 }
 
+function readVideoFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.size > 10 * 1024 * 1024) {
+      reject(new Error('Video tối đa 10 MB (hoặc dán link YouTube).'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error('Không đọc được file video.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function extractYouTubeId(url: string): string | null {
+  try {
+    const u = new URL(url.trim());
+    if (u.hostname.includes('youtu.be')) return u.pathname.slice(1).split('/')[0];
+    if (u.hostname.includes('youtube.com')) return u.searchParams.get('v');
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts }: Props) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [search, setSearch] = useState('');
-  const [feedFilter, setFeedFilter] = useState<'all' | 'following'>('all');
+  const [feedFilter, setFeedFilter] = useState<'all' | 'others' | 'following' | 'mine'>('all');
+  const [selectedAuthor, setSelectedAuthor] = useState<string | null>(null);
+
+  const [showComposer, setShowComposer] = useState(true);
   const [content, setContent] = useState('');
   const [imageData, setImageData] = useState('');
+  const [videoData, setVideoData] = useState('');
+  const [showVideoLink, setShowVideoLink] = useState(false);
+
   const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
   const [shareMsg, setShareMsg] = useState('');
   const [following, setFollowing] = useState<string[]>([]);
   const [followersCount, setFollowersCount] = useState<Record<string, number>>({});
-  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   const loadFollows = () => {
     fetch(`${apiSettings.serverUrl}/api/follows?username=${encodeURIComponent(username)}`)
@@ -88,15 +131,24 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const dataUrl = await resizePostImage(file);
-      setImageData(dataUrl);
+      setImageData(await resizePostImage(file));
     } catch {
       setShareMsg('⚠️ Không đọc được file ảnh.');
     }
   };
 
+  const handleVideoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setVideoData(await readVideoFile(file));
+    } catch (err: any) {
+      setShareMsg(`⚠️ ${err.message}`);
+    }
+  };
+
   const createPost = async () => {
-    if (!content.trim() && !imageData) return;
+    if (!content.trim() && !imageData && !videoData.trim()) return;
     const badges: string[] = [];
     if (linkedAccounts?.google) badges.push('🌐 Google');
     if (linkedAccounts?.youtube) badges.push('📺 YouTube');
@@ -105,10 +157,20 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     await fetch(`${apiSettings.serverUrl}/api/posts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ author: username, avatar, content, imageUrl: imageData, badges }),
+      body: JSON.stringify({
+        author: username,
+        avatar,
+        content,
+        imageUrl: imageData,
+        videoUrl: videoData,
+        badges,
+      }),
     });
+    navigator.vibrate?.(15);
     setContent('');
     setImageData('');
+    setVideoData('');
+    setShowVideoLink(false);
   };
 
   const deletePost = async (postId: string) => {
@@ -116,6 +178,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   };
 
   const reactToPost = async (postId: string, reaction: string) => {
+    navigator.vibrate?.(10);
     await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/like`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -143,98 +206,177 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
   };
 
-  const pushToDiscord = async (post: Post) => {
-    const res = await fetch(`${apiSettings.serverUrl}/api/integrations/discord`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ webhookUrl: apiSettings.discordWebhook, content: `**${post.author}**: ${post.content}` }),
-    });
-    const data = await res.json();
-    setShareMsg(data.ok ? '✅ Đã đẩy bài lên Discord!' : `⚠️ ${data.error}`);
-    setTimeout(() => setShareMsg(''), 3000);
-  };
-
   const filteredPosts = posts.filter((p) => {
+    if (selectedAuthor && p.author !== selectedAuthor) return false;
     const matchesSearch =
       !search.trim() ||
       p.content.toLowerCase().includes(search.toLowerCase()) ||
       p.author.toLowerCase().includes(search.toLowerCase());
-    const matchesFollow = feedFilter === 'all' || following.includes(p.author) || p.author === username;
-    return matchesSearch && matchesFollow;
+    if (!matchesSearch) return false;
+    if (feedFilter === 'others') return p.author !== username;
+    if (feedFilter === 'following') return following.includes(p.author);
+    if (feedFilter === 'mine') return p.author === username;
+    return true;
   });
 
   return (
     <div style={{ maxWidth: 740, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {shareMsg && <div className="badge badge-green">{shareMsg}</div>}
 
-      {/* Composer */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ fontWeight: 700, fontSize: 15 }}>✍️ Đăng bài viết mới</div>
-        <textarea
-          className="textarea"
-          rows={3}
-          placeholder={`${username} ơi, chia sẻ cảm nghĩ hoặc ảnh từ thiết bị...`}
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-        />
+      {/* Top Mode Switch: Tạo bài đăng / Xem bài người khác */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className={`btn ${showComposer ? '' : 'btn-secondary'}`} onClick={() => setShowComposer(!showComposer)}>
+          ✍️ Tạo bài đăng (Ảnh · Văn bản · Video)
+        </button>
+        <button
+          className={`btn ${feedFilter === 'others' ? '' : 'btn-secondary'}`}
+          onClick={() => {
+            setSelectedAuthor(null);
+            setFeedFilter('others');
+          }}
+        >
+          👥 Xem bài của người khác ({posts.filter((p) => p.author !== username).length})
+        </button>
+      </div>
 
-        {imageData && (
-          <div style={{ position: 'relative', display: 'inline-block', maxWidth: '100%' }}>
-            <img
-              src={imageData}
-              alt="preview"
-              style={{ maxHeight: 280, borderRadius: 10, border: '1px solid var(--border)', display: 'block', maxWidth: '100%' }}
+      {/* Composer UI */}
+      {showComposer && (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>✍️ Tạo bài đăng mới</div>
+          <textarea
+            className="textarea"
+            rows={3}
+            placeholder={`${username} ơi, nhập văn bản hoặc đính kèm ảnh, video từ thiết bị...`}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+          />
+
+          {imageData && (
+            <div style={{ position: 'relative', display: 'inline-block', maxWidth: '100%' }}>
+              <img
+                src={imageData}
+                alt="preview"
+                style={{ maxHeight: 280, borderRadius: 10, border: '1px solid var(--border)', display: 'block', maxWidth: '100%' }}
+              />
+              <button
+                className="btn btn-danger"
+                style={{ position: 'absolute', top: 8, right: 8, padding: '4px 8px' }}
+                onClick={() => setImageData('')}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {videoData && (
+            <div style={{ position: 'relative' }}>
+              {extractYouTubeId(videoData) ? (
+                <div className="badge badge-green">📺 Đã gắn video YouTube: {videoData}</div>
+              ) : (
+                <video src={videoData} controls style={{ width: '100%', maxHeight: 260, borderRadius: 10 }} />
+              )}
+              <button
+                className="btn btn-danger"
+                style={{ position: 'absolute', top: 8, right: 8, padding: '4px 8px' }}
+                onClick={() => setVideoData('')}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {showVideoLink && !videoData && (
+            <input
+              className="input"
+              placeholder="Dán link YouTube hoặc link video..."
+              value={videoData}
+              onChange={(e) => setVideoData(e.target.value)}
             />
-            <button
-              className="btn btn-danger"
-              style={{ position: 'absolute', top: 8, right: 8, padding: '4px 8px' }}
-              onClick={() => setImageData('')}
-            >
-              <X size={14} />
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary" onClick={() => imageInputRef.current?.click()}>
+                <ImagePlus size={15} /> Ảnh từ ĐT/Máy
+              </button>
+              <button className="btn btn-secondary" onClick={() => videoInputRef.current?.click()}>
+                <Film size={15} /> Video từ ĐT/Máy
+              </button>
+              <button className="btn btn-secondary" onClick={() => setShowVideoLink(!showVideoLink)}>
+                🔗 Link Video
+              </button>
+            </div>
+
+            <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImagePick} />
+            <input ref={videoInputRef} type="file" accept="video/*" style={{ display: 'none' }} onChange={handleVideoPick} />
+
+            <button className="btn" onClick={createPost}>
+              <Send size={14} /> Đăng bài
             </button>
           </div>
-        )}
+        </div>
+      )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
-            <ImagePlus size={15} /> Lấy ảnh từ thiết bị
-          </button>
-          <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImagePick} />
-
-          <button className="btn" onClick={createPost}>
-            <Send size={14} /> Đăng bài
+      {/* Viewing specific author banner */}
+      {selectedAuthor && (
+        <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderColor: 'var(--accent)' }}>
+          <div>
+            <strong>👤 Đang xem tất cả bài đăng của: {selectedAuthor}</strong>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              {followersCount[selectedAuthor] || 0} người theo dõi
+            </div>
+          </div>
+          <button className="btn btn-secondary" onClick={() => setSelectedAuthor(null)}>
+            <X size={14} /> Quay lại tất cả
           </button>
         </div>
-      </div>
+      )}
 
       {/* Filter & Search */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button className={`btn ${feedFilter === 'all' ? '' : 'btn-secondary'}`} onClick={() => setFeedFilter('all')}>
-          Tất cả bài viết
+        <button className={`btn ${feedFilter === 'all' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('all'); }}>
+          📰 Tất cả
         </button>
-        <button className={`btn ${feedFilter === 'following' ? '' : 'btn-secondary'}`} onClick={() => setFeedFilter('following')}>
-          Đang theo dõi ({following.length})
+        <button className={`btn ${feedFilter === 'others' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('others'); }}>
+          👥 Người khác
         </button>
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, minWidth: 200 }}>
+        <button className={`btn ${feedFilter === 'following' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('following'); }}>
+          ⭐ Đang theo dõi ({following.length})
+        </button>
+        <button className={`btn ${feedFilter === 'mine' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('mine'); }}>
+          👤 Của tôi
+        </button>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, minWidth: 180 }}>
           <Search size={16} color="var(--text-secondary)" />
           <input
             className="input"
-            placeholder="Tìm kiếm bài viết hoặc tác giả..."
+            placeholder="Tìm bài viết hoặc tác giả..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
       </div>
 
+      {filteredPosts.length === 0 && (
+        <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
+          Chưa có bài đăng nào trong mục này.
+        </div>
+      )}
+
       {filteredPosts.map((post) => {
         const myReaction = post.reactions?.[username] || (post.likedBy.includes(username) ? '👍' : '');
         const isFollowing = following.includes(post.author);
         const followerTotal = followersCount[post.author] || 0;
+        const ytId = post.videoUrl ? extractYouTubeId(post.videoUrl) : null;
 
         return (
           <div key={post.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+                onClick={() => setSelectedAuthor(post.author)}
+                title="Bấm để xem tất cả bài của tác giả này"
+              >
                 <AvatarView avatar={post.avatar} size={38} />
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -279,7 +421,24 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               />
             )}
 
-            {/* Thả thích / Reactions */}
+            {post.videoUrl && (
+              ytId ? (
+                <div style={{ aspectRatio: '16 / 9', width: '100%', borderRadius: 10, overflow: 'hidden' }}>
+                  <iframe
+                    width="100%"
+                    height="100%"
+                    src={`https://www.youtube.com/embed/${ytId}?rel=0&playsinline=1`}
+                    title="Post Video"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    style={{ border: 'none' }}
+                  />
+                </div>
+              ) : (
+                <video src={post.videoUrl} controls playsInline style={{ width: '100%', maxHeight: 380, borderRadius: 10 }} />
+              )
+            )}
+
             <div style={{ display: 'flex', gap: 6, borderTop: '1px solid var(--border)', paddingTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               {REACTIONS.map((emoji) => {
                 const active = myReaction === emoji;
@@ -318,11 +477,6 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               >
                 <Share2 size={13} /> Chia sẻ
               </button>
-              {apiSettings.discordWebhook && (
-                <button className="btn btn-secondary" onClick={() => pushToDiscord(post)}>
-                  <Share2 size={13} /> Discord
-                </button>
-              )}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

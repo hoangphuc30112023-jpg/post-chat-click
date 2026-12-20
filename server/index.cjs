@@ -179,7 +179,7 @@ function getAuthUser(req) {
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, '..', 'dist')));
 
 app.get('/api/health', (_req, res) => {
@@ -584,9 +584,9 @@ app.get('/api/posts', (_req, res) => {
 });
 
 app.post('/api/posts', (req, res) => {
-  const { author, avatar, content, imageUrl, badges } = req.body || {};
-  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim())) {
-    return res.status(400).json({ error: 'Vui lòng nhập nội dung hoặc chọn ảnh để đăng bài.' });
+  const { author, avatar, content, imageUrl, videoUrl, badges } = req.body || {};
+  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim()) && (!videoUrl || !videoUrl.trim())) {
+    return res.status(400).json({ error: 'Vui lòng nhập nội dung, chọn ảnh hoặc chọn video để đăng bài.' });
   }
   const newPost = {
     id: `post-${Date.now()}`,
@@ -595,6 +595,7 @@ app.post('/api/posts', (req, res) => {
     badges: Array.isArray(badges) ? badges : [],
     content: (content || '').trim(),
     imageUrl: imageUrl ? imageUrl.trim() : '',
+    videoUrl: videoUrl ? videoUrl.trim() : '',
     createdAt: new Date().toISOString(),
     likes: 0,
     likedBy: [],

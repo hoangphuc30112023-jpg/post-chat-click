@@ -10,9 +10,10 @@ interface Props {
   facebookOAuthReady?: boolean;
   onChangeLang: (lang: Lang) => void;
   onAuthSuccess: (token: string, user: UserProfile) => void;
+  onGuestLogin: () => void;
 }
 
-export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady, onChangeLang, onAuthSuccess }: Props) {
+export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady, onChangeLang, onAuthSuccess, onGuestLogin }: Props) {
   const t = TRANSLATIONS[lang].auth;
   const [mode, setMode] = useState<'social' | 'phone' | 'password'>('social');
   const [subMode, setSubMode] = useState<'register' | 'login'>('register');
@@ -230,6 +231,19 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
             </button>
           </div>
         )}
+
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <button
+            className="btn btn-secondary"
+            style={{ width: '100%' }}
+            onClick={() => {
+              navigator.vibrate?.(12);
+              onGuestLogin();
+            }}
+          >
+            👤 {t.guestBtn}
+          </button>
+        </div>
       </div>
     </div>
   );
