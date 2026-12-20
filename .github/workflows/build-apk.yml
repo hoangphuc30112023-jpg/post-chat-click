@@ -24,8 +24,11 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies & build web bundle
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: |
-          npm install --legacy-peer-deps
+          rm -f package-lock.json
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
           npx cap sync android
 
