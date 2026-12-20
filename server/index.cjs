@@ -55,6 +55,9 @@ const defaultData = {
   groups: [],
   follows: {},
   bookmarks: {},
+  blocks: {},
+  reports: [],
+  pinnedMessages: {},
   stories: [],
   posts: [
     {
@@ -111,6 +114,9 @@ function loadData() {
         groups: parsed.groups || [],
         follows: parsed.follows || {},
         bookmarks: parsed.bookmarks || {},
+        blocks: parsed.blocks || {},
+        reports: parsed.reports || [],
+        pinnedMessages: parsed.pinnedMessages || {},
         stories: parsed.stories || [],
         posts: parsed.posts || defaultData.posts,
         messages: parsed.messages || defaultData.messages,
@@ -672,6 +678,38 @@ app.get('/api/posts', (_req, res) => {
   res.json(store.posts);
 });
 
+app.post('/api/posts/:id/report', (req, res) => {
+  const { reporter, reason = 'Nội dung không phù hợp' } = req.body || {};
+  if (!store.reports) store.reports = [];
+  store.reports.push({
+    id: `rep-${Date.now()}`,
+    postId: req.params.id,
+    reporter: reporter || 'Ẩn danh',
+    reason,
+    createdAt: new Date().toISOString(),
+  });
+  saveData(store);
+  res.json({ ok: true, message: 'Đã gửi báo cáo bài viết!' });
+});
+
+app.get('/api/blocks', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  res.json((store.blocks && store.blocks[username]) || []);
+});
+
+app.post('/api/blocks/toggle', (req, res) => {
+  const { blocker, target } = req.body || {};
+  if (!blocker || !target || blocker === target) return res.status(400).json({ error: 'Không hợp lệ.' });
+  if (!store.blocks) store.blocks = {};
+  const list = store.blocks[blocker] || [];
+  const idx = list.indexOf(target);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(target);
+  store.blocks[blocker] = list;
+  saveData(store);
+  res.json({ blocks: list });
+});
+
 app.post('/api/posts', (req, res) => {
   const { author, avatar, content, imageUrl, videoUrl, badges } = req.body || {};
   if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim()) && (!videoUrl || !videoUrl.trim())) {
@@ -1179,11 +1217,12 @@ function broadcastVoiceRooms() {
 }
 
 io.on('connection', (socket) => {
-  socket.on('register-user', ({ username, avatar, linkedAccounts }) => {
+  socket.on('register-user', ({ username, avatar, status, linkedAccounts }) => {
     onlineUsers.set(socket.id, {
       socketId: socket.id,
       username: username || `User-${socket.id.slice(0, 4)}`,
-      avatar: avatar || '😎',
+      avatar: avatar || '',
+      status: status || '',
       linkedAccounts: linkedAccounts || {},
     });
     broadcastOnlineUsers();
@@ -1192,7 +1231,27 @@ io.on('connection', (socket) => {
 
   socket.on('join-room', ({ room }) => {
     socket.join(`chat:${room}`);
-    socket.emit('room-history', { room, messages: store.messages[room] || [] });
+    socket.emit('room-history', {
+      room,
+      messages: store.messages[room] || [],
+      pinned: (store.pinnedMessages && store.pinnedMessages[room]) || null,
+    });
+  });
+
+  socket.on('delete-message', ({ room, messageId, username }) => {
+    const list = store.messages[room] || [];
+    const idx = list.findIndex((m) => m.id === messageId && m.sender === username);
+    if (idx < 0) return;
+    list.splice(idx, 1);
+    saveData(store);
+    io.to(`chat:${room}`).emit('message-deleted', { room, messageId });
+  });
+
+  socket.on('pin-message', ({ room, message }) => {
+    if (!store.pinnedMessages) store.pinnedMessages = {};
+    store.pinnedMessages[room] = message || null;
+    saveData(store);
+    io.to(`chat:${room}`).emit('room-pinned', { room, pinned: store.pinnedMessages[room] });
   });
 
   socket.on('chat-typing', ({ room, username }) => {

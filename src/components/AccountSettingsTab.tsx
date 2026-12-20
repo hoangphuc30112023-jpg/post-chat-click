@@ -26,8 +26,10 @@ interface Props {
   apiSettings: ApiSettings;
   lang: Lang;
   theme: 'dark' | 'light';
+  userStatus: string;
   onChangeLang: (lang: Lang) => void;
   onChangeTheme: (theme: 'dark' | 'light') => void;
+  onChangeStatus: (status: string) => void;
   token: string;
   user: UserProfile | null;
   serverAiReady: boolean;
@@ -66,8 +68,10 @@ export function AccountSettingsTab({
   apiSettings,
   lang,
   theme,
+  userStatus,
   onChangeLang,
   onChangeTheme,
+  onChangeStatus,
   token,
   user,
   serverAiReady,
@@ -350,7 +354,21 @@ export function AccountSettingsTab({
                   <input ref={cameraCaptureRef} type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={handleFilePick} />
                 </div>
               </div>
-              {user && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Trạng thái:</span>
+              {['Đang rảnh', 'Đang chơi game', 'Đang treo máy', 'Bận'].map((st) => (
+                <button
+                  key={st}
+                  className={`ghost-btn ${userStatus === st ? 'active' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 12 }}
+                  onClick={() => onChangeStatus(st)}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+
+            {user && (
                 <button className="btn btn-danger" onClick={onLogout}>
                   <LogOut size={14} /> Đăng xuất
                 </button>
@@ -373,6 +391,20 @@ export function AccountSettingsTab({
               <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.followersCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Theo dõi</div></div>
               <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.friendsCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Bạn bè</div></div>
               <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.totalLikes}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Lượt thích</div></div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Trạng thái:</span>
+              {['Đang rảnh', 'Đang chơi game', 'Đang treo máy', 'Bận'].map((st) => (
+                <button
+                  key={st}
+                  className={`ghost-btn ${userStatus === st ? 'active' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 12 }}
+                  onClick={() => onChangeStatus(st)}
+                >
+                  {st}
+                </button>
+              ))}
             </div>
 
             {user && (

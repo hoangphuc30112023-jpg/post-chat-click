@@ -66,6 +66,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('omni_theme') as 'dark' | 'light') || 'dark');
+  const [userStatus, setUserStatus] = useState(() => localStorage.getItem('omni_status') || 'Đang rảnh');
   const [apiSettings, setApiSettings] = useState<ApiSettings>(loadApiSettings);
 
   const [token, setToken] = useState(() => localStorage.getItem('omni_token') || '');
@@ -98,6 +99,11 @@ export default function App() {
     setTheme(next);
     localStorage.setItem('omni_theme', next);
     document.documentElement.setAttribute('data-theme', next);
+  };
+
+  const changeUserStatus = (next: string) => {
+    setUserStatus(next);
+    localStorage.setItem('omni_status', next);
   };
 
   useEffect(() => {
@@ -166,6 +172,7 @@ export default function App() {
       socket.emit('register-user', {
         username,
         avatar,
+        status: userStatus,
         linkedAccounts: userProfile?.linkedAccounts || {},
       });
     };
@@ -206,7 +213,7 @@ export default function App() {
       socket.off('friends-updated', onFriendsUpdated);
       socket.close();
     };
-  }, [socket, username, avatar, userProfile, activeTab]);
+  }, [socket, username, avatar, userStatus, userProfile, activeTab]);
 
   useEffect(() => {
     if (activeTab === 'chat') setUnreadChat(0);
@@ -392,8 +399,10 @@ export default function App() {
               apiSettings={apiSettings}
               lang={lang}
               theme={theme}
+              userStatus={userStatus}
               onChangeLang={changeLang}
               onChangeTheme={changeTheme}
+              onChangeStatus={changeUserStatus}
               token={token}
               user={userProfile}
               serverAiReady={serverAiReady}

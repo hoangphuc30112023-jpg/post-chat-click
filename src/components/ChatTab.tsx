@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Hash, ImagePlus, MessageSquareLock, Mic, Plus, Send, Square, UserPlus, Users, X } from 'lucide-react';
+import { Check, Hash, ImagePlus, MessageSquareLock, Mic, Pin, Plus, Send, Square, Trash2, UserPlus, Users, X } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -62,6 +62,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
   const [activeRoom, setActiveRoom] = useState('chung');
   const [activeTitle, setActiveTitle] = useState('# chung');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [pinnedMsg, setPinnedMsg] = useState<ChatMessage | null>(null);
+  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [input, setInput] = useState('');
   const [typingUser, setTypingUser] = useState('');
   const [recording, setRecording] = useState(false);
@@ -89,6 +91,11 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
         setIncomingReqs(data.incoming || []);
       })
       .catch(() => {});
+
+    fetch(`${serverUrl}/api/blocks?username=${encodeURIComponent(username)}`)
+      .then((r) => r.json())
+      .then((list) => Array.isArray(list) && setBlockedUsers(list))
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -106,8 +113,11 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
   useEffect(() => {
     socket.emit('join-room', { room: activeRoom });
 
-    const onHistory = ({ room, messages: hist }: { room: string; messages: ChatMessage[] }) => {
-      if (room === activeRoom) setMessages(hist);
+    const onHistory = ({ room, messages: hist, pinned }: { room: string; messages: ChatMessage[]; pinned?: ChatMessage | null }) => {
+      if (room === activeRoom) {
+        setMessages(hist);
+        setPinnedMsg(pinned || null);
+      }
     };
     const onNewMsg = (msg: ChatMessage) => {
       if (msg.room === activeRoom) {
@@ -120,6 +130,14 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
         setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
       }
     };
+    const onMsgDeleted = ({ room, messageId }: { room: string; messageId: string }) => {
+      if (room === activeRoom) {
+        setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      }
+    };
+    const onRoomPinned = ({ room, pinned }: { room: string; pinned: ChatMessage | null }) => {
+      if (room === activeRoom) setPinnedMsg(pinned);
+    };
     const onTyping = ({ room, username: who }: { room: string; username: string }) => {
       if (room === activeRoom && who !== username) {
         setTypingUser(who);
@@ -131,11 +149,15 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
     socket.on('room-history', onHistory);
     socket.on('new-message', onNewMsg);
     socket.on('message-updated', onMsgUpdated);
+    socket.on('message-deleted', onMsgDeleted);
+    socket.on('room-pinned', onRoomPinned);
     socket.on('chat-typing', onTyping);
     return () => {
       socket.off('room-history', onHistory);
       socket.off('new-message', onNewMsg);
       socket.off('message-updated', onMsgUpdated);
+      socket.off('message-deleted', onMsgDeleted);
+      socket.off('room-pinned', onRoomPinned);
       socket.off('chat-typing', onTyping);
     };
   }, [socket, activeRoom, username]);
@@ -365,7 +387,14 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
               <div key={u.socketId} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button className="nav-btn" style={{ flex: 1, padding: '6px 8px' }} onClick={() => openDm(u.username)}>
                   <AvatarView avatar={u.avatar} name={u.username} size={22} />
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.username}</span>
+                  <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.username}</div>
+                    {u.status && (
+                      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {u.status}
+                      </div>
+                    )}
+                  </div>
                 </button>
                 {!friends.includes(u.username) && (
                   <button className="btn btn-secondary" style={{ padding: '5px 7px' }} onClick={() => sendFriendRequest(u.username)} title="Kết bạn">
@@ -385,18 +414,50 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
           {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc' }}>{typingUser} đang nhập...</span>}
         </div>
 
+        {pinnedMsg && (
+          <div style={{ background: 'rgba(45, 136, 255, 0.1)', border: '1px solid rgba(45, 136, 255, 0.3)', borderRadius: 8, padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
+            <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+              <Pin size={12} style={{ display: 'inline', marginRight: 6 }} />
+              <strong>{pinnedMsg.sender}:</strong> {pinnedMsg.text || '[Đính kèm]'}
+            </div>
+            <button className="ghost-btn" style={{ padding: 2 }} onClick={() => socket.emit('pin-message', { room: activeRoom, message: null })} title="Bỏ ghim">
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         <div className="chat-messages">
           {messages.length === 0 && (
             <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
               Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên!
             </div>
           )}
-          {messages.map((m) => {
+          {messages.filter((m) => !blockedUsers.includes(m.sender)).map((m) => {
             const isMe = m.sender === username;
             return (
               <div key={m.id} className={`msg-bubble ${isMe ? 'me' : ''}`}>
-                <div style={{ fontSize: 11, opacity: 0.75, marginBottom: 3 }}>
-                  {m.sender} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                <div style={{ fontSize: 11, opacity: 0.75, marginBottom: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <span>
+                    {m.sender} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                  <span style={{ display: 'inline-flex', gap: 4 }}>
+                    <button
+                      onClick={() => socket.emit('pin-message', { room: activeRoom, message: m })}
+                      style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
+                      title="Ghim tin nhắn"
+                    >
+                      <Pin size={11} />
+                    </button>
+                    {isMe && (
+                      <button
+                        onClick={() => socket.emit('delete-message', { room: activeRoom, messageId: m.id, username })}
+                        style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
+                        title="Thu hồi tin nhắn"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </span>
                 </div>
                 {m.text && <div>{m.text}</div>}
                 {m.poll && (

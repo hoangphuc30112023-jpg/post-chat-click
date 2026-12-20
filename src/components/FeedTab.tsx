@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Ban,
   Bookmark,
   Camera,
   Film,
+  Flag,
   Heart,
   ImagePlus,
   Link2,
@@ -93,6 +95,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [feedFilter, setFeedFilter] = useState<'all' | 'others' | 'following' | 'mine' | 'saved'>('all');
   const [selectedAuthor, setSelectedAuthor] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
 
   const [showComposer, setShowComposer] = useState(true);
   const [content, setContent] = useState('');
@@ -144,6 +147,10 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     fetch(`${apiSettings.serverUrl}/api/bookmarks?username=${encodeURIComponent(username)}`)
       .then((r) => r.json())
       .then((list) => Array.isArray(list) && setBookmarks(list))
+      .catch(() => {});
+    fetch(`${apiSettings.serverUrl}/api/blocks?username=${encodeURIComponent(username)}`)
+      .then((r) => r.json())
+      .then((list) => Array.isArray(list) && setBlockedUsers(list))
       .catch(() => {});
 
     const onNewPost = (post: Post) => setPosts((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
@@ -244,6 +251,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   };
 
   const filteredPosts = posts.filter((p) => {
+    if (blockedUsers.includes(p.author)) return false;
     if (selectedAuthor && p.author !== selectedAuthor) return false;
     const matchesSearch =
       !search.trim() ||
@@ -265,6 +273,30 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     });
     const data = await res.json();
     if (Array.isArray(data.bookmarks)) setBookmarks(data.bookmarks);
+  };
+
+  const reportPost = async (postId: string) => {
+    await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reporter: username }),
+    });
+    setShareMsg('Đã gửi báo cáo bài viết.');
+    setTimeout(() => setShareMsg(''), 2500);
+  };
+
+  const blockAuthor = async (target: string) => {
+    const res = await fetch(`${apiSettings.serverUrl}/api/blocks/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocker: username, target }),
+    });
+    const data = await res.json();
+    if (Array.isArray(data.blocks)) {
+      setBlockedUsers(data.blocks);
+      setShareMsg(`Đã chặn ${target}.`);
+      setTimeout(() => setShareMsg(''), 2500);
+    }
   };
 
   const createStory = async () => {
@@ -601,14 +633,22 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
 
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 {post.author !== username && (
-                  <button
-                    className={`btn ${isFollowing ? 'btn-success' : 'btn-secondary'}`}
-                    style={{ padding: '5px 10px', fontSize: 12 }}
-                    onClick={() => toggleFollow(post.author)}
-                  >
-                    {isFollowing ? <UserCheck size={13} /> : <UserPlus size={13} />}
-                    {isFollowing ? 'Đang theo dõi' : 'Follow'}
-                  </button>
+                  <>
+                    <button
+                      className={`btn ${isFollowing ? 'btn-success' : 'btn-secondary'}`}
+                      style={{ padding: '5px 10px', fontSize: 12 }}
+                      onClick={() => toggleFollow(post.author)}
+                    >
+                      {isFollowing ? <UserCheck size={13} /> : <UserPlus size={13} />}
+                      {isFollowing ? 'Đang theo dõi' : 'Follow'}
+                    </button>
+                    <button className="ghost-btn" style={{ padding: 5 }} onClick={() => reportPost(post.id)} title="Báo cáo bài viết">
+                      <Flag size={13} />
+                    </button>
+                    <button className="ghost-btn" style={{ padding: 5 }} onClick={() => blockAuthor(post.author)} title={`Chặn ${post.author}`}>
+                      <Ban size={13} />
+                    </button>
+                  </>
                 )}
                 {post.author === username && (
                   <button className="btn btn-secondary" style={{ padding: '5px 8px' }} onClick={() => deletePost(post.id)} title="Xóa bài">

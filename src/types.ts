@@ -51,6 +51,7 @@ export interface OnlineUser {
   socketId: string;
   username: string;
   avatar: string;
+  status?: string;
   linkedAccounts?: LinkedAccounts;
 }
 
