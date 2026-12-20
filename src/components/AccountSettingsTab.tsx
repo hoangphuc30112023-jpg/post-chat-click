@@ -1,0 +1,484 @@
+import { useRef, useState } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  ImagePlus,
+  KeyRound,
+  Link2,
+  LogOut,
+  Phone,
+  Settings,
+  Shield,
+  Unlink,
+  User,
+  Webhook,
+} from 'lucide-react';
+import type { UserProfile } from '../types';
+import type { ApiSettings } from './ApiHubModal';
+import { AvatarView } from './AvatarView';
+
+interface Props {
+  apiSettings: ApiSettings;
+  token: string;
+  user: UserProfile | null;
+  serverAiReady: boolean;
+  googleKeyMasked: string;
+  onAuthSuccess: (token: string, user: UserProfile) => void;
+  onLogout: () => void;
+  onSaveSettings: (next: ApiSettings) => void;
+}
+
+function resizeImageToAvatar(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const size = 160;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d')!;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = reject;
+      img.src = reader.result as string;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+export function AccountSettingsTab({
+  apiSettings,
+  token,
+  user,
+  serverAiReady,
+  googleKeyMasked,
+  onAuthSuccess,
+  onLogout,
+  onSaveSettings,
+}: Props) {
+  const [section, setSection] = useState<'account' | 'settings'>('account');
+  const [authMode, setAuthMode] = useState<'social' | 'phone' | 'password'>('social');
+  const [authSubMode, setAuthSubMode] = useState<'login' | 'register'>('register');
+
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [avatar, setAvatar] = useState(user?.avatar || apiSettings.guestAvatar || '😎');
+
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+
+  const [socialEmail, setSocialEmail] = useState('');
+  const [socialName, setSocialName] = useState('');
+
+  const [googleEmail, setGoogleEmail] = useState(user?.linkedAccounts?.google?.email || '');
+  const [youtubeHandle, setYoutubeHandle] = useState(user?.linkedAccounts?.youtube || '');
+  const [discordTag, setDiscordTag] = useState(user?.linkedAccounts?.discord || '');
+  const [gameId, setGameId] = useState(user?.linkedAccounts?.gameId || '');
+
+  const [draft, setDraft] = useState<ApiSettings>(apiSettings);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setCameraOpen(false);
+  };
+
+  const openCamera = async () => {
+    setError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      streamRef.current = stream;
+      setCameraOpen(true);
+      setTimeout(() => {
+        if (videoRef.current) videoRef.current.srcObject = stream;
+      }, 60);
+    } catch {
+      setError('Không mở được Camera. Hãy dùng nút "Chọn ảnh từ ĐT/Máy".');
+    }
+  };
+
+  const applyNewAvatar = async (newAvatar: string) => {
+    setAvatar(newAvatar);
+    if (user && token) {
+      const res = await fetch(`${draft.serverUrl}/api/auth/avatar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ avatar: newAvatar }),
+      });
+      const data = await res.json();
+      if (res.ok && data.user) onAuthSuccess(token, data.user);
+    } else {
+      const next = { ...draft, guestAvatar: newAvatar };
+      setDraft(next);
+      onSaveSettings(next);
+    }
+    setStatus('Đã cập nhật ảnh đại diện!');
+  };
+
+  const capturePhoto = async () => {
+    if (!videoRef.current) return;
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    const size = 160;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const minSide = Math.min(video.videoWidth, video.videoHeight);
+    const sx = (video.videoWidth - minSide) / 2;
+    const sy = (video.videoHeight - minSide) / 2;
+    ctx.drawImage(video, sx, sy, minSide, minSide, 0, 0, size, size);
+    stopCamera();
+    await applyNewAvatar(canvas.toDataURL('image/jpeg', 0.85));
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await applyNewAvatar(await resizeImageToAvatar(file));
+    } catch {
+      setError('Không đọc được file ảnh.');
+    }
+  };
+
+  const handleSocialLogin = async (provider: 'google' | 'facebook') => {
+    setError('');
+    setStatus('');
+    const res = await fetch(`${draft.serverUrl}/api/auth/oauth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider,
+        email: socialEmail.trim() || undefined,
+        name: socialName.trim() || (provider === 'google' ? 'Google User' : 'Facebook User'),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Lỗi đăng nhập.');
+    onAuthSuccess(data.token, data.user);
+    setStatus(`Đăng nhập bằng ${provider === 'google' ? 'Google' : 'Facebook'} thành công!`);
+  };
+
+  const sendOtp = async () => {
+    setError('');
+    const res = await fetch(`${draft.serverUrl}/api/auth/phone/send-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Không gửi được OTP.');
+    setOtpSent(true);
+    setStatus(`Đã gửi OTP! (Mã test: ${data.demoOtp})`);
+  };
+
+  const verifyOtp = async () => {
+    setError('');
+    const res = await fetch(`${draft.serverUrl}/api/auth/phone/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, otp }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Sai OTP.');
+    onAuthSuccess(data.token, data.user);
+    setStatus('Đăng nhập bằng SĐT thành công!');
+  };
+
+  const handlePasswordAuth = async () => {
+    setError('');
+    const endpoint = authSubMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+    const body =
+      authSubMode === 'register' ? { username, email, password, avatar } : { identifier: username || email, password };
+    const res = await fetch(`${draft.serverUrl}${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Lỗi xác thực.');
+    onAuthSuccess(data.token, data.user);
+    setStatus(authSubMode === 'register' ? 'Tạo tài khoản thành công!' : 'Đăng nhập thành công!');
+  };
+
+  const linkAccount = async (provider: 'google' | 'youtube' | 'discord' | 'gameId', value: any) => {
+    setError('');
+    const res = await fetch(`${draft.serverUrl}/api/auth/link`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ provider, value }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Không thể liên kết.');
+    onAuthSuccess(token, data.user);
+    setStatus(`Đã cập nhật liên kết ${provider.toUpperCase()}!`);
+  };
+
+  const testGoogleApi = async () => {
+    setStatus('Đang kiểm tra Google API...');
+    const res = await fetch(`${draft.serverUrl}/api/google/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey: draft.googleApiKey }),
+    });
+    const data = await res.json();
+    if (data.ok) setStatus(`✅ ${data.message}`);
+    else setError(data.error || 'API Key chưa hợp lệ.');
+  };
+
+  const saveAllSettings = async () => {
+    setError('');
+    await fetch(`${draft.serverUrl}/api/config/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        googleApiKey: draft.googleApiKey,
+        openaiApiKey: draft.openaiApiKey,
+        groqApiKey: draft.groqApiKey,
+      }),
+    }).catch(() => {});
+    onSaveSettings(draft);
+    setStatus('✅ Đã lưu toàn bộ cài đặt & API vĩnh viễn!');
+  };
+
+  return (
+    <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Sub-navigation */}
+      <div className="card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button className={`btn ${section === 'account' ? '' : 'btn-secondary'}`} onClick={() => setSection('account')}>
+          <User size={15} /> Tài khoản & Liên kết
+        </button>
+        <button className={`btn ${section === 'settings' ? '' : 'btn-secondary'}`} onClick={() => setSection('settings')}>
+          <Settings size={15} /> Cài đặt & API Hub
+        </button>
+        {serverAiReady && (
+          <span className="badge badge-green" style={{ marginLeft: 'auto' }}>
+            🟢 Server API Ready ({googleKeyMasked})
+          </span>
+        )}
+      </div>
+
+      {error && <div className="badge badge-red" style={{ padding: '10px 14px', borderRadius: 10 }}>⚠️ {error}</div>}
+      {status && <div className="badge badge-green" style={{ padding: '10px 14px', borderRadius: 10 }}>{status}</div>}
+
+      {section === 'account' ? (
+        <>
+          {/* Avatar */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <AvatarView avatar={user?.avatar || avatar} size={64} />
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>
+                  {user ? user.username : draft.guestName}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                  {user ? (user.email || user.linkedAccounts?.phone || 'Đã đăng nhập') : 'Chế độ Khách (chưa đăng nhập)'}
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="btn btn-secondary" onClick={openCamera}>
+                    <Camera size={14} /> Chụp ảnh
+                  </button>
+                  <button className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
+                    <ImagePlus size={14} /> Chọn ảnh từ ĐT/Máy
+                  </button>
+                  <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFilePick} />
+                </div>
+              </div>
+              {user && (
+                <button className="btn btn-danger" onClick={onLogout}>
+                  <LogOut size={14} /> Đăng xuất
+                </button>
+              )}
+            </div>
+
+            {cameraOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+                <video ref={videoRef} autoPlay playsInline style={{ width: '100%', maxWidth: 320, borderRadius: 12 }} />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-success" onClick={capturePhoto}>📸 Chụp & Lưu Avatar</button>
+                  <button className="btn btn-secondary" onClick={stopCamera}>Hủy</button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {!user ? (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>🔐 Đăng nhập / Tạo tài khoản</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className={`btn ${authMode === 'social' ? '' : 'btn-secondary'}`} onClick={() => setAuthMode('social')}>
+                  Google / Facebook
+                </button>
+                <button className={`btn ${authMode === 'phone' ? '' : 'btn-secondary'}`} onClick={() => setAuthMode('phone')}>
+                  Số điện thoại (OTP)
+                </button>
+                <button className={`btn ${authMode === 'password' ? '' : 'btn-secondary'}`} onClick={() => setAuthMode('password')}>
+                  Tài khoản & Mật khẩu
+                </button>
+              </div>
+
+              {authMode === 'social' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <input className="input" placeholder="Tên hiển thị (tùy chọn)" value={socialName} onChange={(e) => setSocialName(e.target.value)} />
+                  <input className="input" placeholder="Email Google / Facebook (tùy chọn)" value={socialEmail} onChange={(e) => setSocialEmail(e.target.value)} />
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    <button className="btn" style={{ background: '#ea4335', flex: 1 }} onClick={() => handleSocialLogin('google')}>
+                      🌐 Tiếp tục với Google
+                    </button>
+                    <button className="btn" style={{ background: '#1877f2', flex: 1 }} onClick={() => handleSocialLogin('facebook')}>
+                      📘 Tiếp tục với Facebook
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {authMode === 'phone' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input className="input" placeholder="Nhập số điện thoại (vd: 0912345678)" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                    <button className="btn" onClick={sendOtp}>
+                      <Phone size={14} /> Gửi OTP
+                    </button>
+                  </div>
+                  {otpSent && (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input className="input" placeholder="Nhập mã OTP 6 số" value={otp} onChange={(e) => setOtp(e.target.value)} />
+                      <button className="btn btn-success" onClick={verifyOtp}>Xác nhận</button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {authMode === 'password' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className={`btn ${authSubMode === 'register' ? '' : 'btn-secondary'}`} style={{ flex: 1 }} onClick={() => setAuthSubMode('register')}>
+                      Tạo mới
+                    </button>
+                    <button className={`btn ${authSubMode === 'login' ? '' : 'btn-secondary'}`} style={{ flex: 1 }} onClick={() => setAuthSubMode('login')}>
+                      Đăng nhập
+                    </button>
+                  </div>
+                  <input className="input" placeholder="Tên tài khoản" value={username} onChange={(e) => setUsername(e.target.value)} />
+                  {authSubMode === 'register' && (
+                    <input className="input" placeholder="Email (tùy chọn)" value={email} onChange={(e) => setEmail(e.target.value)} />
+                  )}
+                  <input type="password" className="input" placeholder="Mật khẩu" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <button className="btn" onClick={handlePasswordAuth}>
+                    {authSubMode === 'register' ? 'Đăng ký ngay' : 'Đăng nhập'}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Shield size={16} color="#6ee7b7" /> Liên kết tài khoản ngoài
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="input" placeholder="Google Email" value={googleEmail} onChange={(e) => setGoogleEmail(e.target.value)} />
+                <button className="btn" onClick={() => linkAccount('google', googleEmail.trim() ? { email: googleEmail.trim() } : null)}>
+                  <Link2 size={14} /> Google
+                </button>
+                {user.linkedAccounts?.google && (
+                  <button className="btn btn-secondary" onClick={() => { setGoogleEmail(''); linkAccount('google', null); }}>
+                    <Unlink size={14} />
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="input" placeholder="Kênh YouTube (@...)" value={youtubeHandle} onChange={(e) => setYoutubeHandle(e.target.value)} />
+                <button className="btn" onClick={() => linkAccount('youtube', youtubeHandle)}>Lưu</button>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="input" placeholder="Discord (user#0000)" value={discordTag} onChange={(e) => setDiscordTag(e.target.value)} />
+                <button className="btn" onClick={() => linkAccount('discord', discordTag)}>Lưu</button>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input className="input" placeholder="Steam / Riot / Game ID" value={gameId} onChange={(e) => setGameId(e.target.value)} />
+                <button className="btn" onClick={() => linkAccount('gameId', gameId)}>Lưu</button>
+              </div>
+              {user.linkedAccounts?.google && (
+                <div className="badge badge-green">
+                  <CheckCircle2 size={13} /> Đã liên kết Google: {user.linkedAccounts.google.email}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <KeyRound size={18} color="#a5b4fc" /> Cài đặt ứng dụng & API Keys
+          </div>
+
+          {!user && (
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Tên hiển thị (Khách)</label>
+              <input className="input" value={draft.guestName} onChange={(e) => setDraft({ ...draft, guestName: e.target.value })} />
+            </div>
+          )}
+
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Địa chỉ Server Backend (Internet / Local)</label>
+            <input className="input" value={draft.serverUrl} onChange={(e) => setDraft({ ...draft, serverUrl: e.target.value })} />
+          </div>
+
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              🌐 Google / Gemini API Key {serverAiReady && `(Server đã lưu sẵn: ${googleKeyMasked})`}
+            </label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="password"
+                className="input"
+                placeholder={serverAiReady ? 'Đã có sẵn trên Server (nhập mới nếu muốn đổi)' : 'AIza... / AQ...'}
+                value={draft.googleApiKey}
+                onChange={(e) => setDraft({ ...draft, googleApiKey: e.target.value })}
+              />
+              <button className="btn btn-secondary" onClick={testGoogleApi}>Kiểm tra</button>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>🤖 OpenAI API Key</label>
+              <input type="password" className="input" placeholder="sk-..." value={draft.openaiApiKey} onChange={(e) => setDraft({ ...draft, openaiApiKey: e.target.value })} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>⚡ Groq API Key</label>
+              <input type="password" className="input" placeholder="gsk_..." value={draft.groqApiKey} onChange={(e) => setDraft({ ...draft, groqApiKey: e.target.value })} />
+            </div>
+          </div>
+
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              <Webhook size={12} style={{ display: 'inline' }} /> Discord Webhook URL (tùy chọn)
+            </label>
+            <input className="input" placeholder="https://discord.com/api/webhooks/..." value={draft.discordWebhook} onChange={(e) => setDraft({ ...draft, discordWebhook: e.target.value })} />
+          </div>
+
+          <button className="btn" onClick={saveAllSettings}>
+            💾 Lưu tất cả Cài đặt & API
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

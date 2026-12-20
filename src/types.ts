@@ -1,4 +1,4 @@
-export type TabId = 'chat' | 'feed' | 'youtube' | 'voice' | 'ai' | 'automation';
+export type TabId = 'chat' | 'feed' | 'youtube' | 'voice' | 'ai' | 'automation' | 'account';
 
 export interface LinkedAccounts {
   google?: {

@@ -4,6 +4,8 @@ import type { ApiSettings } from './ApiHubModal';
 
 interface Props {
   apiSettings: ApiSettings;
+  serverAiReady?: boolean;
+  googleKeyMasked?: string;
   onOpenApiHub: () => void;
 }
 
@@ -31,7 +33,7 @@ const QUICK_PROMPTS = [
   'Tóm tắt ý tưởng app OmniHub bằng 3 gạch đầu dòng',
 ];
 
-export function AiChatTab({ apiSettings, onOpenApiHub }: Props) {
+export function AiChatTab({ apiSettings, serverAiReady, googleKeyMasked, onOpenApiHub }: Props) {
   const [messages, setMessages] = useState<AiMsg[]>([
     {
       role: 'assistant',
@@ -110,7 +112,9 @@ export function AiChatTab({ apiSettings, onOpenApiHub }: Props) {
           <div>
             <div style={{ fontWeight: 700 }}>Trợ lý AI Đa Nền Tảng</div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              {getActiveKey() || provider === 'ollama' ? `🟢 Đã sẵn sàng (${provider.toUpperCase()})` : '🟡 Chế độ Demo · Gắn API Key trong API Hub'}
+              {getActiveKey() || (provider === 'google' && serverAiReady) || provider === 'ollama'
+                ? `🟢 Đã sẵn sàng (${provider === 'google' && serverAiReady && !getActiveKey() ? `Server Key ${googleKeyMasked}` : provider.toUpperCase()})`
+                : '🟡 Chế độ Demo · Gắn API Key trong Tài khoản & Cài đặt'}
             </div>
           </div>
         </div>

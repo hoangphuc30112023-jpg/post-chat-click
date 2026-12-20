@@ -7,6 +7,7 @@ import {
   MessageCircle,
   Newspaper,
   PhoneCall,
+  User,
   UserPlus,
   X,
   Youtube,
@@ -21,6 +22,7 @@ import { AutomationTab } from './components/AutomationTab';
 import { AccountModal } from './components/AccountModal';
 import { ApiHubModal, type ApiSettings } from './components/ApiHubModal';
 import { AvatarView } from './components/AvatarView';
+import { AccountSettingsTab } from './components/AccountSettingsTab';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof MessageCircle }[] = [
   { id: 'chat', label: 'Nhắn tin', icon: MessageCircle },
@@ -29,6 +31,7 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof MessageCircle }[] = [
   { id: 'voice', label: 'Voice & Gọi điện', icon: PhoneCall },
   { id: 'ai', label: 'Nhắn tin với AI', icon: Bot },
   { id: 'automation', label: 'Auto Click & Treo Game', icon: Gamepad2 },
+  { id: 'account', label: 'Tài khoản & Cài đặt', icon: User },
 ];
 
 function getDefaultServerUrl(): string {
@@ -326,9 +329,34 @@ export default function App() {
           )}
           {activeTab === 'voice' && <VoiceTab socket={socket} username={username} onlineUsers={onlineUsers} />}
           {activeTab === 'ai' && (
-            <AiChatTab apiSettings={apiSettings} onOpenApiHub={() => setShowApiHub(true)} />
+            <AiChatTab
+              apiSettings={apiSettings}
+              serverAiReady={serverAiReady}
+              googleKeyMasked={googleKeyMasked}
+              onOpenApiHub={() => setShowApiHub(true)}
+            />
           )}
           {activeTab === 'automation' && <AutomationTab />}
+          {activeTab === 'account' && (
+            <AccountSettingsTab
+              apiSettings={apiSettings}
+              token={token}
+              user={userProfile}
+              serverAiReady={serverAiReady}
+              googleKeyMasked={googleKeyMasked}
+              onAuthSuccess={(newToken, newUser) => {
+                setToken(newToken);
+                setUserProfile(newUser);
+                localStorage.setItem('omni_token', newToken);
+              }}
+              onLogout={() => {
+                setToken('');
+                setUserProfile(null);
+                localStorage.removeItem('omni_token');
+              }}
+              onSaveSettings={saveApiSettings}
+            />
+          )}
         </div>
       </main>
 
@@ -343,7 +371,7 @@ export default function App() {
               onClick={() => setActiveTab(item.id)}
             >
               <Icon size={18} />
-              <span>{item.id === 'automation' ? 'Auto' : item.id === 'voice' ? 'Voice' : item.label.split(' ')[0]}</span>
+              <span>{item.id === 'automation' ? 'Auto' : item.id === 'voice' ? 'Voice' : item.id === 'account' ? 'Tôi' : item.label.split(' ')[0]}</span>
             </button>
           );
         })}
