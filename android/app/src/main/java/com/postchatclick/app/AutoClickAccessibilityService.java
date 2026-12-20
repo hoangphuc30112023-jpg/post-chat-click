@@ -11,16 +11,19 @@ public class AutoClickAccessibilityService extends AccessibilityService {
     public static AutoClickAccessibilityService instance;
     private static final Handler handler = new Handler(Looper.getMainLooper());
     private static boolean running = false;
-    private static float targetX = 500f;
-    private static float targetY = 500f;
+    private static float[][] points = new float[][]{{500f, 500f}};
+    private static int pointIndex = 0;
     private static long intervalMs = 500L;
 
     private static final Runnable clickRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!running || instance == null) return;
+            if (!running || instance == null || points.length == 0) return;
+            float[] pt = points[pointIndex % points.length];
+            pointIndex = (pointIndex + 1) % points.length;
+
             Path path = new Path();
-            path.moveTo(targetX, targetY);
+            path.moveTo(pt[0], pt[1]);
             GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 40);
             GestureDescription.Builder builder = new GestureDescription.Builder();
             builder.addStroke(stroke);
@@ -51,8 +54,13 @@ public class AutoClickAccessibilityService extends AccessibilityService {
     }
 
     public static void startClicking(float x, float y, long interval) {
-        targetX = x;
-        targetY = y;
+        startMultiClicking(new float[][]{{x, y}}, interval);
+    }
+
+    public static void startMultiClicking(float[][] pts, long interval) {
+        if (pts == null || pts.length == 0) return;
+        points = pts;
+        pointIndex = 0;
         intervalMs = Math.max(50L, interval);
         running = true;
         handler.removeCallbacks(clickRunnable);

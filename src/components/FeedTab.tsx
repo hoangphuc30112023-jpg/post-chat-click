@@ -92,7 +92,8 @@ function extractYouTubeId(url: string): string | null {
 export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts }: Props) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [search, setSearch] = useState('');
-  const [feedFilter, setFeedFilter] = useState<'all' | 'others' | 'following' | 'mine' | 'saved'>('all');
+  const [feedFilter, setFeedFilter] = useState<'all' | 'others' | 'following' | 'mine' | 'saved' | 'leaderboard'>('all');
+  const [leaderboard, setLeaderboard] = useState<{ topCreators: { username: string; followers: number }[]; topPosts: Post[] }>({ topCreators: [], topPosts: [] });
   const [selectedAuthor, setSelectedAuthor] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
@@ -151,6 +152,10 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     fetch(`${apiSettings.serverUrl}/api/blocks?username=${encodeURIComponent(username)}`)
       .then((r) => r.json())
       .then((list) => Array.isArray(list) && setBlockedUsers(list))
+      .catch(() => {});
+    fetch(`${apiSettings.serverUrl}/api/leaderboard`)
+      .then((r) => r.json())
+      .then((data) => data && setLeaderboard({ topCreators: data.topCreators || [], topPosts: data.topPosts || [] }))
       .catch(() => {});
 
     const onNewPost = (post: Post) => setPosts((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
@@ -583,6 +588,19 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           <button className={`tab-item ${feedFilter === 'saved' ? 'active' : ''}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('saved'); }}>
             Đã lưu ({bookmarks.length})
           </button>
+          <button
+            className={`tab-item ${feedFilter === 'leaderboard' ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedAuthor(null);
+              setFeedFilter('leaderboard');
+              fetch(`${apiSettings.serverUrl}/api/leaderboard`)
+                .then((r) => r.json())
+                .then((data) => data && setLeaderboard({ topCreators: data.topCreators || [], topPosts: data.topPosts || [] }))
+                .catch(() => {});
+            }}
+          >
+            Xếp hạng
+          </button>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 170 }}>
           <Search size={14} color="var(--text-secondary)" />
@@ -596,13 +614,42 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         </div>
       </div>
 
-      {filteredPosts.length === 0 && (
+      {feedFilter === 'leaderboard' && (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>Top Tác Giả Nổi Bật</div>
+          {leaderboard.topCreators.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chưa có dữ liệu xếp hạng.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {leaderboard.topCreators.map((c, idx) => (
+                <div key={c.username} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-input)', padding: '8px 12px', borderRadius: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <strong style={{ color: 'var(--accent)', width: 22 }}>#{idx + 1}</strong>
+                    <AvatarView name={c.username} size={28} />
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{c.username}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{c.followers} người theo dõi</div>
+                    </div>
+                  </div>
+                  {c.username !== username && (
+                    <button className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => toggleFollow(c.username)}>
+                      {following.includes(c.username) ? 'Đang theo dõi' : 'Follow'}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {feedFilter !== 'leaderboard' && filteredPosts.length === 0 && (
         <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
           Chưa có bài đăng nào trong mục này.
         </div>
       )}
 
-      {filteredPosts.map((post) => {
+      {feedFilter !== 'leaderboard' && filteredPosts.map((post) => {
         const myReaction = post.reactions?.[username] || (post.likedBy.includes(username) ? '👍' : '');
         const isFollowing = following.includes(post.author);
         const followerTotal = followersCount[post.author] || 0;

@@ -424,6 +424,40 @@ app.post('/api/config/keys', (req, res) => {
 });
 
 // Auth & Account Linking
+app.post('/api/auth/change-password', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+  const { currentPassword, newPassword } = req.body || {};
+  if (!newPassword || newPassword.length < 4) {
+    return res.status(400).json({ error: 'Mật khẩu mới phải từ 4 ký tự trở lên.' });
+  }
+  if (user.passwordHash && currentPassword && !verifyPassword(currentPassword, user.passwordHash)) {
+    return res.status(401).json({ error: 'Mật khẩu hiện tại không đúng.' });
+  }
+  user.passwordHash = hashPassword(newPassword);
+  saveData(store);
+  res.json({ ok: true, message: 'Đã đổi mật khẩu thành công!' });
+});
+
+app.get('/api/leaderboard', (_req, res) => {
+  const followersMap = {};
+  for (const list of Object.values(store.follows || {})) {
+    for (const target of list) {
+      followersMap[target] = (followersMap[target] || 0) + 1;
+    }
+  }
+  const topCreators = Object.entries(followersMap)
+    .map(([username, followers]) => ({ username, followers }))
+    .sort((a, b) => b.followers - a.followers)
+    .slice(0, 10);
+
+  const topPosts = [...store.posts]
+    .sort((a, b) => (b.likes + (b.comments?.length || 0)) - (a.likes + (a.comments?.length || 0)))
+    .slice(0, 5);
+
+  res.json({ topCreators, topPosts });
+});
+
 app.post('/api/auth/register', (req, res) => {
   const { username, email, password, avatar } = req.body || {};
   if (!username?.trim() || !password || password.length < 4) {

@@ -104,6 +104,9 @@ export function AccountSettingsTab({
   const [draft, setDraft] = useState<ApiSettings>(apiSettings);
   const [bio, setBio] = useState(user?.bio || '');
   const [stats, setStats] = useState({ postsCount: 0, followersCount: 0, followingCount: 0, friendsCount: 0, totalLikes: 0 });
+  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
 
@@ -116,7 +119,37 @@ export function AccountSettingsTab({
         if (typeof data.postsCount === 'number') setStats(data);
       })
       .catch(() => {});
+    fetch(`${apiSettings.serverUrl}/api/blocks?username=${encodeURIComponent(targetName)}`)
+      .then((r) => r.json())
+      .then((list) => Array.isArray(list) && setBlockedUsers(list))
+      .catch(() => {});
   }, [user?.username, apiSettings.guestName, apiSettings.serverUrl]);
+
+  const changePassword = async () => {
+    setError('');
+    setStatus('');
+    const res = await fetch(`${draft.serverUrl}/api/auth/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Không thể đổi mật khẩu.');
+    setCurrentPassword('');
+    setNewPassword('');
+    setStatus(data.message);
+  };
+
+  const unblockUser = async (target: string) => {
+    const me = user?.username || apiSettings.guestName;
+    const res = await fetch(`${draft.serverUrl}/api/blocks/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blocker: me, target }),
+    });
+    const data = await res.json();
+    if (Array.isArray(data.blocks)) setBlockedUsers(data.blocks);
+  };
 
   const saveBio = async () => {
     if (!token) return;
@@ -524,6 +557,31 @@ export function AccountSettingsTab({
                   <CheckCircle2 size={13} /> Đã liên kết Google: {user.linkedAccounts.google.email}
                 </div>
               )}
+
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>Bảo mật: Đổi mật khẩu</div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input type="password" className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Mật khẩu hiện tại (nếu có)" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
+                  <input type="password" className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Mật khẩu mới (>= 4 ký tự)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+                  <button className="btn btn-secondary" onClick={changePassword}>Đổi mật khẩu</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {blockedUsers.length > 0 && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>Danh sách đã chặn ({blockedUsers.length})</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {blockedUsers.map((b) => (
+                  <div key={b} className="badge" style={{ padding: '5px 10px' }}>
+                    <span>{b}</span>
+                    <button onClick={() => unblockUser(b)} style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', fontWeight: 700, marginLeft: 4 }}>
+                      Bỏ chặn
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </>
