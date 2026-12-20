@@ -115,6 +115,11 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
         setTypingUser('');
       }
     };
+    const onMsgUpdated = (updated: ChatMessage) => {
+      if (updated.room === activeRoom) {
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      }
+    };
     const onTyping = ({ room, username: who }: { room: string; username: string }) => {
       if (room === activeRoom && who !== username) {
         setTypingUser(who);
@@ -125,10 +130,12 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
 
     socket.on('room-history', onHistory);
     socket.on('new-message', onNewMsg);
+    socket.on('message-updated', onMsgUpdated);
     socket.on('chat-typing', onTyping);
     return () => {
       socket.off('room-history', onHistory);
       socket.off('new-message', onNewMsg);
+      socket.off('message-updated', onMsgUpdated);
       socket.off('chat-typing', onTyping);
     };
   }, [socket, activeRoom, username]);
@@ -392,6 +399,25 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
                   {m.sender} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
                 </div>
                 {m.text && <div>{m.text}</div>}
+                {m.poll && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, minWidth: 210 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>{m.poll.question}</div>
+                    {m.poll.options.map((opt, idx) => {
+                      const voted = opt.votes.includes(username);
+                      return (
+                        <button
+                          key={idx}
+                          className={`btn ${voted ? '' : 'btn-secondary'}`}
+                          style={{ justifyContent: 'space-between', padding: '6px 10px', fontSize: 12.5 }}
+                          onClick={() => socket.emit('poll-vote', { room: activeRoom, messageId: m.id, optionIndex: idx, username })}
+                        >
+                          <span>{opt.label}</span>
+                          <span>{opt.votes.length} phiếu</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 {m.imageUrl && (
                   <img
                     src={m.imageUrl}
@@ -408,10 +434,26 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
           <div ref={bottomRef} />
         </div>
 
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {QUICK_EMOJIS.map((em) => (
             <button key={em} className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 13 }} onClick={() => setInput((prev) => prev + em)}>
               {em}
+            </button>
+          ))}
+          <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginLeft: 4 }}>Lệnh:</span>
+          {[
+            { label: '/dice', val: '/dice' },
+            { label: '/rps', val: '/rps búa' },
+            { label: '/ai', val: '/ai ' },
+            { label: '/poll', val: '/poll Chơi game gì? | Liên Quân | Minecraft' },
+          ].map((cmd) => (
+            <button
+              key={cmd.label}
+              className="ghost-btn"
+              style={{ padding: '3px 7px', fontSize: 11.5 }}
+              onClick={() => setInput(cmd.val)}
+            >
+              {cmd.label}
             </button>
           ))}
         </div>

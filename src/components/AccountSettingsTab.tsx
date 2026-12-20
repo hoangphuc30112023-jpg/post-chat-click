@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -98,8 +98,35 @@ export function AccountSettingsTab({
   const [gameId, setGameId] = useState(user?.linkedAccounts?.gameId || '');
 
   const [draft, setDraft] = useState<ApiSettings>(apiSettings);
+  const [bio, setBio] = useState(user?.bio || '');
+  const [stats, setStats] = useState({ postsCount: 0, followersCount: 0, followingCount: 0, friendsCount: 0, totalLikes: 0 });
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const targetName = user?.username || apiSettings.guestName;
+    if (!targetName) return;
+    fetch(`${apiSettings.serverUrl}/api/profile/stats?username=${encodeURIComponent(targetName)}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (typeof data.postsCount === 'number') setStats(data);
+      })
+      .catch(() => {});
+  }, [user?.username, apiSettings.guestName, apiSettings.serverUrl]);
+
+  const saveBio = async () => {
+    if (!token) return;
+    const res = await fetch(`${draft.serverUrl}/api/auth/bio`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ bio }),
+    });
+    const data = await res.json();
+    if (res.ok && data.user) {
+      onAuthSuccess(token, data.user);
+      setStatus('Đã cập nhật tiểu sử!');
+    }
+  };
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -334,9 +361,29 @@ export function AccountSettingsTab({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
                 <video ref={videoRef} autoPlay playsInline style={{ width: '100%', maxWidth: 320, borderRadius: 12 }} />
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button className="btn btn-success" onClick={capturePhoto}>📸 Chụp & Lưu Avatar</button>
+                  <button className="btn btn-success" onClick={capturePhoto}>Chụp & Lưu Avatar</button>
                   <button className="btn btn-secondary" onClick={stopCamera}>Hủy</button>
                 </div>
+              </div>
+            )}
+
+            {/* Profile Stats */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12, textAlign: 'center' }}>
+              <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.postsCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Bài viết</div></div>
+              <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.followersCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Theo dõi</div></div>
+              <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.friendsCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Bạn bè</div></div>
+              <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.totalLikes}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Lượt thích</div></div>
+            </div>
+
+            {user && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  className="input"
+                  placeholder="Viết tiểu sử (Bio) giới thiệu bản thân..."
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                />
+                <button className="btn btn-secondary" onClick={saveBio}>Lưu Bio</button>
               </div>
             )}
           </div>

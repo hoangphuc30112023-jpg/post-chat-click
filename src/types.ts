@@ -16,7 +16,13 @@ export interface UserProfile {
   username: string;
   email: string;
   avatar: string;
+  bio?: string;
   linkedAccounts: LinkedAccounts;
+}
+
+export interface ChatPoll {
+  question: string;
+  options: { label: string; votes: string[] }[];
 }
 
 export interface ChatMessage {
@@ -26,6 +32,7 @@ export interface ChatMessage {
   text: string;
   imageUrl?: string;
   audioUrl?: string;
+  poll?: ChatPoll;
   createdAt: string;
 }
 

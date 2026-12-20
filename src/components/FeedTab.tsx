@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   Camera,
   Film,
   Heart,
@@ -89,8 +90,9 @@ function extractYouTubeId(url: string): string | null {
 export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts }: Props) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [search, setSearch] = useState('');
-  const [feedFilter, setFeedFilter] = useState<'all' | 'others' | 'following' | 'mine'>('all');
+  const [feedFilter, setFeedFilter] = useState<'all' | 'others' | 'following' | 'mine' | 'saved'>('all');
   const [selectedAuthor, setSelectedAuthor] = useState<string | null>(null);
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
 
   const [showComposer, setShowComposer] = useState(true);
   const [content, setContent] = useState('');
@@ -139,6 +141,10 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
 
     loadFollows();
     loadStories();
+    fetch(`${apiSettings.serverUrl}/api/bookmarks?username=${encodeURIComponent(username)}`)
+      .then((r) => r.json())
+      .then((list) => Array.isArray(list) && setBookmarks(list))
+      .catch(() => {});
 
     const onNewPost = (post: Post) => setPosts((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
     const onUpdated = (post: Post) => setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
@@ -247,8 +253,19 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     if (feedFilter === 'others') return p.author !== username;
     if (feedFilter === 'following') return following.includes(p.author);
     if (feedFilter === 'mine') return p.author === username;
+    if (feedFilter === 'saved') return bookmarks.includes(p.id);
     return true;
   });
+
+  const toggleBookmark = async (postId: string) => {
+    const res = await fetch(`${apiSettings.serverUrl}/api/bookmarks/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, postId }),
+    });
+    const data = await res.json();
+    if (Array.isArray(data.bookmarks)) setBookmarks(data.bookmarks);
+  };
 
   const createStory = async () => {
     if (!storyMedia && !storyText.trim()) return;
@@ -531,6 +548,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           <button className={`tab-item ${feedFilter === 'mine' ? 'active' : ''}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('mine'); }}>
             Của tôi
           </button>
+          <button className={`tab-item ${feedFilter === 'saved' ? 'active' : ''}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('saved'); }}>
+            Đã lưu ({bookmarks.length})
+          </button>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 170 }}>
           <Search size={14} color="var(--text-secondary)" />
@@ -647,6 +667,12 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <MessageSquare size={13} /> {post.comments.length}
               </span>
+              <button
+                className={`ghost-btn ${bookmarks.includes(post.id) ? 'active' : ''}`}
+                onClick={() => toggleBookmark(post.id)}
+              >
+                <Bookmark size={14} /> {bookmarks.includes(post.id) ? 'Đã lưu' : 'Lưu'}
+              </button>
               <button
                 className="ghost-btn"
                 onClick={() => {

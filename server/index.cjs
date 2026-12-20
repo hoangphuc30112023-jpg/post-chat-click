@@ -54,6 +54,7 @@ const defaultData = {
   friendRequests: [],
   groups: [],
   follows: {},
+  bookmarks: {},
   stories: [],
   posts: [
     {
@@ -109,6 +110,7 @@ function loadData() {
         friendRequests: parsed.friendRequests || [],
         groups: parsed.groups || [],
         follows: parsed.follows || {},
+        bookmarks: parsed.bookmarks || {},
         stories: parsed.stories || [],
         posts: parsed.posts || defaultData.posts,
         messages: parsed.messages || defaultData.messages,
@@ -203,6 +205,7 @@ function sanitizeUser(u) {
     username: u.username,
     email: u.email,
     avatar: u.avatar,
+    bio: u.bio || '',
     createdAt: u.createdAt,
     linkedAccounts: u.linkedAccounts || {},
   };
@@ -487,6 +490,53 @@ app.post('/api/auth/avatar', (req, res) => {
   user.avatar = avatar;
   saveData(store);
   res.json({ user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/bio', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+  user.bio = (req.body?.bio || '').toString().slice(0, 200);
+  saveData(store);
+  res.json({ user: sanitizeUser(user) });
+});
+
+app.get('/api/profile/stats', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  if (!username) return res.json({ postsCount: 0, followersCount: 0, followingCount: 0, friendsCount: 0, totalLikes: 0 });
+  const userPosts = store.posts.filter((p) => p.author === username);
+  const totalLikes = userPosts.reduce((sum, p) => sum + (p.likes || 0), 0);
+  let followersCount = 0;
+  for (const list of Object.values(store.follows || {})) {
+    if (list.includes(username)) followersCount += 1;
+  }
+  const followingCount = (store.follows?.[username] || []).length;
+  const friendsCount = (store.friends?.[username] || []).length;
+  res.json({
+    postsCount: userPosts.length,
+    followersCount,
+    followingCount,
+    friendsCount,
+    totalLikes,
+  });
+});
+
+// Bookmarks APIs
+app.get('/api/bookmarks', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  res.json((store.bookmarks && store.bookmarks[username]) || []);
+});
+
+app.post('/api/bookmarks/toggle', (req, res) => {
+  const { username, postId } = req.body || {};
+  if (!username || !postId) return res.status(400).json({ error: 'Thiếu thông tin.' });
+  if (!store.bookmarks) store.bookmarks = {};
+  const list = store.bookmarks[username] || [];
+  const idx = list.indexOf(postId);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.unshift(postId);
+  store.bookmarks[username] = list;
+  saveData(store);
+  res.json({ bookmarks: list });
 });
 
 // Phone OTP Login (dev/demo OTP included when SMS gateway isn't configured)
@@ -1149,14 +1199,39 @@ io.on('connection', (socket) => {
     socket.to(`chat:${room}`).emit('chat-typing', { room, username });
   });
 
-  socket.on('send-message', ({ room, sender, text, imageUrl, audioUrl }) => {
+  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl }) => {
     if ((!text || !text.trim()) && !imageUrl && !audioUrl) return;
     if (!store.messages[room]) store.messages[room] = [];
+    const cleanText = (text || '').trim();
+    const senderName = sender || 'Ẩn danh';
+
+    // Handle /poll command: /poll Câu hỏi | Lựa chọn 1 | Lựa chọn 2
+    if (cleanText.startsWith('/poll ')) {
+      const parts = cleanText.slice(6).split('|').map((s) => s.trim()).filter(Boolean);
+      const question = parts[0] || 'Bình chọn nhanh';
+      const opts = parts.slice(1).length >= 2 ? parts.slice(1) : ['Đồng ý', 'Không đồng ý'];
+      const pollMsg = {
+        id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        room,
+        sender: senderName,
+        text: '',
+        poll: {
+          question,
+          options: opts.map((label) => ({ label, votes: [] })),
+        },
+        createdAt: new Date().toISOString(),
+      };
+      store.messages[room].push(pollMsg);
+      saveData(store);
+      io.to(`chat:${room}`).emit('new-message', pollMsg);
+      return;
+    }
+
     const msg = {
       id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       room,
-      sender: sender || 'Ẩn danh',
-      text: (text || '').trim(),
+      sender: senderName,
+      text: cleanText,
       imageUrl: imageUrl || '',
       audioUrl: audioUrl || '',
       createdAt: new Date().toISOString(),
@@ -1166,6 +1241,64 @@ io.on('connection', (socket) => {
     saveData(store);
     io.to(`chat:${room}`).emit('new-message', msg);
     socket.broadcast.emit('chat-notify', { room, sender: msg.sender });
+
+    // Mini-games & /ai slash commands in Chat
+    const pushBotMsg = (botText) => {
+      const botMsg = {
+        id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        room,
+        sender: 'Bot',
+        text: botText,
+        createdAt: new Date().toISOString(),
+      };
+      store.messages[room].push(botMsg);
+      saveData(store);
+      io.to(`chat:${room}`).emit('new-message', botMsg);
+    };
+
+    if (cleanText === '/dice') {
+      const roll = Math.floor(Math.random() * 6) + 1;
+      pushBotMsg(`${senderName} tung xúc xắc được số: ${roll}`);
+    } else if (cleanText.startsWith('/rps')) {
+      const userChoice = cleanText.slice(4).trim().toLowerCase() || 'búa';
+      const choices = ['kéo', 'búa', 'bao'];
+      const botChoice = choices[Math.floor(Math.random() * 3)];
+      pushBotMsg(`${senderName} ra "${userChoice}" — Bot ra "${botChoice}"!`);
+    } else if (cleanText.startsWith('/ai ')) {
+      const prompt = cleanText.slice(4).trim();
+      const gKey = (process.env.GEMINI_API_KEY || '').trim();
+      if (!gKey) {
+        pushBotMsg(`AI (Demo): Bạn vừa hỏi "${prompt}". Hãy gắn GEMINI_API_KEY trên server để AI trả lời thật.`);
+      } else {
+        try {
+          const resp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(gKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: `Trả lời ngắn gọn bằng tiếng Việt: ${prompt}` }] }] }),
+            }
+          );
+          const data = await resp.json();
+          const reply = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || 'AI không phản hồi.';
+          pushBotMsg(`AI: ${reply}`);
+        } catch {
+          pushBotMsg('AI: Lỗi kết nối Google API.');
+        }
+      }
+    }
+  });
+
+  socket.on('poll-vote', ({ room, messageId, optionIndex, username }) => {
+    const list = store.messages[room] || [];
+    const msg = list.find((m) => m.id === messageId && m.poll);
+    if (!msg || !msg.poll.options[optionIndex]) return;
+    msg.poll.options.forEach((opt) => {
+      opt.votes = opt.votes.filter((u) => u !== username);
+    });
+    msg.poll.options[optionIndex].votes.push(username);
+    saveData(store);
+    io.to(`chat:${room}`).emit('message-updated', msg);
   });
 
   socket.on('voice-join', ({ roomId, username }) => {
