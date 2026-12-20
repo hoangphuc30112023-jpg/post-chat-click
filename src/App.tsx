@@ -23,6 +23,8 @@ import { AccountModal } from './components/AccountModal';
 import { ApiHubModal, type ApiSettings } from './components/ApiHubModal';
 import { AvatarView } from './components/AvatarView';
 import { AccountSettingsTab } from './components/AccountSettingsTab';
+import { AuthGate } from './components/AuthGate';
+import { TRANSLATIONS, type Lang } from './i18n';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof MessageCircle }[] = [
   { id: 'chat', label: 'Nhắn tin', icon: MessageCircle },
@@ -63,10 +65,17 @@ function loadApiSettings(): ApiSettings {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
+  const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
   const [apiSettings, setApiSettings] = useState<ApiSettings>(loadApiSettings);
 
   const [token, setToken] = useState(() => localStorage.getItem('omni_token') || '');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [authChecking, setAuthChecking] = useState(() => !!localStorage.getItem('omni_token'));
+
+  const changeLang = (next: Lang) => {
+    setLang(next);
+    localStorage.setItem('omni_lang', next);
+  };
 
   const [youtubeId, setYoutubeId] = useState('jfKfPfyJRdk');
   const [miniPlayer, setMiniPlayer] = useState(false);
@@ -81,7 +90,22 @@ export default function App() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => setShowSplash(false), 1800);
-    return () => window.clearTimeout(timer);
+    if (!showSplash && !authChecking && !userProfile) {
+    return (
+      <AuthGate
+        serverUrl={apiSettings.serverUrl}
+        lang={lang}
+        onChangeLang={changeLang}
+        onAuthSuccess={(newToken, newUser) => {
+          setToken(newToken);
+          setUserProfile(newUser);
+          localStorage.setItem('omni_token', newToken);
+        }}
+      />
+    );
+  }
+
+  return () => window.clearTimeout(timer);
   }, []);
 
   const refreshServerConfig = () => {
@@ -102,7 +126,10 @@ export default function App() {
   const avatar = userProfile?.avatar || apiSettings.guestAvatar;
 
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      setAuthChecking(false);
+      return;
+    }
     fetch(`${apiSettings.serverUrl}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
@@ -114,7 +141,8 @@ export default function App() {
           setToken('');
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setAuthChecking(false));
   }, [token, apiSettings.serverUrl]);
 
   const socket = useMemo(() => io(apiSettings.serverUrl, { autoConnect: true }), [apiSettings.serverUrl]);
@@ -137,7 +165,22 @@ export default function App() {
 
     if (socket.connected) onConnect();
 
-    return () => {
+    if (!showSplash && !authChecking && !userProfile) {
+    return (
+      <AuthGate
+        serverUrl={apiSettings.serverUrl}
+        lang={lang}
+        onChangeLang={changeLang}
+        onAuthSuccess={(newToken, newUser) => {
+          setToken(newToken);
+          setUserProfile(newUser);
+          localStorage.setItem('omni_token', newToken);
+        }}
+      />
+    );
+  }
+
+  return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('online-users', onOnline);
@@ -172,6 +215,21 @@ export default function App() {
     apiSettings.discordWebhook,
     apiSettings.telegramToken,
   ].filter(Boolean).length;
+
+  if (!showSplash && !authChecking && !userProfile) {
+    return (
+      <AuthGate
+        serverUrl={apiSettings.serverUrl}
+        lang={lang}
+        onChangeLang={changeLang}
+        onAuthSuccess={(newToken, newUser) => {
+          setToken(newToken);
+          setUserProfile(newUser);
+          localStorage.setItem('omni_token', newToken);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -242,14 +300,29 @@ export default function App() {
 
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          return (
+          if (!showSplash && !authChecking && !userProfile) {
+    return (
+      <AuthGate
+        serverUrl={apiSettings.serverUrl}
+        lang={lang}
+        onChangeLang={changeLang}
+        onAuthSuccess={(newToken, newUser) => {
+          setToken(newToken);
+          setUserProfile(newUser);
+          localStorage.setItem('omni_token', newToken);
+        }}
+      />
+    );
+  }
+
+  return (
             <button
               key={item.id}
               className={`nav-btn ${activeTab === item.id ? 'active' : ''}`}
               onClick={() => setActiveTab(item.id)}
             >
               <Icon size={18} />
-              <span>{item.label}</span>
+              <span>{TRANSLATIONS[lang].nav[item.id]}</span>
             </button>
           );
         })}
@@ -284,10 +357,10 @@ export default function App() {
         <header className="topbar">
           <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="mobile-only"><AvatarView avatar={avatar} size={26} /></span>
-            {NAV_ITEMS.find((i) => i.id === activeTab)?.label}
+            {TRANSLATIONS[lang].nav[activeTab]}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span className="badge desktop-only">👥 {onlineUsers.length} đang online</span>
+            <span className="badge desktop-only">👥 {onlineUsers.length} {TRANSLATIONS[lang].common.online}</span>
             <span className={`badge desktop-only ${serverAiReady || apiCount > 0 ? 'badge-green' : ''}`}>
               {serverAiReady ? `🔑 Server API Ready (${googleKeyMasked})` : `🔑 ${apiCount} API đã gắn`}
             </span>
@@ -340,6 +413,8 @@ export default function App() {
           {activeTab === 'account' && (
             <AccountSettingsTab
               apiSettings={apiSettings}
+              lang={lang}
+              onChangeLang={changeLang}
               token={token}
               user={userProfile}
               serverAiReady={serverAiReady}
@@ -364,14 +439,29 @@ export default function App() {
       <nav className="mobile-nav">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          return (
+          if (!showSplash && !authChecking && !userProfile) {
+    return (
+      <AuthGate
+        serverUrl={apiSettings.serverUrl}
+        lang={lang}
+        onChangeLang={changeLang}
+        onAuthSuccess={(newToken, newUser) => {
+          setToken(newToken);
+          setUserProfile(newUser);
+          localStorage.setItem('omni_token', newToken);
+        }}
+      />
+    );
+  }
+
+  return (
             <button
               key={item.id}
               className={`mobile-nav-btn ${activeTab === item.id ? 'active' : ''}`}
               onClick={() => setActiveTab(item.id)}
             >
               <Icon size={18} />
-              <span>{item.id === 'automation' ? 'Auto' : item.id === 'voice' ? 'Voice' : item.id === 'account' ? 'Tôi' : item.label.split(' ')[0]}</span>
+              <span>{TRANSLATIONS[lang].mobileNav[item.id]}</span>
             </button>
           );
         })}

@@ -13,12 +13,15 @@ import {
   User,
   Webhook,
 } from 'lucide-react';
+import type { Lang } from '../i18n';
 import type { UserProfile } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
 
 interface Props {
   apiSettings: ApiSettings;
+  lang: Lang;
+  onChangeLang: (lang: Lang) => void;
   token: string;
   user: UserProfile | null;
   serverAiReady: boolean;
@@ -55,6 +58,8 @@ function resizeImageToAvatar(file: File): Promise<string> {
 
 export function AccountSettingsTab({
   apiSettings,
+  lang,
+  onChangeLang,
   token,
   user,
   serverAiReady,
@@ -434,6 +439,14 @@ export function AccountSettingsTab({
               <input className="input" value={draft.guestName} onChange={(e) => setDraft({ ...draft, guestName: e.target.value })} />
             </div>
           )}
+
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>🌐 Ngôn ngữ / Language</label>
+            <select className="select" value={lang} onChange={(e) => onChangeLang(e.target.value as Lang)}>
+              <option value="vi">🇻🇳 Tiếng Việt</option>
+              <option value="en">🇺🇸 English</option>
+            </select>
+          </div>
 
           <div>
             <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Địa chỉ Server Backend (Internet / Local)</label>

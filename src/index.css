@@ -382,13 +382,14 @@ body {
   }
 
   .topbar {
-    padding: 0 14px;
-    height: 54px;
+    padding: 0 12px;
+    padding-top: env(safe-area-inset-top);
+    height: calc(54px + env(safe-area-inset-top));
   }
 
   .content-area {
     padding: 12px;
-    padding-bottom: 78px;
+    padding-bottom: calc(82px + env(safe-area-inset-bottom));
   }
 
   .chat-layout {
@@ -403,14 +404,16 @@ body {
     bottom: 0;
     left: 0;
     right: 0;
-    height: 64px;
-    background: rgba(12, 17, 30, 0.92);
+    height: calc(64px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: rgba(12, 17, 30, 0.95);
     backdrop-filter: blur(18px);
     border-top: 1px solid var(--border);
     z-index: 45;
     justify-content: space-around;
     align-items: center;
-    padding: 0 6px;
+    padding-left: 4px;
+    padding-right: 4px;
   }
 
   .mobile-nav-btn {

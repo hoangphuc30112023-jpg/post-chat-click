@@ -302,6 +302,22 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               <span className="badge" style={{ marginLeft: 'auto' }}>
                 <MessageSquare size={13} /> {post.comments.length} Bình luận
               </span>
+              <button
+                className="btn btn-secondary"
+                style={{ padding: '5px 9px', fontSize: 12 }}
+                onClick={() => {
+                  navigator.vibrate?.(10);
+                  if (navigator.share) {
+                    navigator.share({ title: `${post.author} — Post Chat Click`, text: post.content }).catch(() => {});
+                  } else {
+                    navigator.clipboard?.writeText(`${post.author}: ${post.content}`);
+                    setShareMsg('📋 Đã copy nội dung bài viết!');
+                    setTimeout(() => setShareMsg(''), 2500);
+                  }
+                }}
+              >
+                <Share2 size={13} /> Chia sẻ
+              </button>
               {apiSettings.discordWebhook && (
                 <button className="btn btn-secondary" onClick={() => pushToDiscord(post)}>
                   <Share2 size={13} /> Discord
