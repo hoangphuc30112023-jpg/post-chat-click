@@ -101,6 +101,7 @@ export function AccountSettingsTab({
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraCaptureRef = useRef<HTMLInputElement>(null);
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -118,7 +119,7 @@ export function AccountSettingsTab({
         if (videoRef.current) videoRef.current.srcObject = stream;
       }, 60);
     } catch {
-      setError('Không mở được Camera. Hãy dùng nút "Chọn ảnh từ ĐT/Máy".');
+      cameraCaptureRef.current?.click();
     }
   };
 
@@ -315,6 +316,7 @@ export function AccountSettingsTab({
                     <ImagePlus size={14} /> Chọn ảnh từ ĐT/Máy
                   </button>
                   <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFilePick} />
+                  <input ref={cameraCaptureRef} type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={handleFilePick} />
                 </div>
               </div>
               {user && (

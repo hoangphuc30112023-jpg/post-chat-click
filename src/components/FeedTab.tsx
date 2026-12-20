@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Film,
   Flame,
   Heart,
@@ -107,6 +108,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [followersCount, setFollowersCount] = useState<Record<string, number>>({});
 
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
 
   const loadFollows = () => {
@@ -300,6 +302,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            <button className="ghost-btn" onClick={() => cameraInputRef.current?.click()}>
+              <Camera size={16} color="#38bdf8" /> Chụp ảnh
+            </button>
             <button className="ghost-btn" onClick={() => imageInputRef.current?.click()}>
               <ImagePlus size={16} color="#4ade80" /> Ảnh
             </button>
@@ -311,6 +316,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             </button>
           </div>
 
+          <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={handleImagePick} />
           <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImagePick} />
           <input ref={videoInputRef} type="file" accept="video/*" style={{ display: 'none' }} onChange={handleVideoPick} />
 
