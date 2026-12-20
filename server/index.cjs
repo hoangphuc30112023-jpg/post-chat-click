@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
+const { Pool } = require('pg');
 
 const PORT = process.env.PORT || 3001;
 const DATA_FILE = path.join(__dirname, 'data.json');
@@ -53,6 +54,7 @@ const defaultData = {
   friendRequests: [],
   groups: [],
   follows: {},
+  stories: [],
   posts: [
     {
       id: 'post-1',
@@ -107,6 +109,7 @@ function loadData() {
         friendRequests: parsed.friendRequests || [],
         groups: parsed.groups || [],
         follows: parsed.follows || {},
+        stories: parsed.stories || [],
         posts: parsed.posts || defaultData.posts,
         messages: parsed.messages || defaultData.messages,
       };
@@ -117,15 +120,51 @@ function loadData() {
   return JSON.parse(JSON.stringify(defaultData));
 }
 
+let pgPool = null;
+if (process.env.DATABASE_URL) {
+  pgPool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_URL.includes('localhost') ? false : { rejectUnauthorized: false },
+  });
+}
+
 function saveData(data) {
   try {
     fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
   } catch (err) {
     console.error('Failed to save data.json:', err.message);
   }
+  if (pgPool) {
+    pgPool
+      .query(
+        'INSERT INTO omnihub_store (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()',
+        ['main', JSON.stringify(data)]
+      )
+      .catch((err) => console.error('PG save error:', err.message));
+  }
 }
 
 const store = loadData();
+
+async function initPgStore() {
+  if (!pgPool) return;
+  try {
+    await pgPool.query(
+      'CREATE TABLE IF NOT EXISTS omnihub_store (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMP DEFAULT NOW())'
+    );
+    const res = await pgPool.query('SELECT data FROM omnihub_store WHERE id = $1', ['main']);
+    if (res.rows[0]?.data) {
+      Object.assign(store, res.rows[0].data);
+      console.log('[DB] Loaded persistent state from PostgreSQL');
+    } else {
+      saveData(store);
+      console.log('[DB] Initialized PostgreSQL store');
+    }
+  } catch (err) {
+    console.error('[DB] PostgreSQL init error:', err.message);
+  }
+}
+initPgStore();
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -663,6 +702,42 @@ app.post('/api/follows/toggle', (req, res) => {
   res.json({ ok: true, following: current });
 });
 
+// Stories 24h APIs
+app.get('/api/stories', (_req, res) => {
+  const now = Date.now();
+  store.stories = (store.stories || []).filter((s) => new Date(s.expiresAt).getTime() > now);
+  res.json(store.stories);
+});
+
+app.post('/api/stories', (req, res) => {
+  const { author, avatar, mediaUrl, text, bgColor } = req.body || {};
+  if (!mediaUrl && (!text || !text.trim())) {
+    return res.status(400).json({ error: 'Vui lòng chọn ảnh hoặc nhập nội dung Story.' });
+  }
+  const story = {
+    id: `st-${Date.now()}`,
+    author: (author || 'Người dùng').trim(),
+    avatar: avatar || '',
+    mediaUrl: mediaUrl || '',
+    text: (text || '').trim(),
+    bgColor: bgColor || '#1e3a8a',
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  };
+  if (!store.stories) store.stories = [];
+  store.stories.unshift(story);
+  saveData(store);
+  io.emit('stories-updated');
+  res.status(201).json(story);
+});
+
+app.delete('/api/stories/:id', (req, res) => {
+  store.stories = (store.stories || []).filter((s) => s.id !== req.params.id);
+  saveData(store);
+  io.emit('stories-updated');
+  res.json({ ok: true });
+});
+
 app.post('/api/posts/:id/comment', (req, res) => {
   const { author, text } = req.body || {};
   const post = store.posts.find((p) => p.id === req.params.id);
@@ -1074,20 +1149,23 @@ io.on('connection', (socket) => {
     socket.to(`chat:${room}`).emit('chat-typing', { room, username });
   });
 
-  socket.on('send-message', ({ room, sender, text }) => {
-    if (!text || !text.trim()) return;
+  socket.on('send-message', ({ room, sender, text, imageUrl, audioUrl }) => {
+    if ((!text || !text.trim()) && !imageUrl && !audioUrl) return;
     if (!store.messages[room]) store.messages[room] = [];
     const msg = {
       id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       room,
       sender: sender || 'Ẩn danh',
-      text: text.trim(),
+      text: (text || '').trim(),
+      imageUrl: imageUrl || '',
+      audioUrl: audioUrl || '',
       createdAt: new Date().toISOString(),
     };
     store.messages[room].push(msg);
     if (store.messages[room].length > 200) store.messages[room] = store.messages[room].slice(-200);
     saveData(store);
     io.to(`chat:${room}`).emit('new-message', msg);
+    socket.broadcast.emit('chat-notify', { room, sender: msg.sender });
   });
 
   socket.on('voice-join', ({ roomId, username }) => {

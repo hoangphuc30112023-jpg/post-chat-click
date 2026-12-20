@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Crosshair, Gamepad2, MousePointerClick, Play, RefreshCw, Save, ShieldCheck, Square } from 'lucide-react';
 import type { AutoClickConfig, RunningApp } from '../types';
+
+interface AndroidAutoClickPlugin {
+  isAccessibilityEnabled: () => Promise<{ enabled: boolean; running: boolean }>;
+  openAccessibilitySettings: () => Promise<void>;
+  startAutoClick: (opts: { x: number; y: number; intervalMs: number }) => Promise<{ running: boolean }>;
+  stopAutoClick: () => Promise<{ running: boolean }>;
+  setKeepScreenOn: (opts: { enabled: boolean }) => Promise<{ keepScreenOn: boolean }>;
+}
+
+const AndroidAutoClick = registerPlugin<AndroidAutoClickPlugin>('AndroidAutoClick');
 
 interface AutomationProfile {
   name: string;
@@ -26,6 +37,9 @@ const DEFAULT_PROFILES: AutomationProfile[] = [
 
 export function AutomationTab() {
   const isElectron = !!window.omniNative?.isElectron;
+  const isAndroid = Capacitor.getPlatform() === 'android';
+  const [androidAccEnabled, setAndroidAccEnabled] = useState(false);
+  const [androidError, setAndroidError] = useState('');
 
   const [config, setConfig] = useState<AutoClickConfig>({
     intervalMs: 200,
@@ -72,7 +86,36 @@ export function AutomationTab() {
     return unsub;
   }, [config, maxClicks]);
 
+  useEffect(() => {
+    if (!isAndroid) return;
+    AndroidAutoClick.isAccessibilityEnabled()
+      .then((res) => {
+        setAndroidAccEnabled(res.enabled);
+        setClicking(res.running);
+      })
+      .catch(() => {});
+  }, [isAndroid]);
+
   const toggleAutoClick = async () => {
+    setAndroidError('');
+    if (isAndroid) {
+      if (clicking) {
+        await AndroidAutoClick.stopAutoClick();
+        setClicking(false);
+      } else {
+        try {
+          await AndroidAutoClick.startAutoClick({
+            x: config.x,
+            y: config.y,
+            intervalMs: config.intervalMs,
+          });
+          setClicking(true);
+        } catch (err: any) {
+          setAndroidError(err?.message || 'Hãy bật quyền Hỗ trợ tiếp cận (Accessibility) trước.');
+        }
+      }
+      return;
+    }
     if (!window.omniNative) return;
     if (stopTimerRef.current) {
       window.clearTimeout(stopTimerRef.current);
@@ -103,6 +146,12 @@ export function AutomationTab() {
   };
 
   const toggleAfk = async () => {
+    if (isAndroid) {
+      const next = !afkRunning;
+      await AndroidAutoClick.setKeepScreenOn({ enabled: next });
+      setAfkRunning(next);
+      return;
+    }
     if (!window.omniNative) return;
     if (afkRunning) {
       await window.omniNative.stopAfk();
@@ -139,9 +188,32 @@ export function AutomationTab() {
 
   return (
     <div style={{ maxWidth: 960, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {!isElectron && (
+      {!isElectron && !isAndroid && (
         <div className="card" style={{ borderColor: 'var(--warning)', color: '#fcd34d' }}>
-          ⚠️ Bạn đang mở trên trình duyệt Web. Để dùng <strong>Auto Click</strong> và <strong>Treo game Windows</strong> thật, hãy mở bằng file <code>E:\omni-hub\start-omnihub.bat</code>.
+          Bạn đang mở trên trình duyệt Web. Để dùng <strong>Auto Click</strong> và <strong>Treo game</strong> thật, hãy mở bằng bản <strong>Android (.apk)</strong> hoặc file <code>E:\omni-hub\start-omnihub.bat</code> trên Windows.
+        </div>
+      )}
+
+      {isAndroid && (
+        <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div>
+            <strong>Quyền Auto Click Android (AccessibilityService)</strong>
+            <div style={{ fontSize: 12, color: androidAccEnabled ? '#4ade80' : '#fbbf24' }}>
+              {androidAccEnabled ? 'Đã bật quyền tự chạm màn hình' : 'Chưa bật — bấm nút bên phải để bật cho Post Chat Click'}
+            </div>
+            {androidError && <div style={{ fontSize: 12, color: '#f87171', marginTop: 4 }}>{androidError}</div>}
+          </div>
+          <button
+            className="btn btn-secondary"
+            onClick={() => {
+              AndroidAutoClick.openAccessibilitySettings();
+              setTimeout(() => {
+                AndroidAutoClick.isAccessibilityEnabled().then((r) => setAndroidAccEnabled(r.enabled)).catch(() => {});
+              }, 3000);
+            }}
+          >
+            Mở Cài đặt Hỗ trợ tiếp cận
+          </button>
         </div>
       )}
 
@@ -246,9 +318,9 @@ export function AutomationTab() {
             </div>
           )}
 
-          <button className={`btn ${clicking ? 'btn-danger' : 'btn-success'}`} disabled={!isElectron} onClick={toggleAutoClick}>
+          <button className={`btn ${clicking ? 'btn-danger' : 'btn-success'}`} disabled={!isElectron && !isAndroid} onClick={toggleAutoClick}>
             {clicking ? <Square size={15} /> : <Play size={15} />}
-            {clicking ? 'Dừng Auto Click (F8)' : 'Bắt đầu Auto Click (F8)'}
+            {clicking ? 'Dừng Auto Click' : 'Bắt đầu Auto Click'}
           </button>
         </div>
 
@@ -280,7 +352,7 @@ export function AutomationTab() {
             </select>
           </div>
 
-          <button className={`btn ${afkRunning ? 'btn-danger' : 'btn-success'}`} disabled={!isElectron} onClick={toggleAfk}>
+          <button className={`btn ${afkRunning ? 'btn-danger' : 'btn-success'}`} disabled={!isElectron && !isAndroid} onClick={toggleAfk}>
             {afkRunning ? <Square size={15} /> : <Play size={15} />}
             {afkRunning ? 'Tắt chế độ Treo Game' : 'Bật chế độ Treo Game'}
           </button>

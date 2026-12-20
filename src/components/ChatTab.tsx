@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Hash, MessageSquareLock, Plus, Send, UserPlus, Users, X } from 'lucide-react';
+import { Check, Hash, ImagePlus, MessageSquareLock, Mic, Plus, Send, Square, UserPlus, Users, X } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -25,6 +25,28 @@ interface ChatGroup {
 
 const QUICK_EMOJIS = ['👍', '😂', '🔥', '🎮', '❤️', '👀'];
 
+function resizeChatImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 800;
+        const scale = img.width > maxW ? maxW / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.onerror = reject;
+      img.src = reader.result as string;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
   const [rooms, setRooms] = useState<string[]>(['chung', 'game', 'youtube']);
   const [groups, setGroups] = useState<ChatGroup[]>([]);
@@ -42,8 +64,12 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [typingUser, setTypingUser] = useState('');
+  const [recording, setRecording] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
+  const imgInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const loadSocialData = () => {
     fetch(`${serverUrl}/api/rooms`)
@@ -115,6 +141,52 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
     if (!input.trim()) return;
     socket.emit('send-message', { room: activeRoom, sender: username, text: input });
     setInput('');
+  };
+
+  const handleImageSend = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const imageUrl = await resizeChatImage(file);
+      socket.emit('send-message', { room: activeRoom, sender: username, text: '', imageUrl });
+    } catch {
+      // ignore
+    }
+  };
+
+  const toggleVoiceRecord = async () => {
+    if (recording && mediaRecRef.current) {
+      mediaRecRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          socket.emit('send-message', {
+            room: activeRoom,
+            sender: username,
+            text: '',
+            audioUrl: reader.result as string,
+          });
+        };
+        reader.readAsDataURL(blob);
+      };
+      rec.start();
+      mediaRecRef.current = rec;
+      setRecording(true);
+    } catch {
+      setFriendMsg('Không truy cập được Micro để ghi âm.');
+    }
   };
 
   const sendFriendRequest = async (targetName?: string) => {
@@ -285,7 +357,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
             {onlineUsers.filter((u) => u.username !== username).map((u) => (
               <div key={u.socketId} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button className="nav-btn" style={{ flex: 1, padding: '6px 8px' }} onClick={() => openDm(u.username)}>
-                  <AvatarView avatar={u.avatar} size={20} />
+                  <AvatarView avatar={u.avatar} name={u.username} size={22} />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.username}</span>
                 </button>
                 {!friends.includes(u.username) && (
@@ -319,7 +391,17 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
                 <div style={{ fontSize: 11, opacity: 0.75, marginBottom: 3 }}>
                   {m.sender} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
                 </div>
-                <div>{m.text}</div>
+                {m.text && <div>{m.text}</div>}
+                {m.imageUrl && (
+                  <img
+                    src={m.imageUrl}
+                    alt="chat"
+                    style={{ maxWidth: 240, maxHeight: 240, borderRadius: 8, marginTop: 4, display: 'block' }}
+                  />
+                )}
+                {m.audioUrl && (
+                  <audio src={m.audioUrl} controls style={{ maxWidth: 220, height: 34, marginTop: 4 }} />
+                )}
               </div>
             );
           })}
@@ -334,10 +416,22 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
+            <ImagePlus size={16} />
+          </button>
+          <input ref={imgInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageSend} />
+          <button
+            className={`btn ${recording ? 'btn-danger' : 'btn-secondary'}`}
+            style={{ padding: '8px 10px' }}
+            onClick={toggleVoiceRecord}
+            title="Ghi âm tin nhắn thoại"
+          >
+            {recording ? <Square size={15} /> : <Mic size={16} />}
+          </button>
           <input
             className="input"
-            placeholder="Nhập tin nhắn..."
+            placeholder={recording ? 'Đang ghi âm... Bấm nút đỏ để gửi' : 'Nhập tin nhắn...'}
             value={input}
             onChange={(e) => {
               setInput(e.target.value);

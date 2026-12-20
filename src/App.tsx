@@ -3,15 +3,10 @@ import { io } from 'socket.io-client';
 import {
   Bot,
   Gamepad2,
-  Globe,
-  KeyRound,
   MessageCircle,
-  Monitor,
   Newspaper,
   PhoneCall,
   User,
-  UserPlus,
-  Users,
   X,
   Youtube,
 } from 'lucide-react';
@@ -29,14 +24,14 @@ import { AccountSettingsTab } from './components/AccountSettingsTab';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
 
-const NAV_ITEMS: { id: TabId; label: string; icon: typeof MessageCircle }[] = [
-  { id: 'chat', label: 'Nhắn tin', icon: MessageCircle },
-  { id: 'feed', label: 'Đăng bài', icon: Newspaper },
-  { id: 'youtube', label: 'Xem YouTube', icon: Youtube },
-  { id: 'voice', label: 'Voice & Gọi điện', icon: PhoneCall },
-  { id: 'ai', label: 'Nhắn tin với AI', icon: Bot },
-  { id: 'automation', label: 'Auto Click & Treo Game', icon: Gamepad2 },
-  { id: 'account', label: 'Tài khoản & Cài đặt', icon: User },
+const NAV_ITEMS: { id: TabId; icon: typeof MessageCircle }[] = [
+  { id: 'chat', icon: MessageCircle },
+  { id: 'feed', icon: Newspaper },
+  { id: 'youtube', icon: Youtube },
+  { id: 'voice', icon: PhoneCall },
+  { id: 'ai', icon: Bot },
+  { id: 'automation', icon: Gamepad2 },
+  { id: 'account', icon: User },
 ];
 
 function getDefaultServerUrl(): string {
@@ -54,7 +49,7 @@ function getDefaultServerUrl(): string {
 function loadApiSettings(): ApiSettings {
   return {
     guestName: localStorage.getItem('omni_user') || 'Player1',
-    guestAvatar: localStorage.getItem('omni_avatar') || '😎',
+    guestAvatar: localStorage.getItem('omni_avatar') || '',
     serverUrl: getDefaultServerUrl(),
     googleApiKey: localStorage.getItem('omni_gemini_key') || '',
     openaiApiKey: localStorage.getItem('omni_openai_key') || '',
@@ -76,16 +71,14 @@ export default function App() {
   const [isGuest, setIsGuest] = useState(() => localStorage.getItem('omni_guest_active') === '1');
   const [authChecking, setAuthChecking] = useState(() => !!localStorage.getItem('omni_token'));
 
-  const changeLang = (next: Lang) => {
-    setLang(next);
-    localStorage.setItem('omni_lang', next);
-  };
-
   const [youtubeId, setYoutubeId] = useState('jfKfPfyJRdk');
   const [miniPlayer, setMiniPlayer] = useState(false);
 
   const [connected, setConnected] = useState(false);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [unreadFeed, setUnreadFeed] = useState(0);
+
   const [showApiHub, setShowApiHub] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
   const [serverAiReady, setServerAiReady] = useState(false);
@@ -93,6 +86,11 @@ export default function App() {
   const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
   const [facebookOAuthReady, setFacebookOAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+
+  const changeLang = (next: Lang) => {
+    setLang(next);
+    localStorage.setItem('omni_lang', next);
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -105,31 +103,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setShowSplash(false), 1800);
-    if (!showSplash && !authChecking && !userProfile && !isGuest) {
-    return (
-      <AuthGate
-        serverUrl={apiSettings.serverUrl}
-        lang={lang}
-        googleOAuthReady={googleOAuthReady}
-        facebookOAuthReady={facebookOAuthReady}
-        onChangeLang={changeLang}
-        onAuthSuccess={(newToken, newUser) => {
-          setToken(newToken);
-          setUserProfile(newUser);
-          setIsGuest(false);
-          localStorage.removeItem('omni_guest_active');
-          localStorage.setItem('omni_token', newToken);
-        }}
-        onGuestLogin={() => {
-          setIsGuest(true);
-          localStorage.setItem('omni_guest_active', '1');
-        }}
-      />
-    );
-  }
-
-  return () => window.clearTimeout(timer);
+    const timer = window.setTimeout(() => setShowSplash(false), 1600);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const refreshServerConfig = () => {
@@ -184,43 +159,42 @@ export default function App() {
     };
     const onDisconnect = () => setConnected(false);
     const onOnline = (users: OnlineUser[]) => setOnlineUsers(users);
+    const onChatNotify = ({ sender }: { sender: string }) => {
+      if (sender !== username && activeTab !== 'chat') {
+        setUnreadChat((c) => c + 1);
+      }
+    };
+    const onNewPost = () => {
+      if (activeTab !== 'feed') setUnreadFeed((c) => c + 1);
+    };
+    const onFriendsUpdated = () => {
+      if (activeTab !== 'chat') setUnreadChat((c) => c + 1);
+    };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('online-users', onOnline);
+    socket.on('chat-notify', onChatNotify);
+    socket.on('new-post', onNewPost);
+    socket.on('friends-updated', onFriendsUpdated);
 
     if (socket.connected) onConnect();
 
-    if (!showSplash && !authChecking && !userProfile && !isGuest) {
-    return (
-      <AuthGate
-        serverUrl={apiSettings.serverUrl}
-        lang={lang}
-        googleOAuthReady={googleOAuthReady}
-        facebookOAuthReady={facebookOAuthReady}
-        onChangeLang={changeLang}
-        onAuthSuccess={(newToken, newUser) => {
-          setToken(newToken);
-          setUserProfile(newUser);
-          setIsGuest(false);
-          localStorage.removeItem('omni_guest_active');
-          localStorage.setItem('omni_token', newToken);
-        }}
-        onGuestLogin={() => {
-          setIsGuest(true);
-          localStorage.setItem('omni_guest_active', '1');
-        }}
-      />
-    );
-  }
-
-  return () => {
+    return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('online-users', onOnline);
+      socket.off('chat-notify', onChatNotify);
+      socket.off('new-post', onNewPost);
+      socket.off('friends-updated', onFriendsUpdated);
       socket.close();
     };
-  }, [socket, username, avatar, userProfile]);
+  }, [socket, username, avatar, userProfile, activeTab]);
+
+  useEffect(() => {
+    if (activeTab === 'chat') setUnreadChat(0);
+    if (activeTab === 'feed') setUnreadFeed(0);
+  }, [activeTab]);
 
   const saveApiSettings = (next: ApiSettings) => {
     setApiSettings(next);
@@ -241,14 +215,6 @@ export default function App() {
       linkedAccounts: userProfile?.linkedAccounts || {},
     });
   };
-
-  const apiCount = [
-    apiSettings.googleApiKey,
-    apiSettings.openaiApiKey,
-    apiSettings.groqApiKey,
-    apiSettings.discordWebhook,
-    apiSettings.telegramToken,
-  ].filter(Boolean).length;
 
   if (!showSplash && !authChecking && !userProfile && !isGuest) {
     return (
@@ -282,41 +248,21 @@ export default function App() {
             position: 'fixed',
             inset: 0,
             zIndex: 200,
-            background: 'radial-gradient(circle at center, #131c36 0%, #050811 75%)',
+            background: '#0c0e12',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 18,
+            gap: 16,
             cursor: 'pointer',
           }}
         >
           <img
             src="/logo.png"
             alt="Post Chat Click"
-            style={{
-              width: 128,
-              height: 128,
-              borderRadius: 28,
-              objectFit: 'cover',
-              boxShadow: '0 16px 48px rgba(99, 102, 241, 0.55)',
-            }}
+            style={{ width: 112, height: 112, borderRadius: 24, objectFit: 'cover' }}
           />
-          <div
-            style={{
-              fontSize: 32,
-              fontWeight: 800,
-              letterSpacing: '-0.02em',
-              background: 'linear-gradient(90deg, #60a5fa, #c084fc, #f472b6)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-            }}
-          >
-            Post Chat Click
-          </div>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            Đang khởi động... (Bấm để vào ngay)
-          </div>
+          <div style={{ fontSize: 28, fontWeight: 700, color: '#f1f5f9' }}>Post Chat Click</div>
         </div>
       )}
 
@@ -325,14 +271,7 @@ export default function App() {
           <img
             src="/logo.png"
             alt="Post Chat Click"
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 12,
-              objectFit: 'cover',
-              boxShadow: '0 6px 18px rgba(99, 102, 241, 0.4)',
-              flexShrink: 0,
-            }}
+            style={{ width: 36, height: 36, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
           />
           <div>
             <div className="brand-title">Post Chat Click</div>
@@ -342,37 +281,20 @@ export default function App() {
 
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          if (!showSplash && !authChecking && !userProfile && !isGuest) {
-    return (
-      <AuthGate
-        serverUrl={apiSettings.serverUrl}
-        lang={lang}
-        googleOAuthReady={googleOAuthReady}
-        facebookOAuthReady={facebookOAuthReady}
-        onChangeLang={changeLang}
-        onAuthSuccess={(newToken, newUser) => {
-          setToken(newToken);
-          setUserProfile(newUser);
-          setIsGuest(false);
-          localStorage.removeItem('omni_guest_active');
-          localStorage.setItem('omni_token', newToken);
-        }}
-        onGuestLogin={() => {
-          setIsGuest(true);
-          localStorage.setItem('omni_guest_active', '1');
-        }}
-      />
-    );
-  }
-
-  return (
+          const badgeCount = item.id === 'chat' ? unreadChat : item.id === 'feed' ? unreadFeed : 0;
+          return (
             <button
               key={item.id}
               className={`nav-btn ${activeTab === item.id ? 'active' : ''}`}
               onClick={() => setActiveTab(item.id)}
             >
               <Icon size={18} />
-              <span>{TRANSLATIONS[lang].nav[item.id]}</span>
+              <span style={{ flex: 1 }}>{TRANSLATIONS[lang].nav[item.id]}</span>
+              {badgeCount > 0 && (
+                <span style={{ background: '#ef4444', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 99 }}>
+                  {badgeCount}
+                </span>
+              )}
             </button>
           );
         })}
@@ -459,12 +381,16 @@ export default function App() {
               onAuthSuccess={(newToken, newUser) => {
                 setToken(newToken);
                 setUserProfile(newUser);
+                setIsGuest(false);
+                localStorage.removeItem('omni_guest_active');
                 localStorage.setItem('omni_token', newToken);
               }}
               onLogout={() => {
                 setToken('');
                 setUserProfile(null);
+                setIsGuest(false);
                 localStorage.removeItem('omni_token');
+                localStorage.removeItem('omni_guest_active');
               }}
               onSaveSettings={saveApiSettings}
             />
@@ -472,40 +398,21 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation */}
       <nav className="mobile-nav">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          if (!showSplash && !authChecking && !userProfile && !isGuest) {
-    return (
-      <AuthGate
-        serverUrl={apiSettings.serverUrl}
-        lang={lang}
-        googleOAuthReady={googleOAuthReady}
-        facebookOAuthReady={facebookOAuthReady}
-        onChangeLang={changeLang}
-        onAuthSuccess={(newToken, newUser) => {
-          setToken(newToken);
-          setUserProfile(newUser);
-          setIsGuest(false);
-          localStorage.removeItem('omni_guest_active');
-          localStorage.setItem('omni_token', newToken);
-        }}
-        onGuestLogin={() => {
-          setIsGuest(true);
-          localStorage.setItem('omni_guest_active', '1');
-        }}
-      />
-    );
-  }
-
-  return (
+          const badgeCount = item.id === 'chat' ? unreadChat : item.id === 'feed' ? unreadFeed : 0;
+          return (
             <button
               key={item.id}
               className={`mobile-nav-btn ${activeTab === item.id ? 'active' : ''}`}
+              style={{ position: 'relative' }}
               onClick={() => setActiveTab(item.id)}
             >
               <Icon size={18} />
+              {badgeCount > 0 && (
+                <span style={{ position: 'absolute', top: 2, right: 6, width: 8, height: 8, borderRadius: '50%', background: '#ef4444' }} />
+              )}
               <span>{TRANSLATIONS[lang].mobileNav[item.id]}</span>
             </button>
           );
@@ -528,7 +435,7 @@ export default function App() {
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', fontSize: 12 }}>
-            <span>📺 YouTube Mini Player</span>
+            <span>YouTube Mini Player</span>
             <button
               onClick={() => setMiniPlayer(false)}
               style={{ background: 'none', border: 'none', color: 'var(--text-primary)', cursor: 'pointer' }}

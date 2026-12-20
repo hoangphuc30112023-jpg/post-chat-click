@@ -24,7 +24,20 @@ export interface ChatMessage {
   room: string;
   sender: string;
   text: string;
+  imageUrl?: string;
+  audioUrl?: string;
   createdAt: string;
+}
+
+export interface Story {
+  id: string;
+  author: string;
+  avatar: string;
+  mediaUrl?: string;
+  text?: string;
+  bgColor?: string;
+  createdAt: string;
+  expiresAt: string;
 }
 
 export interface OnlineUser {

@@ -2,29 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Film,
-  Flame,
   Heart,
   ImagePlus,
   Link2,
   MessageSquare,
-  Newspaper,
-  PenSquare,
+  Plus,
   Search,
-  Send,
   Share2,
   Smile,
-  Star,
+  Flame,
   ThumbsUp,
   Trash2,
   User,
   UserCheck,
   UserPlus,
-  Users,
   X,
   Youtube,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import type { LinkedAccounts, Post } from '../types';
+import type { LinkedAccounts, Post, Story } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
 
@@ -106,10 +102,24 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [shareMsg, setShareMsg] = useState('');
   const [following, setFollowing] = useState<string[]>([]);
   const [followersCount, setFollowersCount] = useState<Record<string, number>>({});
+  const [stories, setStories] = useState<Story[]>([]);
+  const [showStoryModal, setShowStoryModal] = useState(false);
+  const [storyText, setStoryText] = useState('');
+  const [storyMedia, setStoryMedia] = useState('');
+  const [storyBg, setStoryBg] = useState('#1d4ed8');
+  const [viewingStory, setViewingStory] = useState<Story | null>(null);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const storyFileRef = useRef<HTMLInputElement>(null);
+
+  const loadStories = () => {
+    fetch(`${apiSettings.serverUrl}/api/stories`)
+      .then((r) => r.json())
+      .then((data) => Array.isArray(data) && setStories(data))
+      .catch(() => {});
+  };
 
   const loadFollows = () => {
     fetch(`${apiSettings.serverUrl}/api/follows?username=${encodeURIComponent(username)}`)
@@ -128,6 +138,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       .catch(() => {});
 
     loadFollows();
+    loadStories();
 
     const onNewPost = (post: Post) => setPosts((prev) => [post, ...prev.filter((p) => p.id !== post.id)]);
     const onUpdated = (post: Post) => setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
@@ -137,11 +148,13 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     socket.on('post-updated', onUpdated);
     socket.on('post-deleted', onDeleted);
     socket.on('follows-updated', loadFollows);
+    socket.on('stories-updated', loadStories);
     return () => {
       socket.off('new-post', onNewPost);
       socket.off('post-updated', onUpdated);
       socket.off('post-deleted', onDeleted);
       socket.off('follows-updated', loadFollows);
+      socket.off('stories-updated', loadStories);
     };
   }, [socket, apiSettings.serverUrl, username]);
 
@@ -237,9 +250,169 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     return true;
   });
 
+  const createStory = async () => {
+    if (!storyMedia && !storyText.trim()) return;
+    await fetch(`${apiSettings.serverUrl}/api/stories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ author: username, avatar, mediaUrl: storyMedia, text: storyText, bgColor: storyBg }),
+    });
+    setStoryText('');
+    setStoryMedia('');
+    setShowStoryModal(false);
+    loadStories();
+  };
+
   return (
     <div style={{ maxWidth: 640, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {shareMsg && <div className="badge badge-green">{shareMsg}</div>}
+
+      {/* Stories 24h Strip */}
+      <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 4 }}>
+        <div
+          onClick={() => setShowStoryModal(true)}
+          style={{
+            width: 96,
+            height: 142,
+            borderRadius: 12,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border)',
+            flexShrink: 0,
+            cursor: 'pointer',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            padding: 8,
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--accent)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <Plus size={18} />
+          </div>
+          <span style={{ fontSize: 12, fontWeight: 600 }}>Tạo tin 24h</span>
+        </div>
+
+        {stories.map((st) => (
+          <div
+            key={st.id}
+            onClick={() => setViewingStory(st)}
+            style={{
+              width: 96,
+              height: 142,
+              borderRadius: 12,
+              background: st.mediaUrl ? `url(${st.mediaUrl}) center/cover` : st.bgColor || '#1d4ed8',
+              border: '2px solid var(--accent)',
+              flexShrink: 0,
+              cursor: 'pointer',
+              position: 'relative',
+              overflow: 'hidden',
+              display: 'flex',
+              alignItems: 'flex-end',
+              padding: 8,
+            }}
+          >
+            <div style={{ position: 'absolute', top: 6, left: 6 }}>
+              <AvatarView avatar={st.avatar} name={st.author} size={26} />
+            </div>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#fff', textShadow: '0 1px 4px rgba(0,0,0,0.8)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>
+              {st.author}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Create Story Modal */}
+      {showStoryModal && (
+        <div className="modal-backdrop" onClick={() => setShowStoryModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong>Tạo tin 24h (Story)</strong>
+              <button className="ghost-btn" onClick={() => setShowStoryModal(false)}><X size={16} /></button>
+            </div>
+            <textarea
+              className="textarea"
+              rows={3}
+              placeholder="Viết nội dung tin ngắn..."
+              value={storyText}
+              onChange={(e) => setStoryText(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Màu nền:</span>
+              {['#1d4ed8', '#15803d', '#b91c1c', '#7c2d12', '#334155'].map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setStoryBg(c)}
+                  style={{ width: 22, height: 22, borderRadius: '50%', background: c, border: storyBg === c ? '2px solid #fff' : 'none', cursor: 'pointer' }}
+                />
+              ))}
+            </div>
+            {storyMedia && <img src={storyMedia} alt="story" style={{ maxHeight: 180, objectFit: 'cover', borderRadius: 8 }} />}
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <button className="btn btn-secondary" onClick={() => storyFileRef.current?.click()}>
+                <ImagePlus size={15} /> Chọn ảnh
+              </button>
+              <input
+                ref={storyFileRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) setStoryMedia(await resizePostImage(f));
+                }}
+              />
+              <button className="btn" onClick={createStory}>Đăng tin 24h</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* View Story Modal */}
+      {viewingStory && (
+        <div className="modal-backdrop" onClick={() => setViewingStory(null)}>
+          <div className="modal" style={{ width: 380, padding: 0, overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AvatarView avatar={viewingStory.avatar} name={viewingStory.author} size={28} />
+                <strong>{viewingStory.author}</strong>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {viewingStory.author === username && (
+                  <button
+                    className="ghost-btn"
+                    onClick={async () => {
+                      await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}`, { method: 'DELETE' });
+                      setViewingStory(null);
+                      loadStories();
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+                <button className="ghost-btn" onClick={() => setViewingStory(null)}><X size={16} /></button>
+              </div>
+            </div>
+            <div
+              style={{
+                minHeight: 360,
+                background: viewingStory.bgColor || '#1d4ed8',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 20,
+                textAlign: 'center',
+                gap: 12,
+              }}
+            >
+              {viewingStory.mediaUrl && <img src={viewingStory.mediaUrl} alt="story" style={{ maxWidth: '100%', maxHeight: 340, borderRadius: 10 }} />}
+              {viewingStory.text && <div style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>{viewingStory.text}</div>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Composer UI */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
