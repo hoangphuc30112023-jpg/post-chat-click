@@ -3,7 +3,7 @@ services:
     name: post-chat-click
     runtime: node
     plan: free
-    buildCommand: rm -f package-lock.json && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm install --legacy-peer-deps --no-audit --no-fund && npm run build
+    buildCommand: rm -f package-lock.json && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm install --include=dev --legacy-peer-deps --no-audit --no-fund && npm run build
     startCommand: npm run start:server
     envVars:
       - key: NODE_ENV

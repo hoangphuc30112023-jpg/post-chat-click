@@ -34,10 +34,13 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof MessageCircle }[] = [
 function getDefaultServerUrl(): string {
   const saved = localStorage.getItem('omni_server');
   if (saved) return saved;
-  if (window.location.protocol.startsWith('http') && window.location.port !== '5173') {
+  if (window.omniNative?.isElectron) return 'http://localhost:3001';
+  if (window.location.port === '3001') return window.location.origin;
+  if (window.location.hostname !== 'localhost' && window.location.protocol.startsWith('http')) {
     return window.location.origin;
   }
-  return 'http://localhost:3001';
+  if (window.location.port === '5173') return 'http://localhost:3001';
+  return 'https://post-chat-click.onrender.com';
 }
 
 function loadApiSettings(): ApiSettings {
