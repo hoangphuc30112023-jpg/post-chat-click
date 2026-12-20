@@ -3,12 +3,15 @@ import { io } from 'socket.io-client';
 import {
   Bot,
   Gamepad2,
+  Globe,
   KeyRound,
   MessageCircle,
+  Monitor,
   Newspaper,
   PhoneCall,
   User,
   UserPlus,
+  Users,
   X,
   Youtube,
 } from 'lucide-react';
@@ -375,9 +378,10 @@ export default function App() {
         })}
 
         <div className="sidebar-footer">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 6px' }}>
-            <span style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <AvatarView avatar={avatar} size={24} /> <strong>{username}</strong>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px', gap: 6 }}>
+            <span style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <AvatarView avatar={avatar} name={username} size={26} />
+              <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{username}</strong>
             </span>
             <span className={`badge ${connected ? 'badge-green' : 'badge-red'}`}>
               {connected ? 'Online' : 'Offline'}
@@ -385,8 +389,9 @@ export default function App() {
           </div>
 
           {userProfile?.linkedAccounts?.google && (
-            <div className="badge" style={{ fontSize: 11, justifyContent: 'center' }}>
-              🌐 {userProfile.linkedAccounts.google.email}
+            <div className="badge" style={{ fontSize: 11, justifyContent: 'flex-start', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <Globe size={12} style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{userProfile.linkedAccounts.google.email}</span>
             </div>
           )}
 
@@ -403,13 +408,13 @@ export default function App() {
       <main className="main-area">
         <header className="topbar">
           <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="mobile-only"><AvatarView avatar={avatar} size={26} /></span>
+            <span className="mobile-only"><AvatarView avatar={avatar} name={username} size={26} /></span>
             {TRANSLATIONS[lang].nav[activeTab]}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span className="badge desktop-only">👥 {onlineUsers.length} {TRANSLATIONS[lang].common.online}</span>
+            <span className="badge desktop-only"><Users size={12} /> {onlineUsers.length} {TRANSLATIONS[lang].common.online}</span>
             <span className={`badge desktop-only ${serverAiReady || apiCount > 0 ? 'badge-green' : ''}`}>
-              {serverAiReady ? `🔑 Server API Ready (${googleKeyMasked})` : `🔑 ${apiCount} API đã gắn`}
+              <KeyRound size={12} /> {serverAiReady ? `Server API (${googleKeyMasked})` : `${apiCount} API`}
             </span>
             <button className="btn btn-secondary mobile-only" style={{ padding: '5px 8px' }} onClick={() => setShowAccount(true)}>
               <UserPlus size={14} />
@@ -418,7 +423,7 @@ export default function App() {
               <KeyRound size={14} />
             </button>
             <span className="badge desktop-only">
-              {window.omniNative?.isElectron ? '🖥️ Desktop Mode' : '🌐 Web Mode'}
+              {window.omniNative?.isElectron ? <><Monitor size={12} /> Desktop</> : <><Globe size={12} /> Web</>}
             </span>
           </div>
         </header>

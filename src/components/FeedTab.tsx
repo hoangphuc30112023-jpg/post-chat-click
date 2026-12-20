@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Film,
+  Flame,
+  Heart,
   ImagePlus,
+  Link2,
   MessageSquare,
+  Newspaper,
+  PenSquare,
   Search,
   Send,
   Share2,
+  Smile,
+  Star,
+  ThumbsUp,
   Trash2,
+  User,
   UserCheck,
   UserPlus,
+  Users,
   X,
+  Youtube,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { LinkedAccounts, Post } from '../types';
@@ -24,7 +35,12 @@ interface Props {
   linkedAccounts?: LinkedAccounts;
 }
 
-const REACTIONS = ['👍', '❤️', '😂', '🔥'];
+const REACTIONS = [
+  { key: 'like', label: 'Thích', Icon: ThumbsUp },
+  { key: 'love', label: 'Tim', Icon: Heart },
+  { key: 'haha', label: 'Haha', Icon: Smile },
+  { key: 'fire', label: 'Cháy', Icon: Flame },
+];
 
 function resizePostImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -226,7 +242,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       {/* Top Mode Switch: Tạo bài đăng / Xem bài người khác */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button className={`btn ${showComposer ? '' : 'btn-secondary'}`} onClick={() => setShowComposer(!showComposer)}>
-          ✍️ Tạo bài đăng (Ảnh · Văn bản · Video)
+          <PenSquare size={15} /> Tạo bài đăng (Ảnh · Văn bản · Video)
         </button>
         <button
           className={`btn ${feedFilter === 'others' ? '' : 'btn-secondary'}`}
@@ -235,14 +251,16 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             setFeedFilter('others');
           }}
         >
-          👥 Xem bài của người khác ({posts.filter((p) => p.author !== username).length})
+          <Users size={15} /> Xem bài của người khác ({posts.filter((p) => p.author !== username).length})
         </button>
       </div>
 
       {/* Composer UI */}
       {showComposer && (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>✍️ Tạo bài đăng mới</div>
+          <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <PenSquare size={16} color="#a5b4fc" /> Tạo bài đăng mới
+          </div>
           <textarea
             className="textarea"
             rows={3}
@@ -271,7 +289,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           {videoData && (
             <div style={{ position: 'relative' }}>
               {extractYouTubeId(videoData) ? (
-                <div className="badge badge-green">📺 Đã gắn video YouTube: {videoData}</div>
+                <div className="badge badge-green">
+                  <Youtube size={14} /> Đã gắn video YouTube: {videoData}
+                </div>
               ) : (
                 <video src={videoData} controls style={{ width: '100%', maxHeight: 260, borderRadius: 10 }} />
               )}
@@ -303,7 +323,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 <Film size={15} /> Video từ ĐT/Máy
               </button>
               <button className="btn btn-secondary" onClick={() => setShowVideoLink(!showVideoLink)}>
-                🔗 Link Video
+                <Link2 size={15} /> Link Video
               </button>
             </div>
 
@@ -321,7 +341,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       {selectedAuthor && (
         <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderColor: 'var(--accent)' }}>
           <div>
-            <strong>👤 Đang xem tất cả bài đăng của: {selectedAuthor}</strong>
+            <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <User size={15} /> Đang xem tất cả bài đăng của: {selectedAuthor}
+            </strong>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {followersCount[selectedAuthor] || 0} người theo dõi
             </div>
@@ -335,16 +357,16 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       {/* Filter & Search */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <button className={`btn ${feedFilter === 'all' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('all'); }}>
-          📰 Tất cả
+          <Newspaper size={14} /> Tất cả
         </button>
         <button className={`btn ${feedFilter === 'others' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('others'); }}>
-          👥 Người khác
+          <Users size={14} /> Người khác
         </button>
         <button className={`btn ${feedFilter === 'following' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('following'); }}>
-          ⭐ Đang theo dõi ({following.length})
+          <Star size={14} /> Đang theo dõi ({following.length})
         </button>
         <button className={`btn ${feedFilter === 'mine' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('mine'); }}>
-          👤 Của tôi
+          <User size={14} /> Của tôi
         </button>
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, minWidth: 180 }}>
           <Search size={16} color="var(--text-secondary)" />
@@ -377,7 +399,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 onClick={() => setSelectedAuthor(post.author)}
                 title="Bấm để xem tất cả bài của tác giả này"
               >
-                <AvatarView avatar={post.avatar} size={38} />
+                <AvatarView avatar={post.avatar} name={post.author} size={38} />
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <span style={{ fontWeight: 700 }}>{post.author}</span>
@@ -440,21 +462,21 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             )}
 
             <div style={{ display: 'flex', gap: 6, borderTop: '1px solid var(--border)', paddingTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-              {REACTIONS.map((emoji) => {
-                const active = myReaction === emoji;
+              {REACTIONS.map(({ key, label, Icon }) => {
+                const active = myReaction === key || (key === 'like' && myReaction === '👍');
                 const count = post.reactions
-                  ? Object.values(post.reactions).filter((r) => r === emoji).length
-                  : emoji === '👍'
+                  ? Object.values(post.reactions).filter((r) => r === key || (key === 'like' && r === '👍')).length
+                  : key === 'like'
                   ? post.likes
                   : 0;
                 return (
                   <button
-                    key={emoji}
+                    key={key}
                     className={`btn ${active ? '' : 'btn-secondary'}`}
-                    style={{ padding: '5px 10px', fontSize: 13 }}
-                    onClick={() => reactToPost(post.id, emoji)}
+                    style={{ padding: '5px 10px', fontSize: 12.5 }}
+                    onClick={() => reactToPost(post.id, key)}
                   >
-                    {emoji} {count > 0 ? count : ''}
+                    <Icon size={13} /> {label} {count > 0 ? count : ''}
                   </button>
                 );
               })}

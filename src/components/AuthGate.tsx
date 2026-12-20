@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Globe, Phone } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Globe, Phone, User } from 'lucide-react';
 import { TRANSLATIONS, type Lang } from '../i18n';
 import type { UserProfile } from '../types';
+import { GoogleIcon } from './GoogleIcon';
 
 interface Props {
   serverUrl: string;
@@ -13,7 +14,14 @@ interface Props {
   onGuestLogin: () => void;
 }
 
-export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady, onChangeLang, onAuthSuccess, onGuestLogin }: Props) {
+export function AuthGate({
+  serverUrl,
+  lang,
+  googleOAuthReady,
+  onChangeLang,
+  onAuthSuccess,
+  onGuestLogin,
+}: Props) {
   const t = TRANSLATIONS[lang].auth;
   const [mode, setMode] = useState<'social' | 'phone' | 'password'>('social');
   const [subMode, setSubMode] = useState<'register' | 'login'>('register');
@@ -29,11 +37,10 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
-  const handleSocial = async (provider: 'google' | 'facebook') => {
-    const isRealOAuth = provider === 'google' ? googleOAuthReady : facebookOAuthReady;
-    if (isRealOAuth) {
+  const handleGoogle = async () => {
+    if (googleOAuthReady) {
       const returnUrl = window.location.protocol.startsWith('http') ? window.location.origin : serverUrl;
-      window.location.href = `${serverUrl}/api/auth/${provider}/start?returnUrl=${encodeURIComponent(returnUrl)}`;
+      window.location.href = `${serverUrl}/api/auth/google/start?returnUrl=${encodeURIComponent(returnUrl)}`;
       return;
     }
 
@@ -44,9 +51,9 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider,
+          provider: 'google',
           email: socialEmail.trim() || undefined,
-          name: socialName.trim() || (provider === 'google' ? 'Google User' : 'Facebook User'),
+          name: socialName.trim() || 'Google User',
         }),
       });
       const data = await res.json();
@@ -107,7 +114,7 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
       const endpoint = subMode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const body =
         subMode === 'register'
-          ? { username, email, password, avatar: '😎' }
+          ? { username, email, password, avatar: '' }
           : { identifier: username || email, password };
       const res = await fetch(`${serverUrl}${endpoint}`, {
         method: 'POST',
@@ -138,13 +145,9 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
         overflowY: 'auto',
       }}
     >
-      {/* Language switch top right */}
       <div style={{ position: 'fixed', top: 14, right: 14, zIndex: 20 }}>
-        <button
-          className="btn btn-secondary"
-          onClick={() => onChangeLang(lang === 'vi' ? 'en' : 'vi')}
-        >
-          <Globe size={14} /> {lang === 'vi' ? '🇻🇳 Tiếng Việt' : '🇺🇸 English'}
+        <button className="btn btn-secondary" onClick={() => onChangeLang(lang === 'vi' ? 'en' : 'vi')}>
+          <Globe size={14} /> {lang === 'vi' ? 'Tiếng Việt' : 'English'}
         </button>
       </div>
 
@@ -155,16 +158,24 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
             alt="Post Chat Click"
             style={{ width: 72, height: 72, borderRadius: 18, objectFit: 'cover', boxShadow: '0 8px 28px rgba(99, 102, 241, 0.45)' }}
           />
-          <div style={{ fontSize: 20, fontWeight: 800 }}>{t.welcome}</div>
+          <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em' }}>{t.welcome}</div>
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{t.subtitle}</div>
         </div>
 
-        {error && <div className="badge badge-red" style={{ padding: '8px 12px', borderRadius: 8 }}>⚠️ {error}</div>}
-        {info && <div className="badge badge-green" style={{ padding: '8px 12px', borderRadius: 8 }}>✅ {info}</div>}
+        {error && (
+          <div className="badge badge-red" style={{ padding: '8px 12px', borderRadius: 8 }}>
+            <AlertCircle size={14} /> {error}
+          </div>
+        )}
+        {info && (
+          <div className="badge badge-green" style={{ padding: '8px 12px', borderRadius: 8 }}>
+            <CheckCircle2 size={14} /> {info}
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: 6 }}>
           <button className={`btn ${mode === 'social' ? '' : 'btn-secondary'}`} style={{ flex: 1, fontSize: 12 }} onClick={() => setMode('social')}>
-            {t.socialTab}
+            Google
           </button>
           <button className={`btn ${mode === 'phone' ? '' : 'btn-secondary'}`} style={{ flex: 1, fontSize: 12 }} onClick={() => setMode('phone')}>
             {t.phoneTab}
@@ -176,13 +187,19 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
 
         {mode === 'social' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <input className="input" placeholder={t.nameOptPh} value={socialName} onChange={(e) => setSocialName(e.target.value)} />
-            <input className="input" placeholder={t.emailOptPh} value={socialEmail} onChange={(e) => setSocialEmail(e.target.value)} />
-            <button className="btn" disabled={loading} style={{ background: '#ea4335' }} onClick={() => handleSocial('google')}>
-              🌐 {t.googleBtn}
-            </button>
-            <button className="btn" disabled={loading} style={{ background: '#1877f2' }} onClick={() => handleSocial('facebook')}>
-              📘 {t.facebookBtn}
+            {!googleOAuthReady && (
+              <>
+                <input className="input" placeholder={t.nameOptPh} value={socialName} onChange={(e) => setSocialName(e.target.value)} />
+                <input className="input" placeholder={t.emailOptPh} value={socialEmail} onChange={(e) => setSocialEmail(e.target.value)} />
+              </>
+            )}
+            <button
+              className="btn"
+              disabled={loading}
+              style={{ background: '#ffffff', color: '#0f172a', borderColor: '#e2e8f0', fontWeight: 700 }}
+              onClick={handleGoogle}
+            >
+              <GoogleIcon size={17} /> {t.googleBtn}
             </button>
           </div>
         )}
@@ -198,7 +215,9 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
             {otpSent && (
               <div style={{ display: 'flex', gap: 8 }}>
                 <input className="input" placeholder={t.otpPh} value={otp} onChange={(e) => setOtp(e.target.value)} />
-                <button className="btn btn-success" disabled={loading} onClick={verifyOtp}>{t.verifyOtp}</button>
+                <button className="btn btn-success" disabled={loading} onClick={verifyOtp}>
+                  {t.verifyOtp}
+                </button>
               </div>
             )}
           </div>
@@ -241,7 +260,7 @@ export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady
               onGuestLogin();
             }}
           >
-            👤 {t.guestBtn}
+            <User size={15} /> {t.guestBtn}
           </button>
         </div>
       </div>

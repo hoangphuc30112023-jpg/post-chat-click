@@ -1,12 +1,15 @@
 import { useRef, useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   CheckCircle2,
+  Globe,
   ImagePlus,
   KeyRound,
   Link2,
   LogOut,
   Phone,
+  Save,
   Settings,
   Shield,
   Unlink,
@@ -17,6 +20,7 @@ import type { Lang } from '../i18n';
 import type { UserProfile } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
+import { GoogleIcon } from './GoogleIcon';
 
 interface Props {
   apiSettings: ApiSettings;
@@ -274,20 +278,28 @@ export function AccountSettingsTab({
         </button>
         {serverAiReady && (
           <span className="badge badge-green" style={{ marginLeft: 'auto' }}>
-            🟢 Server API Ready ({googleKeyMasked})
+            <CheckCircle2 size={13} /> Server API Ready ({googleKeyMasked})
           </span>
         )}
       </div>
 
-      {error && <div className="badge badge-red" style={{ padding: '10px 14px', borderRadius: 10 }}>⚠️ {error}</div>}
-      {status && <div className="badge badge-green" style={{ padding: '10px 14px', borderRadius: 10 }}>{status}</div>}
+      {error && (
+        <div className="badge badge-red" style={{ padding: '10px 14px', borderRadius: 10 }}>
+          <AlertCircle size={14} /> {error}
+        </div>
+      )}
+      {status && (
+        <div className="badge badge-green" style={{ padding: '10px 14px', borderRadius: 10 }}>
+          <CheckCircle2 size={14} /> {status}
+        </div>
+      )}
 
       {section === 'account' ? (
         <>
           {/* Avatar */}
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-              <AvatarView avatar={user?.avatar || avatar} size={64} />
+              <AvatarView avatar={user?.avatar || avatar} name={user ? user.username : draft.guestName} size={64} />
               <div style={{ flex: 1 }}>
                 <div style={{ fontWeight: 700, fontSize: 16 }}>
                   {user ? user.username : draft.guestName}
@@ -325,7 +337,9 @@ export function AccountSettingsTab({
 
           {!user ? (
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontWeight: 700, fontSize: 15 }}>🔐 Đăng nhập / Tạo tài khoản</div>
+              <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Shield size={16} color="#a5b4fc" /> Đăng nhập / Tạo tài khoản
+            </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button className={`btn ${authMode === 'social' ? '' : 'btn-secondary'}`} onClick={() => setAuthMode('social')}>
                   Google / Facebook
@@ -343,11 +357,12 @@ export function AccountSettingsTab({
                   <input className="input" placeholder="Tên hiển thị (tùy chọn)" value={socialName} onChange={(e) => setSocialName(e.target.value)} />
                   <input className="input" placeholder="Email Google / Facebook (tùy chọn)" value={socialEmail} onChange={(e) => setSocialEmail(e.target.value)} />
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                    <button className="btn" style={{ background: '#ea4335', flex: 1 }} onClick={() => handleSocialLogin('google')}>
-                      🌐 Tiếp tục với Google
-                    </button>
-                    <button className="btn" style={{ background: '#1877f2', flex: 1 }} onClick={() => handleSocialLogin('facebook')}>
-                      📘 Tiếp tục với Facebook
+                    <button
+                      className="btn"
+                      style={{ background: '#ffffff', color: '#0f172a', borderColor: '#e2e8f0', flex: 1, fontWeight: 700 }}
+                      onClick={() => handleSocialLogin('google')}
+                    >
+                      <GoogleIcon size={16} /> Tiếp tục với Google
                     </button>
                   </div>
                 </div>
@@ -441,10 +456,12 @@ export function AccountSettingsTab({
           )}
 
           <div>
-            <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>🌐 Ngôn ngữ / Language</label>
+            <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+              <Globe size={12} /> Ngôn ngữ / Language
+            </label>
             <select className="select" value={lang} onChange={(e) => onChangeLang(e.target.value as Lang)}>
-              <option value="vi">🇻🇳 Tiếng Việt</option>
-              <option value="en">🇺🇸 English</option>
+              <option value="vi">Tiếng Việt</option>
+              <option value="en">English</option>
             </select>
           </div>
 
@@ -455,7 +472,7 @@ export function AccountSettingsTab({
 
           <div>
             <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              🌐 Google / Gemini API Key {serverAiReady && `(Server đã lưu sẵn: ${googleKeyMasked})`}
+              Google / Gemini API Key {serverAiReady && `(Server đã lưu sẵn: ${googleKeyMasked})`}
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -471,11 +488,11 @@ export function AccountSettingsTab({
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
             <div>
-              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>🤖 OpenAI API Key</label>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>OpenAI API Key</label>
               <input type="password" className="input" placeholder="sk-..." value={draft.openaiApiKey} onChange={(e) => setDraft({ ...draft, openaiApiKey: e.target.value })} />
             </div>
             <div>
-              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>⚡ Groq API Key</label>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Groq API Key</label>
               <input type="password" className="input" placeholder="gsk_..." value={draft.groqApiKey} onChange={(e) => setDraft({ ...draft, groqApiKey: e.target.value })} />
             </div>
           </div>
@@ -488,7 +505,7 @@ export function AccountSettingsTab({
           </div>
 
           <button className="btn" onClick={saveAllSettings}>
-            💾 Lưu tất cả Cài đặt & API
+            <Save size={15} /> Lưu tất cả Cài đặt & API
           </button>
         </div>
       )}
