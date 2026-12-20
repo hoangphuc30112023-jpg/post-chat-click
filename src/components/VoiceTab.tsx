@@ -3,6 +3,7 @@ import { Headphones, Mic, MicOff, MonitorUp, Phone, PhoneCall, PhoneOff, Users, 
 import type { Socket } from 'socket.io-client';
 import type { OnlineUser, VoicePeer } from '../types';
 import { AvatarView } from './AvatarView';
+import { startRingtone, stopRingtone } from '../utils/sound';
 
 interface Props {
   socket: Socket;
@@ -221,8 +222,10 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
         await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
       }
     };
-    const onIncomingCall = (data: { fromSocketId: string; fromUsername: string; roomId: string; mode: 'audio' | 'video' }) =>
+    const onIncomingCall = (data: { fromSocketId: string; fromUsername: string; roomId: string; mode: 'audio' | 'video' }) => {
       setIncomingCall(data);
+      startRingtone();
+    };
     const onCallAnswered = ({ accepted, roomId, mode }: { accepted: boolean; roomId: string; mode?: 'audio' | 'video' }) => {
       if (accepted) joinCall(roomId, mode || 'audio');
       else setErrorMsg('Người nhận đã từ chối cuộc gọi.');
@@ -286,6 +289,7 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
             <button
               className="btn btn-success"
               onClick={() => {
+                stopRingtone();
                 socket.emit('call-response', {
                   toSocketId: incomingCall.fromSocketId,
                   accepted: true,
@@ -301,6 +305,7 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
             <button
               className="btn btn-danger"
               onClick={() => {
+                stopRingtone();
                 socket.emit('call-response', { toSocketId: incomingCall.fromSocketId, accepted: false, roomId: incomingCall.roomId });
                 setIncomingCall(null);
               }}

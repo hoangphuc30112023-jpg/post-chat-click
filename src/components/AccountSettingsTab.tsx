@@ -25,7 +25,9 @@ import { GoogleIcon } from './GoogleIcon';
 interface Props {
   apiSettings: ApiSettings;
   lang: Lang;
+  theme: 'dark' | 'light';
   onChangeLang: (lang: Lang) => void;
+  onChangeTheme: (theme: 'dark' | 'light') => void;
   token: string;
   user: UserProfile | null;
   serverAiReady: boolean;
@@ -63,7 +65,9 @@ function resizeImageToAvatar(file: File): Promise<string> {
 export function AccountSettingsTab({
   apiSettings,
   lang,
+  theme,
   onChangeLang,
+  onChangeTheme,
   token,
   user,
   serverAiReady,
@@ -457,14 +461,41 @@ export function AccountSettingsTab({
             </div>
           )}
 
-          <div>
-            <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
-              <Globe size={12} /> Ngôn ngữ / Language
-            </label>
-            <select className="select" value={lang} onChange={(e) => onChangeLang(e.target.value as Lang)}>
-              <option value="vi">Tiếng Việt</option>
-              <option value="en">English</option>
-            </select>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
+                <Globe size={12} /> Ngôn ngữ / Language
+              </label>
+              <select className="select" value={lang} onChange={(e) => onChangeLang(e.target.value as Lang)}>
+                <option value="vi">Tiếng Việt</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+                Giao diện (Sáng / Tối)
+              </label>
+              <select className="select" value={theme} onChange={(e) => onChangeTheme(e.target.value as 'dark' | 'light')}>
+                <option value="dark">Tối (Dark Mode)</option>
+                <option value="light">Sáng (Light Mode)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-input)', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
+            <span style={{ fontSize: 13 }}>Thông báo tin nhắn & cuộc gọi đến</span>
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                if ('Notification' in window) {
+                  Notification.requestPermission().then((p) => {
+                    setStatus(p === 'granted' ? 'Đã bật thông báo!' : 'Trình duyệt đang chặn thông báo.');
+                  });
+                }
+              }}
+            >
+              Bật thông báo
+            </button>
           </div>
 
           <div>

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { PictureInPicture2, Search, Share2, Youtube } from 'lucide-react';
+import { ListMusic, MessageCircle, PictureInPicture2, Plus, Search, Send, Share2, SkipForward, Trash2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import type { YouTubeSearchItem } from '../types';
+import type { ChatMessage, YouTubeSearchItem } from '../types';
 
 interface Props {
   socket: Socket;
   serverUrl: string;
   googleApiKey: string;
+  username?: string;
   videoId: string;
   onChangeVideoId: (id: string) => void;
   miniPlayer: boolean;
@@ -14,17 +15,18 @@ interface Props {
 }
 
 const CATEGORIES = [
-  { label: '🔥 Thịnh hành', query: 'trending vietnam' },
-  { label: '🎮 Gaming', query: 'gaming highlights vietnam' },
-  { label: '🎵 Nhạc Chill', query: 'nhac chill lofi' },
-  { label: '😂 Giải trí', query: 'hai huoc giai tri' },
-  { label: '💻 Công nghệ', query: 'review cong nghe' },
+  { label: 'Thịnh hành', query: 'trending vietnam' },
+  { label: 'Gaming', query: 'gaming highlights vietnam' },
+  { label: 'Nhạc Chill', query: 'nhac chill lofi' },
+  { label: 'Giải trí', query: 'hai huoc giai tri' },
+  { label: 'Công nghệ', query: 'review cong nghe' },
 ];
 
 export function YouTubeTab({
   socket,
   serverUrl,
   googleApiKey,
+  username = 'Khách',
   videoId,
   onChangeVideoId,
   miniPlayer,
@@ -33,9 +35,14 @@ export function YouTubeTab({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState(CATEGORIES[0].label);
   const [videos, setVideos] = useState<YouTubeSearchItem[]>([]);
+  const [queue, setQueue] = useState<YouTubeSearchItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [userClicked, setUserClicked] = useState(false);
+
+  // Live Watch Party Chat (#youtube)
+  const [ytMessages, setYtMessages] = useState<ChatMessage[]>([]);
+  const [ytInput, setYtInput] = useState('');
 
   const fetchVideos = async (q: string) => {
     setLoading(true);
@@ -56,17 +63,27 @@ export function YouTubeTab({
 
   useEffect(() => {
     fetchVideos(CATEGORIES[0].query);
-  }, []);
+    socket.emit('join-room', { room: 'youtube' });
 
-  useEffect(() => {
+    const onHistory = ({ room, messages }: { room: string; messages: ChatMessage[] }) => {
+      if (room === 'youtube') setYtMessages(messages);
+    };
+    const onNewMsg = (msg: ChatMessage) => {
+      if (msg.room === 'youtube') setYtMessages((prev) => [...prev, msg]);
+    };
     const onSync = ({ videoId: syncedId }: { videoId: string }) => {
       if (syncedId) {
         onChangeVideoId(syncedId);
         setStatus(`Đã đồng bộ video từ phòng: ${syncedId}`);
       }
     };
+
+    socket.on('room-history', onHistory);
+    socket.on('new-message', onNewMsg);
     socket.on('youtube-sync', onSync);
     return () => {
+      socket.off('room-history', onHistory);
+      socket.off('new-message', onNewMsg);
       socket.off('youtube-sync', onSync);
     };
   }, [socket, onChangeVideoId]);
@@ -76,17 +93,31 @@ export function YouTubeTab({
     setStatus('Đã phát video này cho mọi người đang mở app!');
   };
 
+  const playNextInQueue = () => {
+    if (queue.length === 0) return;
+    const [next, ...rest] = queue;
+    setQueue(rest);
+    setUserClicked(true);
+    onChangeVideoId(next.id);
+  };
+
+  const sendYtChat = () => {
+    if (!ytInput.trim()) return;
+    socket.emit('send-message', { room: 'youtube', sender: username, text: ytInput });
+    setYtInput('');
+  };
+
   const currentVideo = videos.find((v) => v.id === videoId);
 
   return (
-    <div style={{ maxWidth: 1040, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* YouTube-style Search Bar */}
+    <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Search Bar */}
       <div className="card" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <Youtube size={22} color="#ef4444" />
         <input
           className="input"
           style={{ flex: 1, minWidth: 200 }}
-          placeholder="Tìm kiếm video YouTube (vd: Sơn Tùng, Liên Quân, Lofi...)"
+          placeholder="Tìm kiếm video YouTube..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && searchQuery.trim() && fetchVideos(searchQuery)}
@@ -105,13 +136,12 @@ export function YouTubeTab({
         </button>
       </div>
 
-      {/* Category Chips */}
-      <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
+      {/* Category Strip */}
+      <div className="tab-strip" style={{ overflowX: 'auto' }}>
         {CATEGORIES.map((cat) => (
           <button
             key={cat.label}
-            className={`btn ${activeCategory === cat.label ? '' : 'btn-secondary'}`}
-            style={{ whiteSpace: 'nowrap' }}
+            className={`tab-item ${activeCategory === cat.label ? 'active' : ''}`}
             onClick={() => {
               setActiveCategory(cat.label);
               fetchVideos(cat.query);
@@ -124,63 +154,138 @@ export function YouTubeTab({
 
       {status && <div className="badge badge-green">{status}</div>}
 
-      {/* Main Player */}
+      {/* Player + Watch Party Side Panel */}
       {!miniPlayer && (
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-          <div style={{ aspectRatio: '16 / 9', width: '100%' }}>
-            <iframe
-              key={videoId}
-              width="100%"
-              height="100%"
-              src={`https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1${userClicked ? '&autoplay=1' : ''}`}
-              title="YouTube Player"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              style={{ border: 'none' }}
-            />
-          </div>
-          <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 15 }}>{currentVideo?.title || 'Đang phát YouTube'}</div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-                {currentVideo?.channel || 'Bấm nút Play trên video để bật âm thanh nếu trình duyệt đang chặn tự phát.'}
-              </div>
+        <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(260px, 1fr)', alignItems: 'stretch' }}>
+          <div className="card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ aspectRatio: '16 / 9', width: '100%' }}>
+              <iframe
+                key={videoId}
+                width="100%"
+                height="100%"
+                src={`https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1${userClicked ? '&autoplay=1' : ''}`}
+                title="YouTube Player"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                style={{ border: 'none' }}
+              />
             </div>
-            <a
-              href={`https://www.youtube.com/watch?v=${videoId}`}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-secondary"
-              style={{ textDecoration: 'none' }}
-            >
-              🔊 Mở trên YouTube ↗
-            </a>
+            <div style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontWeight: 700, fontSize: 14.5 }}>{currentVideo?.title || 'Đang phát YouTube'}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  {currentVideo?.channel || 'Bấm Play trên video để phát âm thanh'}
+                </div>
+              </div>
+              <a
+                href={`https://www.youtube.com/watch?v=${videoId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-secondary"
+                style={{ textDecoration: 'none', fontSize: 12 }}
+              >
+                Mở trên YouTube
+              </a>
+            </div>
+          </div>
+
+          {/* Watch Party Chat + Playlist Queue */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 420 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+              <span style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <ListMusic size={15} /> Hàng đợi ({queue.length})
+              </span>
+              {queue.length > 0 && (
+                <button className="ghost-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={playNextInQueue}>
+                  <SkipForward size={13} /> Tiếp theo
+                </button>
+              )}
+            </div>
+
+            {queue.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto' }}>
+                {queue.map((q, idx) => (
+                  <div key={`${q.id}-${idx}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, background: 'var(--bg-input)', padding: '5px 8px', borderRadius: 6 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{q.title}</span>
+                    <button className="ghost-btn" style={{ padding: 2 }} onClick={() => setQueue((prev) => prev.filter((_, i) => i !== idx))}>
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <MessageCircle size={15} /> Chat xem chung (#youtube)
+            </div>
+            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, minHeight: 110 }}>
+              {ytMessages.slice(-20).map((m) => (
+                <div key={m.id} style={{ fontSize: 12.5, background: 'var(--bg-input)', padding: '6px 9px', borderRadius: 8 }}>
+                  <strong>{m.sender}: </strong>{m.text}
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input"
+                style={{ padding: '7px 10px', fontSize: 12.5 }}
+                placeholder="Bình luận khi xem..."
+                value={ytInput}
+                onChange={(e) => setYtInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && sendYtChat()}
+              />
+              <button className="btn" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
+                <Send size={13} />
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* YouTube Feed Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 12 }}>
+      {/* Video Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
         {videos.map((v) => (
           <div
             key={v.id}
-            onClick={() => {
-              setUserClicked(true);
-              onChangeVideoId(v.id);
-            }}
             style={{
               background: 'var(--bg-card)',
               border: v.id === videoId ? '2px solid var(--accent)' : '1px solid var(--border)',
-              borderRadius: 12,
+              borderRadius: 10,
               overflow: 'hidden',
-              cursor: 'pointer',
-              transition: 'transform 0.12s ease',
+              display: 'flex',
+              flexDirection: 'column',
             }}
           >
-            <img src={v.thumbnail} alt={v.title} style={{ width: '100%', aspectRatio: '16 / 9', objectFit: 'cover', display: 'block' }} />
-            <div style={{ padding: 10 }}>
-              <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>{v.title}</div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{v.channel}</div>
+            <img
+              src={v.thumbnail}
+              alt={v.title}
+              onClick={() => {
+                setUserClicked(true);
+                onChangeVideoId(v.id);
+              }}
+              style={{ width: '100%', aspectRatio: '16 / 9', objectFit: 'cover', display: 'block', cursor: 'pointer' }}
+            />
+            <div style={{ padding: 10, flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div
+                onClick={() => {
+                  setUserClicked(true);
+                  onChangeVideoId(v.id);
+                }}
+                style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.35, cursor: 'pointer' }}
+              >
+                {v.title}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>{v.channel}</span>
+                <button
+                  className="ghost-btn"
+                  style={{ padding: '3px 6px', fontSize: 11 }}
+                  onClick={() => setQueue((prev) => [...prev, v])}
+                  title="Thêm vào hàng đợi"
+                >
+                  <Plus size={12} /> Hàng đợi
+                </button>
+              </div>
             </div>
           </div>
         ))}

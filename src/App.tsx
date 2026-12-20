@@ -23,6 +23,7 @@ import { AvatarView } from './components/AvatarView';
 import { AccountSettingsTab } from './components/AccountSettingsTab';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
+import { playNotificationChime, showBrowserNotification } from './utils/sound';
 
 const NAV_ITEMS: { id: TabId; icon: typeof MessageCircle }[] = [
   { id: 'chat', icon: MessageCircle },
@@ -64,6 +65,7 @@ function loadApiSettings(): ApiSettings {
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('omni_theme') as 'dark' | 'light') || 'dark');
   const [apiSettings, setApiSettings] = useState<ApiSettings>(loadApiSettings);
 
   const [token, setToken] = useState(() => localStorage.getItem('omni_token') || '');
@@ -91,6 +93,16 @@ export default function App() {
     setLang(next);
     localStorage.setItem('omni_lang', next);
   };
+
+  const changeTheme = (next: 'dark' | 'light') => {
+    setTheme(next);
+    localStorage.setItem('omni_theme', next);
+    document.documentElement.setAttribute('data-theme', next);
+  };
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -162,13 +174,18 @@ export default function App() {
     const onChatNotify = ({ sender }: { sender: string }) => {
       if (sender !== username && activeTab !== 'chat') {
         setUnreadChat((c) => c + 1);
+        playNotificationChime();
+        showBrowserNotification('Tin nhắn mới — Post Chat Click', `${sender} vừa gửi một tin nhắn.`);
       }
     };
     const onNewPost = () => {
       if (activeTab !== 'feed') setUnreadFeed((c) => c + 1);
     };
     const onFriendsUpdated = () => {
-      if (activeTab !== 'chat') setUnreadChat((c) => c + 1);
+      if (activeTab !== 'chat') {
+        setUnreadChat((c) => c + 1);
+        playNotificationChime();
+      }
     };
 
     socket.on('connect', onConnect);
@@ -353,6 +370,7 @@ export default function App() {
               socket={socket}
               serverUrl={apiSettings.serverUrl}
               googleApiKey={apiSettings.googleApiKey}
+              username={username}
               videoId={youtubeId}
               onChangeVideoId={setYoutubeId}
               miniPlayer={miniPlayer}
@@ -373,7 +391,9 @@ export default function App() {
             <AccountSettingsTab
               apiSettings={apiSettings}
               lang={lang}
+              theme={theme}
               onChangeLang={changeLang}
+              onChangeTheme={changeTheme}
               token={token}
               user={userProfile}
               serverAiReady={serverAiReady}

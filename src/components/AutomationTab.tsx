@@ -9,6 +9,8 @@ interface AndroidAutoClickPlugin {
   startAutoClick: (opts: { x: number; y: number; intervalMs: number }) => Promise<{ running: boolean }>;
   stopAutoClick: () => Promise<{ running: boolean }>;
   setKeepScreenOn: (opts: { enabled: boolean }) => Promise<{ keepScreenOn: boolean }>;
+  showFloatingOverlay: (opts: { intervalMs: number }) => Promise<void>;
+  hideFloatingOverlay: () => Promise<void>;
 }
 
 const AndroidAutoClick = registerPlugin<AndroidAutoClickPlugin>('AndroidAutoClick');
@@ -203,17 +205,32 @@ export function AutomationTab() {
             </div>
             {androidError && <div style={{ fontSize: 12, color: '#f87171', marginTop: 4 }}>{androidError}</div>}
           </div>
-          <button
-            className="btn btn-secondary"
-            onClick={() => {
-              AndroidAutoClick.openAccessibilitySettings();
-              setTimeout(() => {
-                AndroidAutoClick.isAccessibilityEnabled().then((r) => setAndroidAccEnabled(r.enabled)).catch(() => {});
-              }, 3000);
-            }}
-          >
-            Mở Cài đặt Hỗ trợ tiếp cận
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                AndroidAutoClick.openAccessibilitySettings();
+                setTimeout(() => {
+                  AndroidAutoClick.isAccessibilityEnabled().then((r) => setAndroidAccEnabled(r.enabled)).catch(() => {});
+                }, 3000);
+              }}
+            >
+              Bật Hỗ trợ tiếp cận
+            </button>
+            <button
+              className="btn"
+              onClick={async () => {
+                setAndroidError('');
+                try {
+                  await AndroidAutoClick.showFloatingOverlay({ intervalMs: config.intervalMs });
+                } catch (err: any) {
+                  setAndroidError(err?.message || 'Hãy bật quyền Hiển thị trên ứng dụng khác.');
+                }
+              }}
+            >
+              Hiện nút nổi trên game
+            </button>
+          </div>
         </div>
       )}
 

@@ -1,6 +1,7 @@
 package com.postchatclick.app;
 
 import android.content.Intent;
+import android.net.Uri;
 import android.provider.Settings;
 import android.view.WindowManager;
 import com.getcapacitor.JSObject;
@@ -64,5 +65,28 @@ public class AutoClickPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("keepScreenOn", enabled);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void showFloatingOverlay(PluginCall call) {
+        if (!Settings.canDrawOverlays(getContext())) {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.reject("Hãy bật quyền Hiển thị trên ứng dụng khác rồi bấm lại.");
+            return;
+        }
+        long intervalMs = call.getInt("intervalMs", 500);
+        Intent svc = new Intent(getContext(), FloatingOverlayService.class);
+        svc.putExtra("intervalMs", intervalMs);
+        getContext().startService(svc);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void hideFloatingOverlay(PluginCall call) {
+        getContext().stopService(new Intent(getContext(), FloatingOverlayService.class));
+        call.resolve();
     }
 }

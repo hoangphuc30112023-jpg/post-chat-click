@@ -16,6 +16,31 @@
   --warning: #f59e0b;
 }
 
+[data-theme="light"] {
+  --bg-app: #f0f2f5;
+  --bg-sidebar: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-solid: #ffffff;
+  --bg-card-hover: #f2f4f7;
+  --bg-input: #f0f2f5;
+  --border: #dfe3e8;
+  --border-bright: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #64748b;
+  --accent: #1877f2;
+  --accent-hover: #166fe5;
+}
+
+[data-theme="light"] .msg-bubble {
+  background: #e4e6eb;
+  color: #0f172a;
+}
+
+[data-theme="light"] .msg-bubble.me {
+  background: var(--accent);
+  color: #ffffff;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
