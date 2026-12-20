@@ -86,7 +86,19 @@ export default function App() {
   const [showAccount, setShowAccount] = useState(false);
   const [serverAiReady, setServerAiReady] = useState(false);
   const [googleKeyMasked, setGoogleKeyMasked] = useState('');
+  const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
+  const [facebookOAuthReady, setFacebookOAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const oauthToken = params.get('oauth_token');
+    if (oauthToken) {
+      localStorage.setItem('omni_token', oauthToken);
+      setToken(oauthToken);
+      window.history.replaceState({}, '', '/');
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setShowSplash(false), 1800);
@@ -95,6 +107,8 @@ export default function App() {
       <AuthGate
         serverUrl={apiSettings.serverUrl}
         lang={lang}
+        googleOAuthReady={googleOAuthReady}
+        facebookOAuthReady={facebookOAuthReady}
         onChangeLang={changeLang}
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
@@ -114,6 +128,8 @@ export default function App() {
       .then((cfg) => {
         setServerAiReady(!!cfg.aiReady);
         setGoogleKeyMasked(cfg.googleKeyMasked || '');
+        setGoogleOAuthReady(!!cfg.googleOAuthReady);
+        setFacebookOAuthReady(!!cfg.facebookOAuthReady);
       })
       .catch(() => {});
   };
@@ -170,6 +186,8 @@ export default function App() {
       <AuthGate
         serverUrl={apiSettings.serverUrl}
         lang={lang}
+        googleOAuthReady={googleOAuthReady}
+        facebookOAuthReady={facebookOAuthReady}
         onChangeLang={changeLang}
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
@@ -221,6 +239,8 @@ export default function App() {
       <AuthGate
         serverUrl={apiSettings.serverUrl}
         lang={lang}
+        googleOAuthReady={googleOAuthReady}
+        facebookOAuthReady={facebookOAuthReady}
         onChangeLang={changeLang}
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
@@ -305,6 +325,8 @@ export default function App() {
       <AuthGate
         serverUrl={apiSettings.serverUrl}
         lang={lang}
+        googleOAuthReady={googleOAuthReady}
+        facebookOAuthReady={facebookOAuthReady}
         onChangeLang={changeLang}
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);
@@ -444,6 +466,8 @@ export default function App() {
       <AuthGate
         serverUrl={apiSettings.serverUrl}
         lang={lang}
+        googleOAuthReady={googleOAuthReady}
+        facebookOAuthReady={facebookOAuthReady}
         onChangeLang={changeLang}
         onAuthSuccess={(newToken, newUser) => {
           setToken(newToken);

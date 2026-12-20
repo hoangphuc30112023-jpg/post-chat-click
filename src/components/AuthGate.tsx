@@ -6,11 +6,13 @@ import type { UserProfile } from '../types';
 interface Props {
   serverUrl: string;
   lang: Lang;
+  googleOAuthReady?: boolean;
+  facebookOAuthReady?: boolean;
   onChangeLang: (lang: Lang) => void;
   onAuthSuccess: (token: string, user: UserProfile) => void;
 }
 
-export function AuthGate({ serverUrl, lang, onChangeLang, onAuthSuccess }: Props) {
+export function AuthGate({ serverUrl, lang, googleOAuthReady, facebookOAuthReady, onChangeLang, onAuthSuccess }: Props) {
   const t = TRANSLATIONS[lang].auth;
   const [mode, setMode] = useState<'social' | 'phone' | 'password'>('social');
   const [subMode, setSubMode] = useState<'register' | 'login'>('register');
@@ -27,6 +29,13 @@ export function AuthGate({ serverUrl, lang, onChangeLang, onAuthSuccess }: Props
   const [info, setInfo] = useState('');
 
   const handleSocial = async (provider: 'google' | 'facebook') => {
+    const isRealOAuth = provider === 'google' ? googleOAuthReady : facebookOAuthReady;
+    if (isRealOAuth) {
+      const returnUrl = window.location.protocol.startsWith('http') ? window.location.origin : serverUrl;
+      window.location.href = `${serverUrl}/api/auth/${provider}/start?returnUrl=${encodeURIComponent(returnUrl)}`;
+      return;
+    }
+
     setError('');
     setLoading(true);
     try {

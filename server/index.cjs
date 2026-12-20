@@ -197,8 +197,150 @@ app.get('/api/config/public', (_req, res) => {
     aiReady: Boolean(gKey || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
     youtubeReady: Boolean(gKey),
     googleKeyMasked: maskKey(gKey),
+    googleOAuthReady: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+    facebookOAuthReady: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
     rateLimitPerMin: 25,
   });
+});
+
+function getServerOrigin(req) {
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  const host = req.headers['x-forwarded-host'] || req.get('host');
+  return `${proto}://${host}`;
+}
+
+function upsertOAuthUser(provider, { email, name, avatar }) {
+  const cleanEmail = (email || `${provider}_${Date.now()}@omnihub.local`).trim().toLowerCase();
+  const cleanName = (name || cleanEmail.split('@')[0]).trim();
+  let user = store.users.find(
+    (u) => u.linkedAccounts?.[provider]?.email === cleanEmail || (cleanEmail && u.email === cleanEmail)
+  );
+  if (!user) {
+    user = {
+      id: `u-${Date.now()}`,
+      username: cleanName,
+      email: cleanEmail,
+      passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      avatar: avatar || (provider === 'google' ? '🌐' : '📘'),
+      createdAt: new Date().toISOString(),
+      linkedAccounts: {
+        [provider]: { email: cleanEmail, name: cleanName, linkedAt: new Date().toISOString() },
+      },
+    };
+    store.users.push(user);
+    saveData(store);
+  }
+  return signToken(user.id);
+}
+
+// Real Google OAuth 2.0 Redirect Flow
+app.get('/api/auth/google/start', (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  if (!clientId) return res.status(400).send('Chưa cấu hình GOOGLE_CLIENT_ID trên server.');
+  const origin = getServerOrigin(req);
+  const returnUrl = (req.query.returnUrl || origin).toString();
+  const redirectUri = `${origin}/api/auth/google/callback`;
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'openid email profile',
+    state: Buffer.from(returnUrl).toString('base64url'),
+    prompt: 'select_account',
+  });
+  res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+
+app.get('/api/auth/google/callback', async (req, res) => {
+  const code = (req.query.code || '').toString();
+  const origin = getServerOrigin(req);
+  let returnUrl = origin;
+  try {
+    if (req.query.state) returnUrl = Buffer.from(req.query.state.toString(), 'base64url').toString('utf8');
+  } catch {}
+  if (!code) return res.redirect(`${returnUrl}/?oauth_error=missing_code`);
+
+  try {
+    const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: process.env.GOOGLE_CLIENT_ID || '',
+        client_secret: process.env.GOOGLE_CLIENT_SECRET || '',
+        redirect_uri: `${origin}/api/auth/google/callback`,
+        grant_type: 'authorization_code',
+      }),
+    });
+    const tokenData = await tokenResp.json();
+    if (!tokenResp.ok || !tokenData.access_token) {
+      return res.redirect(`${returnUrl}/?oauth_error=google_token_failed`);
+    }
+    const userResp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const info = await userResp.json();
+    const jwtToken = upsertOAuthUser('google', {
+      email: info.email,
+      name: info.name,
+      avatar: info.picture,
+    });
+    res.redirect(`${returnUrl}/?oauth_token=${encodeURIComponent(jwtToken)}`);
+  } catch {
+    res.redirect(`${returnUrl}/?oauth_error=google_exception`);
+  }
+});
+
+// Real Facebook OAuth 2.0 Redirect Flow
+app.get('/api/auth/facebook/start', (req, res) => {
+  const appId = process.env.FACEBOOK_APP_ID;
+  if (!appId) return res.status(400).send('Chưa cấu hình FACEBOOK_APP_ID trên server.');
+  const origin = getServerOrigin(req);
+  const returnUrl = (req.query.returnUrl || origin).toString();
+  const redirectUri = `${origin}/api/auth/facebook/callback`;
+  const params = new URLSearchParams({
+    client_id: appId,
+    redirect_uri: redirectUri,
+    scope: 'email,public_profile',
+    state: Buffer.from(returnUrl).toString('base64url'),
+  });
+  res.redirect(`https://www.facebook.com/v19.0/dialog/oauth?${params.toString()}`);
+});
+
+app.get('/api/auth/facebook/callback', async (req, res) => {
+  const code = (req.query.code || '').toString();
+  const origin = getServerOrigin(req);
+  let returnUrl = origin;
+  try {
+    if (req.query.state) returnUrl = Buffer.from(req.query.state.toString(), 'base64url').toString('utf8');
+  } catch {}
+  if (!code) return res.redirect(`${returnUrl}/?oauth_error=missing_code`);
+
+  try {
+    const tokenParams = new URLSearchParams({
+      client_id: process.env.FACEBOOK_APP_ID || '',
+      client_secret: process.env.FACEBOOK_APP_SECRET || '',
+      redirect_uri: `${origin}/api/auth/facebook/callback`,
+      code,
+    });
+    const tokenResp = await fetch(`https://graph.facebook.com/v19.0/oauth/access_token?${tokenParams.toString()}`);
+    const tokenData = await tokenResp.json();
+    if (!tokenResp.ok || !tokenData.access_token) {
+      return res.redirect(`${returnUrl}/?oauth_error=facebook_token_failed`);
+    }
+    const userResp = await fetch(
+      `https://graph.facebook.com/me?fields=id,name,email,picture.type(large)&access_token=${encodeURIComponent(tokenData.access_token)}`
+    );
+    const info = await userResp.json();
+    const jwtToken = upsertOAuthUser('facebook', {
+      email: info.email || `fb_${info.id}@facebook.local`,
+      name: info.name,
+      avatar: info.picture?.data?.url,
+    });
+    res.redirect(`${returnUrl}/?oauth_token=${encodeURIComponent(jwtToken)}`);
+  } catch {
+    res.redirect(`${returnUrl}/?oauth_error=facebook_exception`);
+  }
 });
 
 app.post('/api/config/keys', (req, res) => {
