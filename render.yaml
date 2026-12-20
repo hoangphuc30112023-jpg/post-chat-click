@@ -1,13 +1,17 @@
 services:
   - type: web
     name: post-chat-click
-    env: node
+    runtime: node
     plan: free
-    buildCommand: npm install --legacy-peer-deps && npm run build
+    buildCommand: rm -f package-lock.json && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm install --legacy-peer-deps --no-audit --no-fund && npm run build
     startCommand: npm run start:server
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: "24"
+      - key: ELECTRON_SKIP_BINARY_DOWNLOAD
+        value: "1"
       - key: GEMINI_API_KEY
         sync: false
       - key: GOOGLE_API_KEY
