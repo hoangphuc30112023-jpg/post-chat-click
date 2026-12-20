@@ -378,29 +378,20 @@ export default function App() {
         })}
 
         <div className="sidebar-footer">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px', gap: 6 }}>
-            <span style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <AvatarView avatar={avatar} name={username} size={26} />
-              <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{username}</strong>
-            </span>
-            <span className={`badge ${connected ? 'badge-green' : 'badge-red'}`}>
-              {connected ? 'Online' : 'Offline'}
-            </span>
-          </div>
-
-          {userProfile?.linkedAccounts?.google && (
-            <div className="badge" style={{ fontSize: 11, justifyContent: 'flex-start', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              <Globe size={12} style={{ flexShrink: 0 }} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{userProfile.linkedAccounts.google.email}</span>
+          <button
+            className="nav-btn"
+            style={{ padding: '8px', background: 'rgba(255,255,255,0.03)' }}
+            onClick={() => setActiveTab('account')}
+          >
+            <AvatarView avatar={avatar} name={username} size={30} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {username}
+              </div>
+              <div style={{ fontSize: 11, color: connected ? '#4ade80' : '#f87171' }}>
+                {connected ? 'Đang hoạt động' : 'Mất kết nối'}
+              </div>
             </div>
-          )}
-
-          <button className="btn" onClick={() => setShowAccount(true)}>
-            <UserPlus size={15} /> {userProfile ? 'Tài khoản & Liên kết' : 'Đăng ký / Liên kết'}
-          </button>
-
-          <button className="btn btn-secondary" onClick={() => setShowApiHub(true)}>
-            <KeyRound size={15} /> API Hub & Cài đặt ({apiCount})
           </button>
         </div>
       </aside>
@@ -412,19 +403,13 @@ export default function App() {
             {TRANSLATIONS[lang].nav[activeTab]}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span className="badge desktop-only"><Users size={12} /> {onlineUsers.length} {TRANSLATIONS[lang].common.online}</span>
-            <span className={`badge desktop-only ${serverAiReady || apiCount > 0 ? 'badge-green' : ''}`}>
-              <KeyRound size={12} /> {serverAiReady ? `Server API (${googleKeyMasked})` : `${apiCount} API`}
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 6 }} className="desktop-only">
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? '#22c55e' : '#ef4444' }} />
+              {onlineUsers.length} {TRANSLATIONS[lang].common.online}
             </span>
-            <button className="btn btn-secondary mobile-only" style={{ padding: '5px 8px' }} onClick={() => setShowAccount(true)}>
-              <UserPlus size={14} />
+            <button className="btn btn-secondary mobile-only" style={{ padding: '5px 8px' }} onClick={() => setActiveTab('account')}>
+              <User size={14} />
             </button>
-            <button className="btn btn-secondary mobile-only" style={{ padding: '5px 8px' }} onClick={() => setShowApiHub(true)}>
-              <KeyRound size={14} />
-            </button>
-            <span className="badge desktop-only">
-              {window.omniNative?.isElectron ? <><Monitor size={12} /> Desktop</> : <><Globe size={12} /> Web</>}
-            </span>
           </div>
         </header>
 

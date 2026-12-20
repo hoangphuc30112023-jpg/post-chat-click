@@ -236,143 +236,129 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   });
 
   return (
-    <div style={{ maxWidth: 740, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ maxWidth: 640, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {shareMsg && <div className="badge badge-green">{shareMsg}</div>}
 
-      {/* Top Mode Switch: Tạo bài đăng / Xem bài người khác */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button className={`btn ${showComposer ? '' : 'btn-secondary'}`} onClick={() => setShowComposer(!showComposer)}>
-          <PenSquare size={15} /> Tạo bài đăng (Ảnh · Văn bản · Video)
-        </button>
-        <button
-          className={`btn ${feedFilter === 'others' ? '' : 'btn-secondary'}`}
-          onClick={() => {
-            setSelectedAuthor(null);
-            setFeedFilter('others');
-          }}
-        >
-          <Users size={15} /> Xem bài của người khác ({posts.filter((p) => p.author !== username).length})
-        </button>
-      </div>
-
       {/* Composer UI */}
-      {showComposer && (
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <PenSquare size={16} color="#a5b4fc" /> Tạo bài đăng mới
-          </div>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+          <AvatarView avatar={avatar} name={username} size={36} />
           <textarea
             className="textarea"
-            rows={3}
-            placeholder={`${username} ơi, nhập văn bản hoặc đính kèm ảnh, video từ thiết bị...`}
+            rows={2}
+            style={{ border: 'none', background: 'var(--bg-input)', borderRadius: 12 }}
+            placeholder={`${username} ơi, bạn đang nghĩ gì thế?`}
             value={content}
             onChange={(e) => setContent(e.target.value)}
           />
+        </div>
 
-          {imageData && (
-            <div style={{ position: 'relative', display: 'inline-block', maxWidth: '100%' }}>
-              <img
-                src={imageData}
-                alt="preview"
-                style={{ maxHeight: 280, borderRadius: 10, border: '1px solid var(--border)', display: 'block', maxWidth: '100%' }}
-              />
-              <button
-                className="btn btn-danger"
-                style={{ position: 'absolute', top: 8, right: 8, padding: '4px 8px' }}
-                onClick={() => setImageData('')}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
-
-          {videoData && (
-            <div style={{ position: 'relative' }}>
-              {extractYouTubeId(videoData) ? (
-                <div className="badge badge-green">
-                  <Youtube size={14} /> Đã gắn video YouTube: {videoData}
-                </div>
-              ) : (
-                <video src={videoData} controls style={{ width: '100%', maxHeight: 260, borderRadius: 10 }} />
-              )}
-              <button
-                className="btn btn-danger"
-                style={{ position: 'absolute', top: 8, right: 8, padding: '4px 8px' }}
-                onClick={() => setVideoData('')}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
-
-          {showVideoLink && !videoData && (
-            <input
-              className="input"
-              placeholder="Dán link YouTube hoặc link video..."
-              value={videoData}
-              onChange={(e) => setVideoData(e.target.value)}
+        {imageData && (
+          <div style={{ position: 'relative', display: 'inline-block', maxWidth: '100%' }}>
+            <img
+              src={imageData}
+              alt="preview"
+              style={{ maxHeight: 280, borderRadius: 10, border: '1px solid var(--border)', display: 'block', maxWidth: '100%' }}
             />
-          )}
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button className="btn btn-secondary" onClick={() => imageInputRef.current?.click()}>
-                <ImagePlus size={15} /> Ảnh từ ĐT/Máy
-              </button>
-              <button className="btn btn-secondary" onClick={() => videoInputRef.current?.click()}>
-                <Film size={15} /> Video từ ĐT/Máy
-              </button>
-              <button className="btn btn-secondary" onClick={() => setShowVideoLink(!showVideoLink)}>
-                <Link2 size={15} /> Link Video
-              </button>
-            </div>
-
-            <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImagePick} />
-            <input ref={videoInputRef} type="file" accept="video/*" style={{ display: 'none' }} onChange={handleVideoPick} />
-
-            <button className="btn" onClick={createPost}>
-              <Send size={14} /> Đăng bài
+            <button
+              className="btn btn-danger"
+              style={{ position: 'absolute', top: 8, right: 8, padding: '4px 8px' }}
+              onClick={() => setImageData('')}
+            >
+              <X size={14} />
             </button>
           </div>
+        )}
+
+        {videoData && (
+          <div style={{ position: 'relative' }}>
+            {extractYouTubeId(videoData) ? (
+              <div className="badge badge-green">
+                <Youtube size={14} /> Đã gắn video YouTube: {videoData}
+              </div>
+            ) : (
+              <video src={videoData} controls style={{ width: '100%', maxHeight: 260, borderRadius: 10 }} />
+            )}
+            <button
+              className="btn btn-danger"
+              style={{ position: 'absolute', top: 8, right: 8, padding: '4px 8px' }}
+              onClick={() => setVideoData('')}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {showVideoLink && !videoData && (
+          <input
+            className="input"
+            placeholder="Dán link YouTube hoặc link video..."
+            value={videoData}
+            onChange={(e) => setVideoData(e.target.value)}
+          />
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            <button className="ghost-btn" onClick={() => imageInputRef.current?.click()}>
+              <ImagePlus size={16} color="#4ade80" /> Ảnh
+            </button>
+            <button className="ghost-btn" onClick={() => videoInputRef.current?.click()}>
+              <Film size={16} color="#f87171" /> Video
+            </button>
+            <button className="ghost-btn" onClick={() => setShowVideoLink(!showVideoLink)}>
+              <Link2 size={16} color="#60a5fa" /> Link
+            </button>
+          </div>
+
+          <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImagePick} />
+          <input ref={videoInputRef} type="file" accept="video/*" style={{ display: 'none' }} onChange={handleVideoPick} />
+
+          <button className="btn" onClick={createPost}>
+            Đăng
+          </button>
         </div>
-      )}
+      </div>
 
       {/* Viewing specific author banner */}
       {selectedAuthor && (
         <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderColor: 'var(--accent)' }}>
           <div>
             <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <User size={15} /> Đang xem tất cả bài đăng của: {selectedAuthor}
+              <User size={15} /> Đang xem bài đăng của {selectedAuthor}
             </strong>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {followersCount[selectedAuthor] || 0} người theo dõi
             </div>
           </div>
-          <button className="btn btn-secondary" onClick={() => setSelectedAuthor(null)}>
-            <X size={14} /> Quay lại tất cả
+          <button className="ghost-btn" onClick={() => setSelectedAuthor(null)}>
+            <X size={14} /> Đóng
           </button>
         </div>
       )}
 
-      {/* Filter & Search */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button className={`btn ${feedFilter === 'all' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('all'); }}>
-          <Newspaper size={14} /> Tất cả
-        </button>
-        <button className={`btn ${feedFilter === 'others' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('others'); }}>
-          <Users size={14} /> Người khác
-        </button>
-        <button className={`btn ${feedFilter === 'following' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('following'); }}>
-          <Star size={14} /> Đang theo dõi ({following.length})
-        </button>
-        <button className={`btn ${feedFilter === 'mine' ? '' : 'btn-secondary'}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('mine'); }}>
-          <User size={14} /> Của tôi
-        </button>
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, minWidth: 180 }}>
-          <Search size={16} color="var(--text-secondary)" />
+      {/* Clean Underline Tabs + Search */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div className="tab-strip">
+          <button className={`tab-item ${feedFilter === 'all' ? 'active' : ''}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('all'); }}>
+            Tất cả
+          </button>
+          <button className={`tab-item ${feedFilter === 'others' ? 'active' : ''}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('others'); }}>
+            Mọi người
+          </button>
+          <button className={`tab-item ${feedFilter === 'following' ? 'active' : ''}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('following'); }}>
+            Đang theo dõi
+          </button>
+          <button className={`tab-item ${feedFilter === 'mine' ? 'active' : ''}`} onClick={() => { setSelectedAuthor(null); setFeedFilter('mine'); }}>
+            Của tôi
+          </button>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 170 }}>
+          <Search size={14} color="var(--text-secondary)" />
           <input
             className="input"
-            placeholder="Tìm bài viết hoặc tác giả..."
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            placeholder="Tìm kiếm..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -461,7 +447,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               )
             )}
 
-            <div style={{ display: 'flex', gap: 6, borderTop: '1px solid var(--border)', paddingTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 2, borderTop: '1px solid var(--border)', paddingTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {REACTIONS.map(({ key, label, Icon }) => {
                 const active = myReaction === key || (key === 'like' && myReaction === '👍');
                 const count = post.reactions
@@ -472,32 +458,30 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 return (
                   <button
                     key={key}
-                    className={`btn ${active ? '' : 'btn-secondary'}`}
-                    style={{ padding: '5px 10px', fontSize: 12.5 }}
+                    className={`ghost-btn ${active ? 'active' : ''}`}
                     onClick={() => reactToPost(post.id, key)}
                   >
-                    <Icon size={13} /> {label} {count > 0 ? count : ''}
+                    <Icon size={14} /> {label}{count > 0 ? ` (${count})` : ''}
                   </button>
                 );
               })}
-              <span className="badge" style={{ marginLeft: 'auto' }}>
-                <MessageSquare size={13} /> {post.comments.length} Bình luận
+              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <MessageSquare size={13} /> {post.comments.length}
               </span>
               <button
-                className="btn btn-secondary"
-                style={{ padding: '5px 9px', fontSize: 12 }}
+                className="ghost-btn"
                 onClick={() => {
                   navigator.vibrate?.(10);
                   if (navigator.share) {
                     navigator.share({ title: `${post.author} — Post Chat Click`, text: post.content }).catch(() => {});
                   } else {
                     navigator.clipboard?.writeText(`${post.author}: ${post.content}`);
-                    setShareMsg('📋 Đã copy nội dung bài viết!');
+                    setShareMsg('Đã copy nội dung bài viết!');
                     setTimeout(() => setShareMsg(''), 2500);
                   }
                 }}
               >
-                <Share2 size={13} /> Chia sẻ
+                <Share2 size={14} /> Chia sẻ
               </button>
             </div>
 
