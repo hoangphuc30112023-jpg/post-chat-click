@@ -28,6 +28,7 @@ import { AccountSettingsTab } from './components/AccountSettingsTab';
 import { LiveTab } from './components/LiveTab';
 import { ShopLeaderboardTab } from './components/ShopLeaderboardTab';
 import { AnimatedBg } from './components/AnimatedBg';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
 import { playNotificationChime, showBrowserNotification } from './utils/sound';
@@ -602,6 +603,25 @@ export default function App() {
         </header>
 
         <div className="content-area">
+          {!connected && (
+            <div
+              className="badge"
+              style={{
+                width: '100%',
+                justifyContent: 'center',
+                padding: '7px 12px',
+                marginBottom: 12,
+                background: 'rgba(245, 158, 11, 0.16)',
+                color: '#fbbf24',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                borderRadius: 10,
+                fontSize: 12.5,
+              }}
+            >
+              Đang kết nối máy chủ... (Nếu server vừa ngủ đông có thể mất 15–40 giây để thức dậy)
+            </div>
+          )}
+          <ErrorBoundary resetKey={activeTab}>
           {activeTab === 'chat' && (
             <ChatTab socket={socket} serverUrl={apiSettings.serverUrl} username={username} onlineUsers={onlineUsers} />
           )}
@@ -676,6 +696,7 @@ export default function App() {
               onSaveSettings={saveApiSettings}
             />
           )}
+          </ErrorBoundary>
         </div>
       </main>
 
