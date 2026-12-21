@@ -1,10 +1,10 @@
 :root {
-  --bg-app: #121316;
-  --bg-sidebar: #16181c;
-  --bg-card: #1c1e22;
+  --bg-app: #0d0f14;
+  --bg-sidebar: rgba(20, 22, 28, 0.84);
+  --bg-card: rgba(26, 29, 36, 0.82);
   --bg-card-solid: #1c1e22;
   --bg-card-hover: #25282e;
-  --bg-input: #14161a;
+  --bg-input: rgba(18, 20, 26, 0.85);
   --border: #2a2d34;
   --border-bright: #3a3e47;
   --text-primary: #e4e6eb;
@@ -17,12 +17,12 @@
 }
 
 [data-theme="light"] {
-  --bg-app: #f0f2f5;
-  --bg-sidebar: #ffffff;
-  --bg-card: #ffffff;
+  --bg-app: #eef2f7;
+  --bg-sidebar: rgba(255, 255, 255, 0.86);
+  --bg-card: rgba(255, 255, 255, 0.86);
   --bg-card-solid: #ffffff;
   --bg-card-hover: #f2f4f7;
-  --bg-input: #f0f2f5;
+  --bg-input: rgba(240, 242, 245, 0.9);
   --border: #dfe3e8;
   --border-bright: #cbd5e1;
   --text-primary: #0f172a;
@@ -85,12 +85,44 @@ body {
 }
 
 .app-shell {
+  position: relative;
   display: flex;
   width: 100%;
   height: 100vh;
+  overflow: hidden;
+}
+
+.app-shell::before,
+.app-shell::after {
+  content: '';
+  position: fixed;
+  width: 55vmax;
+  height: 55vmax;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  filter: blur(80px);
+  opacity: 0.35;
+}
+
+.app-shell::before {
+  top: -18vmax;
+  left: -12vmax;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.55), rgba(168, 85, 247, 0.25), transparent 70%);
+  animation: bgOrbDriftA 18s ease-in-out infinite alternate;
+}
+
+.app-shell::after {
+  bottom: -20vmax;
+  right: -12vmax;
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.5), rgba(16, 185, 129, 0.22), transparent 70%);
+  animation: bgOrbDriftB 22s ease-in-out infinite alternate;
 }
 
 .sidebar {
+  position: relative;
+  z-index: 1;
+  backdrop-filter: blur(12px);
   width: 232px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -158,6 +190,8 @@ body {
 }
 
 .main-area {
+  position: relative;
+  z-index: 1;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -166,6 +200,7 @@ body {
 }
 
 .topbar {
+  backdrop-filter: blur(12px);
   height: 52px;
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -184,6 +219,7 @@ body {
 
 .card {
   background: var(--bg-card);
+  backdrop-filter: blur(10px);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 15px 16px;
@@ -472,6 +508,38 @@ body {
     color: var(--accent);
     font-weight: 600;
   }
+}
+
+@keyframes bgOrbDriftA {
+  0% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(8vw, 6vh) scale(1.12); }
+  100% { transform: translate(3vw, 12vh) scale(0.95); }
+}
+
+@keyframes bgOrbDriftB {
+  0% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-8vw, -5vh) scale(1.1); }
+  100% { transform: translate(-4vw, -10vh) scale(0.96); }
+}
+
+@keyframes avatarGradientShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes avatarFramePulse {
+  0%, 100% { filter: drop-shadow(0 0 4px rgba(168, 85, 247, 0.55)); transform: scale(1); }
+  50% { filter: drop-shadow(0 0 11px rgba(236, 72, 153, 0.9)); transform: scale(1.03); }
+}
+
+.avatar-anim-bg {
+  background-size: 240% 240% !important;
+  animation: avatarGradientShift 5s ease infinite;
+}
+
+.avatar-anim-frame {
+  animation: avatarFramePulse 2.6s ease-in-out infinite;
 }
 
 @keyframes floatUpFade {

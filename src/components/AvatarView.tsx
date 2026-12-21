@@ -6,6 +6,25 @@ const GRADIENTS = [
   'linear-gradient(135deg, #f59e0b, #ea580c)',
 ];
 
+export const ANIMATED_AVATAR_PRESETS: Record<string, { label: string; gradient: string }> = {
+  'anim:aurora': {
+    label: 'Aurora',
+    gradient: 'linear-gradient(-45deg, #6366f1, #a855f7, #06b6d4, #10b981)',
+  },
+  'anim:cyber': {
+    label: 'Cyber',
+    gradient: 'linear-gradient(-45deg, #ec4899, #8b5cf6, #3b82f6, #06b6d4)',
+  },
+  'anim:flame': {
+    label: 'Lửa',
+    gradient: 'linear-gradient(-45deg, #ef4444, #f97316, #eab308, #f43f5e)',
+  },
+  'anim:galaxy': {
+    label: 'Thiên hà',
+    gradient: 'linear-gradient(-45deg, #0f172a, #4f46e5, #9333ea, #ec4899)',
+  },
+};
+
 const FRAME_STYLES: Record<string, { border: string; boxShadow: string }> = {
   'frame-neon': {
     border: '2.5px solid #a855f7',
@@ -37,12 +56,14 @@ export function AvatarView({
   frameId?: string;
 }) {
   const frame = frameId ? FRAME_STYLES[frameId] : undefined;
+  const frameClass = frame ? 'avatar-anim-frame' : '';
   const isImage = avatar?.startsWith('data:image') || avatar?.startsWith('http');
   if (isImage) {
     return (
       <img
         src={avatar}
         alt={name || 'avatar'}
+        className={frameClass}
         style={{
           width: size,
           height: size,
@@ -57,14 +78,19 @@ export function AvatarView({
   }
 
   const label = (name || 'U').trim().charAt(0).toUpperCase() || 'U';
-  let hash = 0;
-  for (let i = 0; i < (name || label).length; i++) {
-    hash = (name || label).charCodeAt(i) + ((hash << 5) - hash);
+  const preset = avatar && ANIMATED_AVATAR_PRESETS[avatar];
+  let bg = preset ? preset.gradient : '';
+  if (!bg) {
+    let hash = 0;
+    for (let i = 0; i < (name || label).length; i++) {
+      hash = (name || label).charCodeAt(i) + ((hash << 5) - hash);
+    }
+    bg = GRADIENTS[Math.abs(hash) % GRADIENTS.length];
   }
-  const bg = GRADIENTS[Math.abs(hash) % GRADIENTS.length];
 
   return (
     <span
+      className={`avatar-anim-bg ${frameClass}`.trim()}
       style={{
         width: size,
         height: size,
@@ -78,7 +104,7 @@ export function AvatarView({
         fontWeight: 700,
         letterSpacing: '-0.02em',
         flexShrink: 0,
-        border: frame ? frame.border : '1.5px solid rgba(255,255,255,0.2)',
+        border: frame ? frame.border : '1.5px solid rgba(255,255,255,0.25)',
         boxShadow: frame ? frame.boxShadow : '0 2px 10px rgba(0,0,0,0.25)',
       }}
     >

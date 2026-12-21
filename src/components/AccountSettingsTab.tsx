@@ -19,7 +19,7 @@ import {
 import type { Lang } from '../i18n';
 import type { UserProfile } from '../types';
 import type { ApiSettings } from './ApiHubModal';
-import { AvatarView } from './AvatarView';
+import { AvatarView, ANIMATED_AVATAR_PRESETS } from './AvatarView';
 import { GoogleIcon } from './GoogleIcon';
 
 interface Props {
@@ -43,6 +43,11 @@ function resizeImageToAvatar(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
+      // Preserve animated GIF / WebP directly if <= 2MB
+      if ((file.type === 'image/gif' || file.type === 'image/webp') && file.size <= 2 * 1024 * 1024) {
+        resolve(reader.result as string);
+        return;
+      }
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
@@ -428,10 +433,24 @@ export function AccountSettingsTab({
                     <Camera size={14} /> Chụp ảnh
                   </button>
                   <button className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
-                    <ImagePlus size={14} /> Chọn ảnh từ ĐT/Máy
+                    <ImagePlus size={14} /> Chọn ảnh / GIF từ ĐT
                   </button>
                   <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFilePick} />
                   <input ref={cameraCaptureRef} type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={handleFilePick} />
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Avatar động:</span>
+                  {Object.entries(ANIMATED_AVATAR_PRESETS).map(([key, preset]) => (
+                    <button
+                      key={key}
+                      className={`ghost-btn ${(user?.avatar || avatar) === key ? 'active' : ''}`}
+                      style={{ padding: '3px 9px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      onClick={() => applyNewAvatar(key)}
+                    >
+                      <span className="avatar-anim-bg" style={{ width: 12, height: 12, borderRadius: '50%', background: preset.gradient, display: 'inline-block' }} />
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
