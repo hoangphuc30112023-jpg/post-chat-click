@@ -490,7 +490,7 @@ export default function App() {
               onToggleMiniPlayer={setMiniPlayer}
             />
           )}
-          {activeTab === 'live' && <LiveTab socket={socket} username={username} avatar={avatar} />}
+          {activeTab === 'live' && <LiveTab socket={socket} username={username} avatar={avatar} serverUrl={apiSettings.serverUrl} />}
           {activeTab === 'voice' && <VoiceTab socket={socket} username={username} onlineUsers={onlineUsers} />}
           {activeTab === 'ai' && (
             <AiChatTab

@@ -1364,6 +1364,7 @@ function broadcastLiveStreams() {
     hostAvatar: s.hostAvatar,
     title: s.title,
     viewerCount: s.viewers.size,
+    hasPin: Boolean(s.pin),
   }));
   io.emit('live-list', list);
 }
@@ -1578,13 +1579,14 @@ io.on('connection', (socket) => {
     io.emit('youtube-react', { id: `yr-${Date.now()}-${Math.random()}`, type, sender });
   });
 
-  // Live Stream (1-to-many WebRTC + live chat + floating hearts)
-  socket.on('live-start', ({ title, hostName, hostAvatar }) => {
+  // Live Stream (1-to-many WebRTC + live chat + floating hearts + gifting + PIN)
+  socket.on('live-start', ({ title, hostName, hostAvatar, pin }) => {
     liveStreams.set(socket.id, {
       hostSocketId: socket.id,
       hostName: hostName || 'Streamer',
       hostAvatar: hostAvatar || '',
       title: (title || 'Phát trực tiếp').trim(),
+      pin: pin ? String(pin).trim() : '',
       viewers: new Set(),
     });
     socket.join(`live:${socket.id}`);
@@ -1599,13 +1601,58 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('live-join', ({ hostSocketId }) => {
+  socket.on('live-join', ({ hostSocketId, pin }) => {
     const stream = liveStreams.get(hostSocketId);
-    if (!stream) return;
+    if (!stream) {
+      socket.emit('live-join-error', { hostSocketId, message: 'Phòng live không còn tồn tại.' });
+      return;
+    }
+    if (stream.pin && String(pin || '').trim() !== stream.pin) {
+      socket.emit('live-join-error', { hostSocketId, message: 'Mã PIN không đúng!' });
+      return;
+    }
     stream.viewers.add(socket.id);
     socket.join(`live:${hostSocketId}`);
+    socket.emit('live-join-ok', { hostSocketId });
     io.to(hostSocketId).emit('live-viewer-joined', { viewerSocketId: socket.id });
     broadcastLiveStreams();
+  });
+
+  socket.on('live-gift', ({ hostSocketId, sender, giftName, cost }) => {
+    const stream = liveStreams.get(hostSocketId);
+    if (!stream) return;
+    const senderKey = String(sender || '').trim();
+    const giftCost = Number(cost) || 0;
+    if (!senderKey || giftCost <= 0) return;
+
+    if (!store.gamification) store.gamification = {};
+    const senderStats = store.gamification[senderKey] || { points: 0, streak: 0, lastCheckIn: '' };
+    if (senderStats.points < giftCost) {
+      socket.emit('live-gift-error', {
+        message: `Không đủ xu! Bạn có ${senderStats.points} xu, cần ${giftCost} xu.`,
+      });
+      return;
+    }
+
+    senderStats.points -= giftCost;
+    store.gamification[senderKey] = senderStats;
+
+    if (stream.hostName && stream.hostName !== senderKey) {
+      const hostStats = store.gamification[stream.hostName] || { points: 0, streak: 0, lastCheckIn: '' };
+      hostStats.points += giftCost;
+      store.gamification[stream.hostName] = hostStats;
+    }
+    saveData(store);
+
+    socket.emit('live-points-updated', { points: senderStats.points });
+    io.to(`live:${hostSocketId}`).emit('live-gift', {
+      id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      sender: senderKey,
+      hostName: stream.hostName,
+      giftName: String(giftName || 'Quà tặng'),
+      cost: giftCost,
+      timestamp: Date.now(),
+    });
   });
 
   socket.on('live-leave', ({ hostSocketId }) => {
