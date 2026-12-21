@@ -87,6 +87,18 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
   }, [username, serverUrl]);
 
   useEffect(() => {
+    return () => {
+      if (activeHostIdRef.current) {
+        if (activeHostIdRef.current === socket.id) socket.emit('live-stop');
+        else socket.emit('live-leave', { hostSocketId: activeHostIdRef.current });
+      }
+      Object.values(hostPeersRef.current).forEach((pc) => pc.close());
+      viewerPcRef.current?.close();
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, [socket]);
+
+  useEffect(() => {
     const onList = (list: LiveStreamInfo[]) => setStreams(list);
     const onViewerJoined = async ({ viewerSocketId }: { viewerSocketId: string }) => {
       if (!localStreamRef.current) return;

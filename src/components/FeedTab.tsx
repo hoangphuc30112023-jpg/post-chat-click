@@ -98,7 +98,6 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
 
-  const [showComposer, setShowComposer] = useState(true);
   const [content, setContent] = useState('');
   const [imageData, setImageData] = useState('');
   const [videoData, setVideoData] = useState('');
