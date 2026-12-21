@@ -1,10 +1,10 @@
 :root {
-  --bg-app: #0d0f14;
-  --bg-sidebar: rgba(20, 22, 28, 0.84);
-  --bg-card: rgba(26, 29, 36, 0.82);
+  --bg-app: #090b12;
+  --bg-sidebar: rgba(16, 18, 26, 0.72);
+  --bg-card: rgba(22, 25, 34, 0.72);
   --bg-card-solid: #1c1e22;
   --bg-card-hover: #25282e;
-  --bg-input: rgba(18, 20, 26, 0.85);
+  --bg-input: rgba(14, 16, 22, 0.78);
   --border: #2a2d34;
   --border-bright: #3a3e47;
   --text-primary: #e4e6eb;
@@ -96,27 +96,27 @@ body {
 .app-shell::after {
   content: '';
   position: fixed;
-  width: 55vmax;
-  height: 55vmax;
+  width: 60vmax;
+  height: 60vmax;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;
-  filter: blur(80px);
-  opacity: 0.35;
+  filter: blur(75px);
+  opacity: 0.55;
 }
 
 .app-shell::before {
   top: -18vmax;
   left: -12vmax;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.55), rgba(168, 85, 247, 0.25), transparent 70%);
-  animation: bgOrbDriftA 18s ease-in-out infinite alternate;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.65), rgba(168, 85, 247, 0.35), transparent 70%);
+  animation: bgOrbDriftA 10s ease-in-out infinite alternate;
 }
 
 .app-shell::after {
   bottom: -20vmax;
   right: -12vmax;
-  background: radial-gradient(circle, rgba(14, 165, 233, 0.5), rgba(16, 185, 129, 0.22), transparent 70%);
-  animation: bgOrbDriftB 22s ease-in-out infinite alternate;
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.6), rgba(236, 72, 153, 0.3), transparent 70%);
+  animation: bgOrbDriftB 12s ease-in-out infinite alternate;
 }
 
 .sidebar {
@@ -512,14 +512,14 @@ body {
 
 @keyframes bgOrbDriftA {
   0% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(8vw, 6vh) scale(1.12); }
-  100% { transform: translate(3vw, 12vh) scale(0.95); }
+  50% { transform: translate(18vw, 12vh) scale(1.18); }
+  100% { transform: translate(6vw, 22vh) scale(0.95); }
 }
 
 @keyframes bgOrbDriftB {
   0% { transform: translate(0, 0) scale(1); }
-  50% { transform: translate(-8vw, -5vh) scale(1.1); }
-  100% { transform: translate(-4vw, -10vh) scale(0.96); }
+  50% { transform: translate(-18vw, -10vh) scale(1.16); }
+  100% { transform: translate(-8vw, -20vh) scale(0.96); }
 }
 
 @keyframes avatarGradientShift {

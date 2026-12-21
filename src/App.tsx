@@ -27,6 +27,7 @@ import { AvatarView } from './components/AvatarView';
 import { AccountSettingsTab } from './components/AccountSettingsTab';
 import { LiveTab } from './components/LiveTab';
 import { ShopLeaderboardTab } from './components/ShopLeaderboardTab';
+import { AnimatedBg } from './components/AnimatedBg';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
 import { playNotificationChime, showBrowserNotification } from './utils/sound';
@@ -353,6 +354,7 @@ export default function App() {
         </div>
       )}
 
+      <AnimatedBg theme={theme} />
       <aside className="sidebar">
         <div className="brand">
           <img
