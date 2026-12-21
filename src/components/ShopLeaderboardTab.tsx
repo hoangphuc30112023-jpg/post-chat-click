@@ -67,7 +67,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
 
   const loadLeaderboard = async () => {
     try {
-      const res = await fetch(`${base}/api/leaderboard`);
+      const res = await fetch(`${base}/api/shop/leaderboard`);
       if (!res.ok) return;
       const data = await res.json();
       setTopPoints(data.topPoints || []);

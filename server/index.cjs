@@ -922,7 +922,7 @@ app.post('/api/shop/equip', (req, res) => {
 });
 
 // Leaderboard API
-app.get('/api/leaderboard', (req, res) => {
+app.get('/api/shop/leaderboard', (req, res) => {
   const entries = Object.entries(store.gamification || {}).map(([name, g]) => {
     const userObj = store.users.find((u) => u.username === name);
     const cos = getUserCosmetics(name);
