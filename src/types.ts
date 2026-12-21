@@ -25,6 +25,7 @@ export interface LinkedAccounts {
   youtube?: string;
   discord?: string;
   gameId?: string;
+  phone?: string;
 }
 
 export interface UserProfile {
