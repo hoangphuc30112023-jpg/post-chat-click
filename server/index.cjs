@@ -1355,6 +1355,18 @@ const io = new Server(server, { cors: { origin: '*' } });
 
 const onlineUsers = new Map();
 const voiceRooms = new Map();
+const liveStreams = new Map(); // hostSocketId -> { hostSocketId, hostName, hostAvatar, title, viewers: Set<string> }
+
+function broadcastLiveStreams() {
+  const list = Array.from(liveStreams.values()).map((s) => ({
+    hostSocketId: s.hostSocketId,
+    hostName: s.hostName,
+    hostAvatar: s.hostAvatar,
+    title: s.title,
+    viewerCount: s.viewers.size,
+  }));
+  io.emit('live-list', list);
+}
 
 function broadcastOnlineUsers() {
   io.emit('online-users', Array.from(onlineUsers.values()));
@@ -1379,6 +1391,7 @@ io.on('connection', (socket) => {
     });
     broadcastOnlineUsers();
     broadcastVoiceRooms();
+    broadcastLiveStreams();
   });
 
   socket.on('join-room', ({ room }) => {
@@ -1561,8 +1574,75 @@ io.on('connection', (socket) => {
     socket.broadcast.emit('youtube-sync', { videoId });
   });
 
+  socket.on('youtube-react', ({ type, sender }) => {
+    io.emit('youtube-react', { id: `yr-${Date.now()}-${Math.random()}`, type, sender });
+  });
+
+  // Live Stream (1-to-many WebRTC + live chat + floating hearts)
+  socket.on('live-start', ({ title, hostName, hostAvatar }) => {
+    liveStreams.set(socket.id, {
+      hostSocketId: socket.id,
+      hostName: hostName || 'Streamer',
+      hostAvatar: hostAvatar || '',
+      title: (title || 'Phát trực tiếp').trim(),
+      viewers: new Set(),
+    });
+    socket.join(`live:${socket.id}`);
+    broadcastLiveStreams();
+  });
+
+  socket.on('live-stop', () => {
+    if (liveStreams.has(socket.id)) {
+      liveStreams.delete(socket.id);
+      io.to(`live:${socket.id}`).emit('live-ended', { hostSocketId: socket.id });
+      broadcastLiveStreams();
+    }
+  });
+
+  socket.on('live-join', ({ hostSocketId }) => {
+    const stream = liveStreams.get(hostSocketId);
+    if (!stream) return;
+    stream.viewers.add(socket.id);
+    socket.join(`live:${hostSocketId}`);
+    io.to(hostSocketId).emit('live-viewer-joined', { viewerSocketId: socket.id });
+    broadcastLiveStreams();
+  });
+
+  socket.on('live-leave', ({ hostSocketId }) => {
+    const stream = liveStreams.get(hostSocketId);
+    if (stream) {
+      stream.viewers.delete(socket.id);
+      socket.leave(`live:${hostSocketId}`);
+      broadcastLiveStreams();
+    }
+  });
+
+  socket.on('live-signal', ({ to, signal }) => {
+    io.to(to).emit('live-signal', { from: socket.id, signal });
+  });
+
+  socket.on('live-react', ({ hostSocketId, type, sender }) => {
+    io.to(`live:${hostSocketId}`).emit('live-react', { id: `lr-${Date.now()}-${Math.random()}`, type, sender });
+  });
+
+  socket.on('live-chat', ({ hostSocketId, sender, text }) => {
+    if (!text || !text.trim()) return;
+    io.to(`live:${hostSocketId}`).emit('live-chat', {
+      id: `lc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sender: sender || 'Khách',
+      text: text.trim(),
+    });
+  });
+
   socket.on('disconnect', () => {
     onlineUsers.delete(socket.id);
+    if (liveStreams.has(socket.id)) {
+      liveStreams.delete(socket.id);
+      io.to(`live:${socket.id}`).emit('live-ended', { hostSocketId: socket.id });
+    }
+    for (const s of liveStreams.values()) {
+      s.viewers.delete(socket.id);
+    }
     for (const [roomId, members] of voiceRooms.entries()) {
       if (members.has(socket.id)) {
         members.delete(socket.id);
@@ -1572,6 +1652,7 @@ io.on('connection', (socket) => {
     }
     broadcastOnlineUsers();
     broadcastVoiceRooms();
+    broadcastLiveStreams();
   });
 });
 

@@ -468,3 +468,26 @@ body {
     font-weight: 600;
   }
 }
+
+@keyframes floatUpFade {
+  0% {
+    transform: translateY(0) scale(0.7);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translateY(-110px) translateX(12px) scale(1.15);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-230px) translateX(-10px) scale(0.9);
+    opacity: 0;
+  }
+}
+
+.floating-react {
+  position: absolute;
+  bottom: 18px;
+  pointer-events: none;
+  animation: floatUpFade 2.1s ease-out forwards;
+  z-index: 15;
+}

@@ -6,6 +6,7 @@ import {
   MessageCircle,
   Newspaper,
   PhoneCall,
+  Radio,
   Search,
   User,
   X,
@@ -22,6 +23,7 @@ import { AccountModal } from './components/AccountModal';
 import { ApiHubModal, type ApiSettings } from './components/ApiHubModal';
 import { AvatarView } from './components/AvatarView';
 import { AccountSettingsTab } from './components/AccountSettingsTab';
+import { LiveTab } from './components/LiveTab';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
 import { playNotificationChime, showBrowserNotification } from './utils/sound';
@@ -30,6 +32,7 @@ const NAV_ITEMS: { id: TabId; icon: typeof MessageCircle }[] = [
   { id: 'chat', icon: MessageCircle },
   { id: 'feed', icon: Newspaper },
   { id: 'youtube', icon: Youtube },
+  { id: 'live', icon: Radio },
   { id: 'voice', icon: PhoneCall },
   { id: 'ai', icon: Bot },
   { id: 'automation', icon: Gamepad2 },
@@ -487,6 +490,7 @@ export default function App() {
               onToggleMiniPlayer={setMiniPlayer}
             />
           )}
+          {activeTab === 'live' && <LiveTab socket={socket} username={username} avatar={avatar} />}
           {activeTab === 'voice' && <VoiceTab socket={socket} username={username} onlineUsers={onlineUsers} />}
           {activeTab === 'ai' && (
             <AiChatTab

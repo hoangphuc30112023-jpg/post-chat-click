@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ListMusic, MessageCircle, PictureInPicture2, Plus, Search, Send, Share2, SkipForward, Trash2, Youtube } from 'lucide-react';
+import { Flame, Heart, ListMusic, MessageCircle, PictureInPicture2, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, YouTubeSearchItem } from '../types';
 
@@ -43,6 +43,7 @@ export function YouTubeTab({
   // Live Watch Party Chat (#youtube)
   const [ytMessages, setYtMessages] = useState<ChatMessage[]>([]);
   const [ytInput, setYtInput] = useState('');
+  const [floatingReacts, setFloatingReacts] = useState<{ id: string; type: string; left: number }[]>([]);
 
   const fetchVideos = async (q: string) => {
     setLoading(true);
@@ -77,14 +78,23 @@ export function YouTubeTab({
         setStatus(`Đã đồng bộ video từ phòng: ${syncedId}`);
       }
     };
+    const onReact = ({ id, type }: { id: string; type: string }) => {
+      const left = 65 + Math.random() * 25;
+      setFloatingReacts((prev) => [...prev.slice(-18), { id, type, left }]);
+      setTimeout(() => {
+        setFloatingReacts((prev) => prev.filter((r) => r.id !== id));
+      }, 2100);
+    };
 
     socket.on('room-history', onHistory);
     socket.on('new-message', onNewMsg);
     socket.on('youtube-sync', onSync);
+    socket.on('youtube-react', onReact);
     return () => {
       socket.off('room-history', onHistory);
       socket.off('new-message', onNewMsg);
       socket.off('youtube-sync', onSync);
+      socket.off('youtube-react', onReact);
     };
   }, [socket, onChangeVideoId]);
 
@@ -158,7 +168,7 @@ export function YouTubeTab({
       {!miniPlayer && (
         <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(260px, 1fr)', alignItems: 'stretch' }}>
           <div className="card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ aspectRatio: '16 / 9', width: '100%' }}>
+            <div style={{ aspectRatio: '16 / 9', width: '100%', position: 'relative' }}>
               <iframe
                 key={videoId}
                 width="100%"
@@ -169,23 +179,41 @@ export function YouTubeTab({
                 allowFullScreen
                 style={{ border: 'none' }}
               />
+              {floatingReacts.map((r) => (
+                <div key={r.id} className="floating-react" style={{ left: `${r.left}%` }}>
+                  {r.type === 'heart' && <Heart size={28} fill="#ef4444" color="#ef4444" />}
+                  {r.type === 'fire' && <Flame size={28} fill="#f97316" color="#f97316" />}
+                  {r.type === 'star' && <Sparkles size={28} fill="#eab308" color="#eab308" />}
+                </div>
+              ))}
             </div>
-            <div style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 700, fontSize: 14.5 }}>{currentVideo?.title || 'Đang phát YouTube'}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
                   {currentVideo?.channel || 'Bấm Play trên video để phát âm thanh'}
                 </div>
               </div>
-              <a
-                href={`https://www.youtube.com/watch?v=${videoId}`}
-                target="_blank"
-                rel="noreferrer"
-                className="btn btn-secondary"
-                style={{ textDecoration: 'none', fontSize: 12 }}
-              >
-                Mở trên YouTube
-              </a>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button className="ghost-btn" onClick={() => socket.emit('youtube-react', { type: 'heart', sender: username })} title="Thả tim bay">
+                  <Heart size={16} color="#ef4444" />
+                </button>
+                <button className="ghost-btn" onClick={() => socket.emit('youtube-react', { type: 'fire', sender: username })} title="Thả lửa">
+                  <Flame size={16} color="#f97316" />
+                </button>
+                <button className="ghost-btn" onClick={() => socket.emit('youtube-react', { type: 'star', sender: username })} title="Pháo hoa">
+                  <Sparkles size={16} color="#eab308" />
+                </button>
+                <a
+                  href={`https://www.youtube.com/watch?v=${videoId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary"
+                  style={{ textDecoration: 'none', fontSize: 12 }}
+                >
+                  Mở YouTube
+                </a>
+              </div>
             </div>
           </div>
 
