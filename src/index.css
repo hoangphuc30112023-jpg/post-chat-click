@@ -441,10 +441,13 @@ body {
     background: var(--bg-sidebar);
     border-top: 1px solid var(--border);
     z-index: 45;
-    justify-content: space-around;
+    justify-content: flex-start;
     align-items: center;
-    padding-left: 4px;
-    padding-right: 4px;
+    overflow-x: auto;
+    gap: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
+    -webkit-overflow-scrolling: touch;
   }
 
   .mobile-nav-btn {
@@ -459,6 +462,8 @@ body {
     font-size: 10px;
     font-weight: 500;
     padding: 6px 8px;
+    min-width: 54px;
+    flex-shrink: 0;
     border-radius: 8px;
     cursor: pointer;
   }

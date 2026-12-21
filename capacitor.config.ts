@@ -5,8 +5,7 @@ const config: CapacitorConfig = {
   appName: 'Post Chat Click',
   webDir: 'dist',
   server: {
-    androidScheme: 'http',
-    cleartext: true,
+    androidScheme: 'https',
   },
 };
 
