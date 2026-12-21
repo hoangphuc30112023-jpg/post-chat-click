@@ -58,6 +58,7 @@ const defaultData = {
   blocks: {},
   reports: [],
   pinnedMessages: {},
+  gamification: {},
   stories: [],
   posts: [
     {
@@ -117,6 +118,7 @@ function loadData() {
         blocks: parsed.blocks || {},
         reports: parsed.reports || [],
         pinnedMessages: parsed.pinnedMessages || {},
+        gamification: parsed.gamification || {},
         stories: parsed.stories || [],
         posts: parsed.posts || defaultData.posts,
         messages: parsed.messages || defaultData.messages,
@@ -724,6 +726,108 @@ app.post('/api/posts/:id/report', (req, res) => {
   });
   saveData(store);
   res.json({ ok: true, message: 'Đã gửi báo cáo bài viết!' });
+});
+
+// Admin Panel APIs
+app.get('/api/admin/reports', (_req, res) => {
+  const list = (store.reports || []).map((r) => {
+    const post = store.posts.find((p) => p.id === r.postId);
+    return {
+      ...r,
+      postAuthor: post?.author || '(Đã xóa)',
+      postContent: post?.content || '(Bài viết không còn tồn tại)',
+    };
+  });
+  res.json({
+    reports: list,
+    summary: {
+      users: store.users.length,
+      posts: store.posts.length,
+      reports: list.length,
+    },
+  });
+});
+
+app.post('/api/admin/reports/:id/resolve', (req, res) => {
+  const { action } = req.body || {};
+  const idx = (store.reports || []).findIndex((r) => r.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy báo cáo.' });
+  const [rep] = store.reports.splice(idx, 1);
+  if (action === 'delete_post') {
+    const pIdx = store.posts.findIndex((p) => p.id === rep.postId);
+    if (pIdx >= 0) {
+      store.posts.splice(pIdx, 1);
+      io.emit('post-deleted', rep.postId);
+    }
+  }
+  saveData(store);
+  res.json({ ok: true });
+});
+
+// Daily Check-in & Gamification APIs
+function computeBadge(points) {
+  if (points >= 300) return 'Huyền thoại';
+  if (points >= 150) return 'Ngôi sao';
+  if (points >= 50) return 'Chăm chỉ';
+  return 'Tân thủ';
+}
+
+app.get('/api/gamification', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  const today = new Date().toISOString().slice(0, 10);
+  const g = (store.gamification && store.gamification[username]) || { points: 0, streak: 0, lastCheckIn: '' };
+  res.json({
+    points: g.points || 0,
+    streak: g.streak || 0,
+    checkedInToday: g.lastCheckIn === today,
+    badge: computeBadge(g.points || 0),
+  });
+});
+
+app.post('/api/gamification/checkin', (req, res) => {
+  const username = (req.body?.username || '').toString().trim();
+  if (!username) return res.status(400).json({ error: 'Thiếu tên người dùng.' });
+  if (!store.gamification) store.gamification = {};
+  const today = new Date().toISOString().slice(0, 10);
+  const g = store.gamification[username] || { points: 0, streak: 0, lastCheckIn: '' };
+  if (g.lastCheckIn === today) {
+    return res.json({
+      already: true,
+      points: g.points,
+      streak: g.streak,
+      checkedInToday: true,
+      badge: computeBadge(g.points),
+    });
+  }
+  g.streak = (g.streak || 0) + 1;
+  g.points = (g.points || 0) + 20 + Math.min(g.streak * 2, 20);
+  g.lastCheckIn = today;
+  store.gamification[username] = g;
+  saveData(store);
+  res.json({
+    already: false,
+    points: g.points,
+    streak: g.streak,
+    checkedInToday: true,
+    badge: computeBadge(g.points),
+  });
+});
+
+// Global Search API
+app.get('/api/search', (req, res) => {
+  const q = (req.query.q || '').toString().trim().toLowerCase();
+  if (!q) return res.json({ users: [], groups: [], posts: [] });
+  const users = store.users
+    .filter((u) => u.username.toLowerCase().includes(q) || (u.bio || '').toLowerCase().includes(q))
+    .slice(0, 5)
+    .map(sanitizeUser);
+  const groups = (store.groups || [])
+    .filter((g) => g.name.toLowerCase().includes(q))
+    .slice(0, 5);
+  const posts = store.posts
+    .filter((p) => (p.content || '').toLowerCase().includes(q) || p.author.toLowerCase().includes(q))
+    .slice(0, 5);
+  res.json({ users, groups, posts });
 });
 
 app.get('/api/blocks', (req, res) => {

@@ -6,6 +6,7 @@ import {
   MessageCircle,
   Newspaper,
   PhoneCall,
+  Search,
   User,
   X,
   Youtube,
@@ -81,6 +82,8 @@ export default function App() {
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [unreadChat, setUnreadChat] = useState(0);
   const [unreadFeed, setUnreadFeed] = useState(0);
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [globalResults, setGlobalResults] = useState<{ users: any[]; groups: any[]; posts: any[] } | null>(null);
 
   const [showApiHub, setShowApiHub] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
@@ -240,6 +243,21 @@ export default function App() {
     });
   };
 
+  useEffect(() => {
+    const q = globalQuery.trim();
+    if (!q) {
+      setGlobalResults(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      fetch(`${apiSettings.serverUrl}/api/search?q=${encodeURIComponent(q)}`)
+        .then((r) => r.json())
+        .then((data) => setGlobalResults(data))
+        .catch(() => {});
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [globalQuery, apiSettings.serverUrl]);
+
   if (!showSplash && !authChecking && !userProfile && !isGuest) {
     return (
       <AuthGate
@@ -348,6 +366,91 @@ export default function App() {
             <span className="mobile-only"><AvatarView avatar={avatar} name={username} size={26} /></span>
             {TRANSLATIONS[lang].nav[activeTab]}
           </div>
+
+          {/* Global Search */}
+          <div style={{ position: 'relative', flex: 1, maxWidth: 320, margin: '0 12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 10px' }}>
+              <Search size={14} color="var(--text-secondary)" />
+              <input
+                className="input"
+                style={{ border: 'none', padding: '6px 8px', fontSize: 12.5, background: 'transparent' }}
+                placeholder="Tìm người, nhóm, bài viết..."
+                value={globalQuery}
+                onChange={(e) => setGlobalQuery(e.target.value)}
+              />
+              {globalQuery && (
+                <button onClick={() => { setGlobalQuery(''); setGlobalResults(null); }} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            {globalResults && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '110%',
+                  left: 0,
+                  right: 0,
+                  background: 'var(--bg-card-solid)',
+                  border: '1px solid var(--border-bright)',
+                  borderRadius: 10,
+                  padding: 10,
+                  zIndex: 80,
+                  maxHeight: 320,
+                  overflowY: 'auto',
+                  boxShadow: '0 12px 30px rgba(0,0,0,0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                {globalResults.users.length === 0 && globalResults.groups.length === 0 && globalResults.posts.length === 0 && (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Không tìm thấy kết quả nào.</div>
+                )}
+                {globalResults.users.map((u) => (
+                  <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, padding: '4px 6px', borderRadius: 6, background: 'var(--bg-input)' }}>
+                    <span><strong>{u.username}</strong></span>
+                    {u.username !== username && (
+                      <button
+                        className="ghost-btn"
+                        style={{ padding: '2px 8px', fontSize: 11.5 }}
+                        onClick={async () => {
+                          await fetch(`${apiSettings.serverUrl}/api/friends/request`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ from: username, to: u.username }),
+                          });
+                          setGlobalQuery('');
+                          setActiveTab('chat');
+                        }}
+                      >
+                        + Kết bạn
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {globalResults.groups.map((g) => (
+                  <div
+                    key={g.id}
+                    onClick={() => { setGlobalQuery(''); setActiveTab('chat'); }}
+                    style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
+                  >
+                    Nhóm: <strong>{g.name}</strong>
+                  </div>
+                ))}
+                {globalResults.posts.map((p) => (
+                  <div
+                    key={p.id}
+                    onClick={() => { setGlobalQuery(''); setActiveTab('feed'); }}
+                    style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
+                  >
+                    <strong>{p.author}:</strong> {p.content?.slice(0, 50)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 6 }} className="desktop-only">
               <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? '#22c55e' : '#ef4444' }} />

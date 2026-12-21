@@ -80,7 +80,12 @@ export function AccountSettingsTab({
   onLogout,
   onSaveSettings,
 }: Props) {
-  const [section, setSection] = useState<'account' | 'settings'>('account');
+  const [section, setSection] = useState<'account' | 'settings' | 'admin'>('account');
+  const [gamification, setGamification] = useState({ points: 0, streak: 0, checkedInToday: false, badge: 'Tân thủ' });
+  const [adminData, setAdminData] = useState<{ reports: any[]; summary: { users: number; posts: number; reports: number } }>({
+    reports: [],
+    summary: { users: 0, posts: 0, reports: 0 },
+  });
   const [authMode, setAuthMode] = useState<'social' | 'phone' | 'password'>('social');
   const [authSubMode, setAuthSubMode] = useState<'login' | 'register'>('register');
 
@@ -123,7 +128,41 @@ export function AccountSettingsTab({
       .then((r) => r.json())
       .then((list) => Array.isArray(list) && setBlockedUsers(list))
       .catch(() => {});
+    fetch(`${apiSettings.serverUrl}/api/gamification?username=${encodeURIComponent(targetName)}`)
+      .then((r) => r.json())
+      .then((data) => typeof data.points === 'number' && setGamification(data))
+      .catch(() => {});
   }, [user?.username, apiSettings.guestName, apiSettings.serverUrl]);
+
+  const loadAdminReports = () => {
+    fetch(`${draft.serverUrl}/api/admin/reports`)
+      .then((r) => r.json())
+      .then((data) => data?.reports && setAdminData(data))
+      .catch(() => {});
+  };
+
+  const doDailyCheckIn = async () => {
+    const targetName = user?.username || apiSettings.guestName;
+    const res = await fetch(`${draft.serverUrl}/api/gamification/checkin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: targetName }),
+    });
+    const data = await res.json();
+    if (typeof data.points === 'number') {
+      setGamification(data);
+      setStatus(data.already ? 'Hôm nay bạn đã điểm danh rồi!' : `Điểm danh thành công! Tổng: ${data.points} điểm (${data.badge})`);
+    }
+  };
+
+  const resolveReport = async (id: string, action: 'delete_post' | 'dismiss') => {
+    await fetch(`${draft.serverUrl}/api/admin/reports/${id}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    loadAdminReports();
+  };
 
   const changePassword = async () => {
     setError('');
@@ -345,6 +384,9 @@ export function AccountSettingsTab({
         <button className={`btn ${section === 'settings' ? '' : 'btn-secondary'}`} onClick={() => setSection('settings')}>
           <Settings size={15} /> Cài đặt & API Hub
         </button>
+        <button className={`btn ${section === 'admin' ? '' : 'btn-secondary'}`} onClick={() => { setSection('admin'); loadAdminReports(); }}>
+          <Shield size={15} /> Quản trị
+        </button>
         {serverAiReady && (
           <span className="badge badge-green" style={{ marginLeft: 'auto' }}>
             <CheckCircle2 size={13} /> Server API Ready ({googleKeyMasked})
@@ -417,6 +459,21 @@ export function AccountSettingsTab({
                 </div>
               </div>
             )}
+
+            {/* Daily Check-in & Gamification */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  Huy hiệu: <span style={{ color: 'var(--accent)' }}>{gamification.badge}</span> · {gamification.points} điểm
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Chuỗi điểm danh: {gamification.streak} ngày
+                </div>
+              </div>
+              <button className={`btn ${gamification.checkedInToday ? 'btn-secondary' : 'btn-success'}`} disabled={gamification.checkedInToday} onClick={doDailyCheckIn}>
+                {gamification.checkedInToday ? 'Đã điểm danh hôm nay' : 'Điểm danh nhận +20 điểm'}
+              </button>
+            </div>
 
             {/* Profile Stats */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12, textAlign: 'center' }}>
@@ -585,6 +642,46 @@ export function AccountSettingsTab({
             </div>
           )}
         </>
+      ) : section === 'admin' ? (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ fontWeight: 700, fontSize: 16 }}>Trang Quản trị (Admin Panel)</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, textAlign: 'center' }}>
+            <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 18 }}>{adminData.summary.users}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Tài khoản</div>
+            </div>
+            <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 18 }}>{adminData.summary.posts}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Bài viết</div>
+            </div>
+            <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 18, color: adminData.summary.reports > 0 ? '#f87171' : 'inherit' }}>{adminData.summary.reports}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Báo cáo chờ duyệt</div>
+            </div>
+          </div>
+
+          <div style={{ fontWeight: 700, fontSize: 14 }}>Danh sách bài viết bị báo cáo</div>
+          {adminData.reports.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chưa có báo cáo vi phạm nào.</div>
+          ) : (
+            adminData.reports.map((r) => (
+              <div key={r.id} style={{ background: 'var(--bg-input)', padding: 12, borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 12.5 }}>
+                  <strong>Người báo cáo:</strong> {r.reporter} · <strong>Tác giả bài:</strong> {r.postAuthor}
+                </div>
+                <div style={{ fontSize: 13 }}>{r.postContent}</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-danger" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => resolveReport(r.id, 'delete_post')}>
+                    Xóa bài vi phạm
+                  </button>
+                  <button className="btn btn-secondary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => resolveReport(r.id, 'dismiss')}>
+                    Bỏ qua
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       ) : (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
