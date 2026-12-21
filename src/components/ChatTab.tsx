@@ -68,6 +68,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
   const [input, setInput] = useState('');
   const [typingUser, setTypingUser] = useState('');
   const [recording, setRecording] = useState(false);
+  const [recordSecs, setRecordSecs] = useState(0);
+  const recordTimerRef = useRef<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
@@ -219,6 +221,10 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
     if (recording && mediaRecRef.current) {
       mediaRecRef.current.stop();
       setRecording(false);
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
       return;
     }
     try {
@@ -244,7 +250,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
       };
       rec.start();
       mediaRecRef.current = rec;
+      setRecordSecs(0);
       setRecording(true);
+      recordTimerRef.current = window.setInterval(() => setRecordSecs((s) => s + 1), 1000);
     } catch {
       setFriendMsg('Không truy cập được Micro để ghi âm.');
     }
@@ -598,7 +606,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
           </button>
           <input
             className="input"
-            placeholder={recording ? 'Đang ghi âm... Bấm nút đỏ để gửi' : 'Nhập tin nhắn...'}
+            placeholder={recording ? `Đang ghi âm ${Math.floor(recordSecs / 60)}:${String(recordSecs % 60).padStart(2, '0')}... Bấm nút đỏ để gửi` : 'Nhập tin nhắn...'}
             value={input}
             onChange={(e) => {
               setInput(e.target.value);

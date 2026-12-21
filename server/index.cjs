@@ -979,11 +979,12 @@ app.post('/api/blocks/toggle', (req, res) => {
 });
 
 app.post('/api/posts', (req, res) => {
-  const { author, avatar, content, imageUrl, videoUrl, badges, poll, location } = req.body || {};
+  const { author, avatar, content, imageUrl, videoUrl, audioUrl, badges, poll, location } = req.body || {};
   const hasPoll = poll && Array.isArray(poll.options) && poll.options.filter((o) => String(o || '').trim()).length >= 2;
   const hasLocation = location && String(location.label || '').trim();
-  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim()) && (!videoUrl || !videoUrl.trim()) && !hasPoll && !hasLocation) {
-    return res.status(400).json({ error: 'Vui lòng nhập nội dung, chọn ảnh, video, bình chọn hoặc vị trí để đăng bài.' });
+  const hasAudio = Boolean(audioUrl && String(audioUrl).trim());
+  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim()) && (!videoUrl || !videoUrl.trim()) && !hasAudio && !hasPoll && !hasLocation) {
+    return res.status(400).json({ error: 'Vui lòng nhập nội dung, chọn ảnh, video, ghi âm, bình chọn hoặc vị trí để đăng bài.' });
   }
   const cleanPoll = hasPoll
     ? {
@@ -1011,6 +1012,7 @@ app.post('/api/posts', (req, res) => {
     content: (content || '').trim(),
     imageUrl: imageUrl ? imageUrl.trim() : '',
     videoUrl: videoUrl ? videoUrl.trim() : '',
+    ...(hasAudio ? { audioUrl: String(audioUrl).trim() } : {}),
     ...(cleanPoll ? { poll: cleanPoll } : {}),
     ...(cleanLocation ? { location: cleanLocation } : {}),
     createdAt: new Date().toISOString(),

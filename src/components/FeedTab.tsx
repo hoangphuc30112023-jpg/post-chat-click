@@ -11,10 +11,12 @@ import {
   Link2,
   MapPin,
   MessageSquare,
+  Mic,
   Plus,
   Search,
   Share2,
   Smile,
+  Square,
   Flame,
   ThumbsUp,
   Trash2,
@@ -104,6 +106,12 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [content, setContent] = useState('');
   const [imageData, setImageData] = useState('');
   const [videoData, setVideoData] = useState('');
+  const [audioData, setAudioData] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSecs, setRecordSecs] = useState(0);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
   const [showVideoLink, setShowVideoLink] = useState(false);
   const [showPollBuilder, setShowPollBuilder] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
@@ -208,7 +216,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const createPost = async () => {
     const validOpts = showPollBuilder ? pollOptions.map((o) => o.trim()).filter(Boolean) : [];
     const effectiveLocation = postLocation || (locationInput.trim() ? { label: locationInput.trim() } : null);
-    if (!content.trim() && !imageData && !videoData.trim() && validOpts.length < 2 && !effectiveLocation) return;
+    if (!content.trim() && !imageData && !videoData.trim() && !audioData && validOpts.length < 2 && !effectiveLocation) return;
     const badges: string[] = [];
     if (linkedAccounts?.google) badges.push('🌐 Google');
     if (linkedAccounts?.youtube) badges.push('📺 YouTube');
@@ -223,6 +231,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         content,
         imageUrl: imageData,
         videoUrl: videoData,
+        ...(audioData ? { audioUrl: audioData } : {}),
         badges,
         ...(validOpts.length >= 2 ? { poll: { question: pollQuestion.trim() || content.trim() || 'Bình chọn nhanh', options: validOpts } } : {}),
         ...(effectiveLocation ? { location: effectiveLocation } : {}),
@@ -236,6 +245,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     setContent('');
     setImageData('');
     setVideoData('');
+    setAudioData('');
     setShowVideoLink(false);
     setShowPollBuilder(false);
     setPollQuestion('');
@@ -256,6 +266,41 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       // Allow manual typing if GPS is unavailable or denied
     } finally {
       setLocLoading(false);
+    }
+  };
+
+  const toggleVoiceRecord = async () => {
+    if (isRecording && mediaRecRef.current) {
+      mediaRecRef.current.stop();
+      setIsRecording(false);
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => setAudioData(reader.result as string);
+        reader.readAsDataURL(blob);
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      rec.start();
+      mediaRecRef.current = rec;
+      setRecordSecs(0);
+      setIsRecording(true);
+      recordTimerRef.current = window.setInterval(() => setRecordSecs((s) => s + 1), 1000);
+    } catch {
+      setShareMsg('Không truy cập được Micro để ghi âm.');
+      setTimeout(() => setShareMsg(''), 3000);
     }
   };
 
@@ -637,6 +682,15 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           </div>
         )}
 
+        {audioData && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-input)', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--border)' }}>
+            <audio controls src={audioData} style={{ flex: 1, height: 34 }} />
+            <button className="ghost-btn" style={{ padding: 4 }} onClick={() => setAudioData('')} title="Xóa ghi âm">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
             <button className="ghost-btn" onClick={() => cameraInputRef.current?.click()}>
@@ -656,6 +710,14 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             </button>
             <button className={`ghost-btn ${showLocationBox ? 'active' : ''}`} onClick={detectPostLocation}>
               <MapPin size={16} color="#10b981" /> Vị trí
+            </button>
+            <button
+              className={`ghost-btn ${isRecording ? 'active' : ''}`}
+              style={isRecording ? { color: '#ef4444' } : undefined}
+              onClick={toggleVoiceRecord}
+            >
+              {isRecording ? <Square size={15} color="#ef4444" /> : <Mic size={16} color="#f59e0b" />}
+              {isRecording ? `Dừng (${Math.floor(recordSecs / 60)}:${String(recordSecs % 60).padStart(2, '0')})` : 'Ghi âm'}
             </button>
           </div>
 
@@ -896,6 +958,10 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               ) : (
                 <video src={post.videoUrl} controls playsInline style={{ width: '100%', maxHeight: 380, borderRadius: 10 }} />
               )
+            )}
+
+            {post.audioUrl && (
+              <audio controls src={post.audioUrl} style={{ width: '100%', height: 38 }} />
             )}
 
             <div style={{ display: 'flex', gap: 2, borderTop: '1px solid var(--border)', paddingTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>

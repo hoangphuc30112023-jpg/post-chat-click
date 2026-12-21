@@ -95,6 +95,7 @@ export interface Post {
   content: string;
   imageUrl?: string;
   videoUrl?: string;
+  audioUrl?: string;
   createdAt: string;
   likes: number;
   likedBy: string[];
