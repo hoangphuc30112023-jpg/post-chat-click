@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Ban,
+  BarChart3,
   Bookmark,
   Camera,
   Film,
@@ -8,6 +9,7 @@ import {
   Heart,
   ImagePlus,
   Link2,
+  MapPin,
   MessageSquare,
   Plus,
   Search,
@@ -23,7 +25,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import type { LinkedAccounts, Post, Story } from '../types';
+import type { LinkedAccounts, LocationTag, Post, Story } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
 
@@ -102,6 +104,13 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [imageData, setImageData] = useState('');
   const [videoData, setVideoData] = useState('');
   const [showVideoLink, setShowVideoLink] = useState(false);
+  const [showPollBuilder, setShowPollBuilder] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [showLocationBox, setShowLocationBox] = useState(false);
+  const [postLocation, setPostLocation] = useState<LocationTag | null>(null);
+  const [locationInput, setLocationInput] = useState('');
+  const [locLoading, setLocLoading] = useState(false);
 
   const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
   const [shareMsg, setShareMsg] = useState('');
@@ -196,7 +205,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   };
 
   const createPost = async () => {
-    if (!content.trim() && !imageData && !videoData.trim()) return;
+    const validOpts = showPollBuilder ? pollOptions.map((o) => o.trim()).filter(Boolean) : [];
+    const effectiveLocation = postLocation || (locationInput.trim() ? { label: locationInput.trim() } : null);
+    if (!content.trim() && !imageData && !videoData.trim() && validOpts.length < 2 && !effectiveLocation) return;
     const badges: string[] = [];
     if (linkedAccounts?.google) badges.push('🌐 Google');
     if (linkedAccounts?.youtube) badges.push('📺 YouTube');
@@ -212,6 +223,8 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         imageUrl: imageData,
         videoUrl: videoData,
         badges,
+        ...(validOpts.length >= 2 ? { poll: { question: pollQuestion.trim() || content.trim() || 'Bình chọn nhanh', options: validOpts } } : {}),
+        ...(effectiveLocation ? { location: effectiveLocation } : {}),
       }),
     });
     navigator.vibrate?.(15);
@@ -219,6 +232,43 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     setImageData('');
     setVideoData('');
     setShowVideoLink(false);
+    setShowPollBuilder(false);
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setShowLocationBox(false);
+    setPostLocation(null);
+    setLocationInput('');
+  };
+
+  const detectPostLocation = () => {
+    if (!navigator.geolocation) {
+      setShowLocationBox(true);
+      return;
+    }
+    setLocLoading(true);
+    setShowLocationBox(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(5));
+        const lng = Number(pos.coords.longitude.toFixed(5));
+        const loc = { label: `Vị trí hiện tại (${lat}, ${lng})`, lat, lng };
+        setPostLocation(loc);
+        setLocationInput(loc.label);
+        setLocLoading(false);
+      },
+      () => {
+        setLocLoading(false);
+      },
+      { timeout: 8000 }
+    );
+  };
+
+  const voteOnPost = async (postId: string, optionIndex: number) => {
+    await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, optionIndex }),
+    });
   };
 
   const deletePost = async (postId: string) => {
@@ -526,6 +576,67 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           />
         )}
 
+        {showPollBuilder && (
+          <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <BarChart3 size={14} color="#a855f7" /> Tạo bình chọn
+              </span>
+              <button className="ghost-btn" style={{ padding: 2 }} onClick={() => setShowPollBuilder(false)}>
+                <X size={13} />
+              </button>
+            </div>
+            <input
+              className="input"
+              style={{ padding: '6px 10px', fontSize: 12.5 }}
+              placeholder="Câu hỏi bình chọn..."
+              value={pollQuestion}
+              onChange={(e) => setPollQuestion(e.target.value)}
+            />
+            {pollOptions.map((opt, idx) => (
+              <input
+                key={idx}
+                className="input"
+                style={{ padding: '6px 10px', fontSize: 12.5 }}
+                placeholder={`Lựa chọn ${idx + 1}...`}
+                value={opt}
+                onChange={(e) => setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))}
+              />
+            ))}
+            {pollOptions.length < 4 && (
+              <button
+                className="ghost-btn"
+                style={{ alignSelf: 'flex-start', fontSize: 12, padding: '3px 8px' }}
+                onClick={() => setPollOptions((prev) => [...prev, ''])}
+              >
+                <Plus size={12} /> Thêm lựa chọn
+              </button>
+            )}
+          </div>
+        )}
+
+        {showLocationBox && (
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <MapPin size={15} color="#10b981" />
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 180, padding: '6px 10px', fontSize: 12.5 }}
+              placeholder={locLoading ? 'Đang lấy vị trí GPS...' : 'Nhập tên địa điểm (vd: Quận 1, TP.HCM)...'}
+              value={locationInput}
+              onChange={(e) => {
+                setLocationInput(e.target.value);
+                setPostLocation(e.target.value.trim() ? { label: e.target.value } : null);
+              }}
+            />
+            <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={detectPostLocation}>
+              Lấy GPS
+            </button>
+            <button className="ghost-btn" style={{ padding: 4 }} onClick={() => { setShowLocationBox(false); setPostLocation(null); setLocationInput(''); }}>
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
             <button className="ghost-btn" onClick={() => cameraInputRef.current?.click()}>
@@ -539,6 +650,12 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             </button>
             <button className="ghost-btn" onClick={() => setShowVideoLink(!showVideoLink)}>
               <Link2 size={16} color="#60a5fa" /> Link
+            </button>
+            <button className={`ghost-btn ${showPollBuilder ? 'active' : ''}`} onClick={() => setShowPollBuilder((v) => !v)}>
+              <BarChart3 size={16} color="#a855f7" /> Bình chọn
+            </button>
+            <button className={`ghost-btn ${showLocationBox ? 'active' : ''}`} onClick={detectPostLocation}>
+              <MapPin size={16} color="#10b981" /> Vị trí
             </button>
           </div>
 
@@ -705,6 +822,55 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             </div>
 
             {post.content && <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{post.content}</div>}
+
+            {post.location && (
+              <a
+                href={
+                  typeof post.location.lat === 'number' && typeof post.location.lng === 'number'
+                    ? `https://maps.google.com/?q=${post.location.lat},${post.location.lng}`
+                    : `https://maps.google.com/?q=${encodeURIComponent(post.location.label)}`
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="badge"
+                style={{
+                  alignSelf: 'flex-start',
+                  background: 'rgba(16,185,129,0.14)',
+                  color: '#34d399',
+                  textDecoration: 'none',
+                  fontSize: 12,
+                  padding: '4px 10px',
+                }}
+              >
+                <MapPin size={13} /> {post.location.label}
+              </a>
+            )}
+
+            {post.poll && (
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <BarChart3 size={14} color="#a855f7" /> {post.poll.question}
+                </div>
+                {(() => {
+                  const totalVotes = post.poll.options.reduce((sum, o) => sum + o.votes.length, 0);
+                  return post.poll.options.map((opt, idx) => {
+                    const voted = opt.votes.includes(username);
+                    const pct = totalVotes > 0 ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+                    return (
+                      <button
+                        key={idx}
+                        className={`btn ${voted ? '' : 'btn-secondary'}`}
+                        style={{ justifyContent: 'space-between', padding: '7px 11px', fontSize: 12.5, position: 'relative', overflow: 'hidden' }}
+                        onClick={() => voteOnPost(post.id, idx)}
+                      >
+                        <span>{opt.label}</span>
+                        <span>{opt.votes.length} phiếu ({pct}%)</span>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            )}
 
             {post.imageUrl && (
               <img

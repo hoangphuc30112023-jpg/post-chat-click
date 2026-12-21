@@ -38,6 +38,12 @@ export interface UserProfile {
   linkedAccounts: LinkedAccounts;
 }
 
+export interface LocationTag {
+  label: string;
+  lat?: number;
+  lng?: number;
+}
+
 export interface ChatPoll {
   question: string;
   options: { label: string; votes: string[] }[];
@@ -51,6 +57,7 @@ export interface ChatMessage {
   imageUrl?: string;
   audioUrl?: string;
   poll?: ChatPoll;
+  location?: LocationTag;
   createdAt: string;
 }
 
@@ -92,6 +99,8 @@ export interface Post {
   likes: number;
   likedBy: string[];
   reactions?: Record<string, string>;
+  poll?: ChatPoll;
+  location?: LocationTag;
   comments: PostComment[];
 }
 

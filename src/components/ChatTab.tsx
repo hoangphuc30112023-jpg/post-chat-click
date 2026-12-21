@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Hash, ImagePlus, MessageSquareLock, Mic, Pin, Plus, Send, Square, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { BarChart3, Check, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, Pin, Plus, Send, Square, Trash2, UserPlus, Users, X } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -170,6 +170,43 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
     if (!input.trim()) return;
     socket.emit('send-message', { room: activeRoom, sender: username, text: input });
     setInput('');
+  };
+
+  const sendLocation = () => {
+    if (!navigator.geolocation) {
+      const place = window.prompt('Nhập tên vị trí của bạn:');
+      if (place && place.trim()) {
+        socket.emit('send-message', { room: activeRoom, sender: username, text: '', location: { label: place.trim() } });
+      }
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(5));
+        const lng = Number(pos.coords.longitude.toFixed(5));
+        socket.emit('send-message', {
+          room: activeRoom,
+          sender: username,
+          text: '',
+          location: { label: `Vị trí hiện tại (${lat}, ${lng})`, lat, lng },
+        });
+      },
+      () => {
+        const place = window.prompt('Không lấy được GPS. Nhập tên vị trí của bạn:');
+        if (place && place.trim()) {
+          socket.emit('send-message', { room: activeRoom, sender: username, text: '', location: { label: place.trim() } });
+        }
+      },
+      { timeout: 8000 }
+    );
+  };
+
+  const sendQuickPoll = () => {
+    const q = window.prompt('Nhập câu hỏi bình chọn (vd: Tối nay chơi game gì?):');
+    if (!q || !q.trim()) return;
+    const o1 = window.prompt('Lựa chọn 1:', 'Có') || 'Có';
+    const o2 = window.prompt('Lựa chọn 2:', 'Không') || 'Không';
+    socket.emit('send-message', { room: activeRoom, sender: username, text: `/poll ${q.trim()} | ${o1.trim()} | ${o2.trim()}` });
   };
 
   const handleImageSend = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -460,6 +497,32 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
                   </span>
                 </div>
                 {m.text && <div>{m.text}</div>}
+                {m.location && (
+                  <a
+                    href={
+                      typeof m.location.lat === 'number' && typeof m.location.lng === 'number'
+                        ? `https://maps.google.com/?q=${m.location.lat},${m.location.lng}`
+                        : `https://maps.google.com/?q=${encodeURIComponent(m.location.label)}`
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      marginTop: 4,
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(16,185,129,0.18)',
+                      color: isMe ? '#fff' : '#34d399',
+                      textDecoration: 'none',
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                    }}
+                  >
+                    <MapPin size={14} /> {m.location.label}
+                  </a>
+                )}
                 {m.poll && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, minWidth: 210 }}>
                     <div style={{ fontWeight: 700, fontSize: 13.5 }}>{m.poll.question}</div>
@@ -522,6 +585,12 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
             <ImagePlus size={16} />
+          </button>
+          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={sendLocation} title="Chia sẻ vị trí">
+            <MapPin size={16} />
+          </button>
+          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={sendQuickPoll} title="Tạo bình chọn">
+            <BarChart3 size={16} />
           </button>
           <input ref={imgInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageSend} />
           <button

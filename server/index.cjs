@@ -979,10 +979,30 @@ app.post('/api/blocks/toggle', (req, res) => {
 });
 
 app.post('/api/posts', (req, res) => {
-  const { author, avatar, content, imageUrl, videoUrl, badges } = req.body || {};
-  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim()) && (!videoUrl || !videoUrl.trim())) {
-    return res.status(400).json({ error: 'Vui lòng nhập nội dung, chọn ảnh hoặc chọn video để đăng bài.' });
+  const { author, avatar, content, imageUrl, videoUrl, badges, poll, location } = req.body || {};
+  const hasPoll = poll && Array.isArray(poll.options) && poll.options.filter((o) => String(o || '').trim()).length >= 2;
+  const hasLocation = location && String(location.label || '').trim();
+  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim()) && (!videoUrl || !videoUrl.trim()) && !hasPoll && !hasLocation) {
+    return res.status(400).json({ error: 'Vui lòng nhập nội dung, chọn ảnh, video, bình chọn hoặc vị trí để đăng bài.' });
   }
+  const cleanPoll = hasPoll
+    ? {
+        question: String(poll.question || content || 'Bình chọn').trim(),
+        options: poll.options
+          .map((o) => String(o || '').trim())
+          .filter(Boolean)
+          .slice(0, 6)
+          .map((label) => ({ label, votes: [] })),
+      }
+    : undefined;
+  const cleanLocation = hasLocation
+    ? {
+        label: String(location.label).trim(),
+        ...(typeof location.lat === 'number' && typeof location.lng === 'number'
+          ? { lat: location.lat, lng: location.lng }
+          : {}),
+      }
+    : undefined;
   const newPost = {
     id: `post-${Date.now()}`,
     author: (author || 'Người dùng').trim(),
@@ -991,6 +1011,8 @@ app.post('/api/posts', (req, res) => {
     content: (content || '').trim(),
     imageUrl: imageUrl ? imageUrl.trim() : '',
     videoUrl: videoUrl ? videoUrl.trim() : '',
+    ...(cleanPoll ? { poll: cleanPoll } : {}),
+    ...(cleanLocation ? { location: cleanLocation } : {}),
     createdAt: new Date().toISOString(),
     likes: 0,
     likedBy: [],
@@ -1001,6 +1023,27 @@ app.post('/api/posts', (req, res) => {
   saveData(store);
   io.emit('new-post', newPost);
   res.status(201).json(newPost);
+});
+
+app.post('/api/posts/:id/vote', (req, res) => {
+  const { username, optionIndex } = req.body || {};
+  const post = store.posts.find((p) => p.id === req.params.id);
+  if (!post || !post.poll) return res.status(404).json({ error: 'Không tìm thấy bình chọn.' });
+  const idx = Number(optionIndex);
+  if (Number.isNaN(idx) || idx < 0 || idx >= post.poll.options.length) {
+    return res.status(400).json({ error: 'Lựa chọn không hợp lệ.' });
+  }
+  const voter = String(username || 'Người dùng').trim();
+  const alreadyVoted = post.poll.options[idx].votes.includes(voter);
+  for (const opt of post.poll.options) {
+    opt.votes = opt.votes.filter((v) => v !== voter);
+  }
+  if (!alreadyVoted) {
+    post.poll.options[idx].votes.push(voter);
+  }
+  saveData(store);
+  io.emit('post-updated', post);
+  res.json(post);
 });
 
 app.delete('/api/posts/:id', (req, res) => {
@@ -1556,8 +1599,9 @@ io.on('connection', (socket) => {
     socket.to(`chat:${room}`).emit('chat-typing', { room, username });
   });
 
-  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl }) => {
-    if ((!text || !text.trim()) && !imageUrl && !audioUrl) return;
+  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location }) => {
+    const hasLocation = location && String(location.label || '').trim();
+    if ((!text || !text.trim()) && !imageUrl && !audioUrl && !hasLocation) return;
     if (!store.messages[room]) store.messages[room] = [];
     const cleanText = (text || '').trim();
     const senderName = sender || 'Ẩn danh';
@@ -1591,6 +1635,16 @@ io.on('connection', (socket) => {
       text: cleanText,
       imageUrl: imageUrl || '',
       audioUrl: audioUrl || '',
+      ...(hasLocation
+        ? {
+            location: {
+              label: String(location.label).trim(),
+              ...(typeof location.lat === 'number' && typeof location.lng === 'number'
+                ? { lat: location.lat, lng: location.lng }
+                : {}),
+            },
+          }
+        : {}),
       createdAt: new Date().toISOString(),
     };
     store.messages[room].push(msg);
