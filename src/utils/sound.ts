@@ -21,12 +21,18 @@ function playTone(freq: number, durationMs: number, volume = 0.08) {
   }
 }
 
+export function isSoundEnabled(): boolean {
+  return localStorage.getItem('omni_sound') !== 'off';
+}
+
 export function playNotificationChime() {
+  if (!isSoundEnabled()) return;
   playTone(880, 110, 0.06);
   setTimeout(() => playTone(1174, 150, 0.06), 110);
 }
 
 export function startRingtone() {
+  if (!isSoundEnabled()) return;
   stopRingtone();
   const ringOnce = () => {
     playTone(523, 180, 0.09);

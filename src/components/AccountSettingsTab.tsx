@@ -82,6 +82,7 @@ export function AccountSettingsTab({
 }: Props) {
   const [section, setSection] = useState<'account' | 'settings' | 'admin'>('account');
   const [gamification, setGamification] = useState({ points: 0, streak: 0, checkedInToday: false, badge: 'Tân thủ' });
+  const [soundOn, setSoundOn] = useState(() => localStorage.getItem('omni_sound') !== 'off');
   const [adminData, setAdminData] = useState<{ reports: any[]; summary: { users: number; posts: number; reports: number } }>({
     reports: [],
     summary: { users: 0, posts: 0, reports: 0 },
@@ -135,7 +136,9 @@ export function AccountSettingsTab({
   }, [user?.username, apiSettings.guestName, apiSettings.serverUrl]);
 
   const loadAdminReports = () => {
-    fetch(`${draft.serverUrl}/api/admin/reports`)
+    fetch(`${draft.serverUrl}/api/admin/reports`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
       .then((r) => r.json())
       .then((data) => data?.reports && setAdminData(data))
       .catch(() => {});
@@ -158,7 +161,7 @@ export function AccountSettingsTab({
   const resolveReport = async (id: string, action: 'delete_post' | 'dismiss') => {
     await fetch(`${draft.serverUrl}/api/admin/reports/${id}/resolve`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ action }),
     });
     loadAdminReports();
@@ -384,9 +387,11 @@ export function AccountSettingsTab({
         <button className={`btn ${section === 'settings' ? '' : 'btn-secondary'}`} onClick={() => setSection('settings')}>
           <Settings size={15} /> Cài đặt & API Hub
         </button>
-        <button className={`btn ${section === 'admin' ? '' : 'btn-secondary'}`} onClick={() => { setSection('admin'); loadAdminReports(); }}>
-          <Shield size={15} /> Quản trị
-        </button>
+        {user?.isAdmin && (
+          <button className={`btn ${section === 'admin' ? '' : 'btn-secondary'}`} onClick={() => { setSection('admin'); loadAdminReports(); }}>
+            <Shield size={15} /> Quản trị
+          </button>
+        )}
         {serverAiReady && (
           <span className="badge badge-green" style={{ marginLeft: 'auto' }}>
             <CheckCircle2 size={13} /> Server API Ready ({googleKeyMasked})
@@ -716,20 +721,32 @@ export function AccountSettingsTab({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-input)', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
-            <span style={{ fontSize: 13 }}>Thông báo tin nhắn & cuộc gọi đến</span>
-            <button
-              className="btn btn-secondary"
-              onClick={() => {
-                if ('Notification' in window) {
-                  Notification.requestPermission().then((p) => {
-                    setStatus(p === 'granted' ? 'Đã bật thông báo!' : 'Trình duyệt đang chặn thông báo.');
-                  });
-                }
-              }}
-            >
-              Bật thông báo
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-input)', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13 }}>Thông báo & Âm thanh cuộc gọi</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                className={`btn ${soundOn ? 'btn-success' : 'btn-secondary'}`}
+                onClick={() => {
+                  const next = !soundOn;
+                  setSoundOn(next);
+                  localStorage.setItem('omni_sound', next ? 'on' : 'off');
+                }}
+              >
+                {soundOn ? 'Âm thanh: Bật' : 'Âm thanh: Tắt'}
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  if ('Notification' in window) {
+                    Notification.requestPermission().then((p) => {
+                      setStatus(p === 'granted' ? 'Đã bật thông báo!' : 'Trình duyệt đang chặn thông báo.');
+                    });
+                  }
+                }}
+              >
+                Bật thông báo
+              </button>
+            </div>
           </div>
 
           <div>

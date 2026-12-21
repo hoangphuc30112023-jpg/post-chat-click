@@ -17,6 +17,7 @@ export interface UserProfile {
   email: string;
   avatar: string;
   bio?: string;
+  isAdmin?: boolean;
   linkedAccounts: LinkedAccounts;
 }
 

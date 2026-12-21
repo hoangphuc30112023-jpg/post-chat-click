@@ -206,6 +206,15 @@ function verifyToken(token) {
   }
 }
 
+function isAdminUser(u) {
+  if (!u) return false;
+  const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  if (adminEmail) {
+    return (u.email || '').toLowerCase() === adminEmail || (u.linkedAccounts?.google?.email || '').toLowerCase() === adminEmail;
+  }
+  return store.users.length > 0 && store.users[0].id === u.id;
+}
+
 function sanitizeUser(u) {
   if (!u) return null;
   return {
@@ -214,6 +223,7 @@ function sanitizeUser(u) {
     email: u.email,
     avatar: u.avatar,
     bio: u.bio || '',
+    isAdmin: isAdminUser(u),
     createdAt: u.createdAt,
     linkedAccounts: u.linkedAccounts || {},
   };
@@ -728,8 +738,10 @@ app.post('/api/posts/:id/report', (req, res) => {
   res.json({ ok: true, message: 'Đã gửi báo cáo bài viết!' });
 });
 
-// Admin Panel APIs
-app.get('/api/admin/reports', (_req, res) => {
+// Admin Panel APIs (Admin only)
+app.get('/api/admin/reports', (req, res) => {
+  const user = getAuthUser(req);
+  if (!isAdminUser(user)) return res.status(403).json({ error: 'Chỉ Admin mới có quyền truy cập.' });
   const list = (store.reports || []).map((r) => {
     const post = store.posts.find((p) => p.id === r.postId);
     return {
@@ -749,6 +761,8 @@ app.get('/api/admin/reports', (_req, res) => {
 });
 
 app.post('/api/admin/reports/:id/resolve', (req, res) => {
+  const user = getAuthUser(req);
+  if (!isAdminUser(user)) return res.status(403).json({ error: 'Chỉ Admin mới có quyền xử lý báo cáo.' });
   const { action } = req.body || {};
   const idx = (store.reports || []).findIndex((r) => r.id === req.params.id);
   if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy báo cáo.' });
