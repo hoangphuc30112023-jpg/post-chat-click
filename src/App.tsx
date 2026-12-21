@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   Bell,
@@ -180,6 +180,14 @@ export default function App() {
   }, [token, apiSettings.serverUrl]);
 
   const socket = useMemo(() => io(apiSettings.serverUrl, { autoConnect: true }), [apiSettings.serverUrl]);
+  const activeTabRef = useRef<TabId>(activeTab);
+  activeTabRef.current = activeTab;
+
+  useEffect(() => {
+    return () => {
+      socket.close();
+    };
+  }, [socket]);
 
   useEffect(() => {
     const onConnect = () => {
@@ -194,7 +202,8 @@ export default function App() {
     const onDisconnect = () => setConnected(false);
     const onOnline = (users: OnlineUser[]) => setOnlineUsers(users);
     const onChatNotify = ({ sender }: { sender: string }) => {
-      if (sender !== username && activeTab !== 'chat') {
+      const currTab = activeTabRef.current;
+      if (sender !== username && currTab !== 'chat') {
         setUnreadChat((c) => c + 1);
         playNotificationChime();
         showBrowserNotification('Tin nhắn mới — Post Chat Click', `${sender} vừa gửi một tin nhắn.`);
@@ -208,17 +217,17 @@ export default function App() {
             message: `${sender} vừa gửi một tin nhắn.`,
             tab: 'chat',
             createdAt: new Date().toISOString(),
-            read: activeTab === 'chat',
+            read: currTab === 'chat',
           },
           ...prev.slice(0, 29),
         ]);
       }
     };
     const onNewPost = () => {
-      if (activeTab !== 'feed') setUnreadFeed((c) => c + 1);
+      if (activeTabRef.current !== 'feed') setUnreadFeed((c) => c + 1);
     };
     const onFriendsUpdated = () => {
-      if (activeTab !== 'chat') {
+      if (activeTabRef.current !== 'chat') {
         setUnreadChat((c) => c + 1);
         playNotificationChime();
       }
@@ -251,9 +260,8 @@ export default function App() {
       socket.off('friends-updated', onFriendsUpdated);
       socket.off('app-notification', onAppNotification);
       socket.off('cosmetics-updated', onCosmeticsUpdated);
-      socket.close();
     };
-  }, [socket, username, avatar, userStatus, userProfile, activeTab]);
+  }, [socket, username, avatar, userStatus, userProfile]);
 
   useEffect(() => {
     if (activeTab === 'chat') setUnreadChat(0);
