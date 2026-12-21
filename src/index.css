@@ -200,6 +200,8 @@ body {
 }
 
 .topbar {
+  position: relative;
+  z-index: 50;
   backdrop-filter: blur(12px);
   height: 52px;
   border-bottom: 1px solid var(--border);
