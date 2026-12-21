@@ -35,25 +35,42 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Build Debug APK
+      - name: Generate Release Keystore
+        run: |
+          if [ ! -f android/app/release.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore android/app/release.keystore \
+              -alias "${{ secrets.KEY_ALIAS || 'postchatclick' }}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "${{ secrets.KEYSTORE_PASS || 'postchatclick123' }}" \
+              -keypass "${{ secrets.KEY_PASS || 'postchatclick123' }}" \
+              -dname "CN=Post Chat Click, OU=Mobile, O=PostChatClick, L=HCM, S=HCM, C=VN"
+          fi
+
+      - name: Build Signed Release APK
         working-directory: android
+        env:
+          KEYSTORE_PATH: release.keystore
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || 'postchatclick123' }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'postchatclick' }}
+          KEY_PASS: ${{ secrets.KEY_PASS || 'postchatclick123' }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/PostChatClick.apk
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/PostChatClick.apk
 
       - name: Upload PostChatClick.apk Artifact
         uses: actions/upload-artifact@v4
         with:
           name: PostChatClick-Android-APK
-          path: android/app/build/outputs/apk/debug/PostChatClick.apk
+          path: android/app/build/outputs/apk/release/PostChatClick.apk
 
       - name: Publish Public GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Post Chat Click (Android APK)
-          body: Tải trực tiếp file cài đặt Android (.apk) mới nhất cho Post Chat Click.
-          files: android/app/build/outputs/apk/debug/PostChatClick.apk
+          body: Tải trực tiếp file cài đặt Android (.apk) bản Release đã ký, an toàn cho Post Chat Click.
+          files: android/app/build/outputs/apk/release/PostChatClick.apk
           prerelease: false
           make_latest: true
