@@ -3,6 +3,7 @@ import { BarChart3, Check, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, Pin,
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
+import { getCurrentLocationTag } from '../utils/location';
 
 interface Props {
   socket: Socket;
@@ -166,39 +167,33 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  const [locSending, setLocSending] = useState(false);
+
   const sendMessage = () => {
     if (!input.trim()) return;
     socket.emit('send-message', { room: activeRoom, sender: username, text: input });
     setInput('');
   };
 
-  const sendLocation = () => {
-    if (!navigator.geolocation) {
-      const place = window.prompt('Nhập tên vị trí của bạn:');
+  const sendLocation = async () => {
+    if (locSending) return;
+    setLocSending(true);
+    try {
+      const loc = await getCurrentLocationTag();
+      socket.emit('send-message', {
+        room: activeRoom,
+        sender: username,
+        text: 'Đang ở vị trí này:',
+        location: loc,
+      });
+    } catch {
+      const place = window.prompt('Không lấy được GPS. Nhập tên vị trí bạn đang đứng:');
       if (place && place.trim()) {
-        socket.emit('send-message', { room: activeRoom, sender: username, text: '', location: { label: place.trim() } });
+        socket.emit('send-message', { room: activeRoom, sender: username, text: 'Đang ở vị trí này:', location: { label: place.trim() } });
       }
-      return;
+    } finally {
+      setLocSending(false);
     }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(5));
-        const lng = Number(pos.coords.longitude.toFixed(5));
-        socket.emit('send-message', {
-          room: activeRoom,
-          sender: username,
-          text: '',
-          location: { label: `Vị trí hiện tại (${lat}, ${lng})`, lat, lng },
-        });
-      },
-      () => {
-        const place = window.prompt('Không lấy được GPS. Nhập tên vị trí của bạn:');
-        if (place && place.trim()) {
-          socket.emit('send-message', { room: activeRoom, sender: username, text: '', location: { label: place.trim() } });
-        }
-      },
-      { timeout: 8000 }
-    );
   };
 
   const sendQuickPoll = () => {
@@ -586,8 +581,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
           <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
             <ImagePlus size={16} />
           </button>
-          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={sendLocation} title="Chia sẻ vị trí">
-            <MapPin size={16} />
+          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={sendLocation} disabled={locSending} title="Gửi vị trí đang đứng">
+            <MapPin size={16} color={locSending ? '#facc15' : undefined} />
           </button>
           <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={sendQuickPoll} title="Tạo bình chọn">
             <BarChart3 size={16} />

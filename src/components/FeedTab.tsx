@@ -28,6 +28,7 @@ import type { Socket } from 'socket.io-client';
 import type { LinkedAccounts, LocationTag, Post, Story } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
+import { getCurrentLocationTag } from '../utils/location';
 
 interface Props {
   socket: Socket;
@@ -244,27 +245,18 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     setLocationInput('');
   };
 
-  const detectPostLocation = () => {
-    if (!navigator.geolocation) {
-      setShowLocationBox(true);
-      return;
-    }
+  const detectPostLocation = async () => {
     setLocLoading(true);
     setShowLocationBox(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(5));
-        const lng = Number(pos.coords.longitude.toFixed(5));
-        const loc = { label: `Vị trí hiện tại (${lat}, ${lng})`, lat, lng };
-        setPostLocation(loc);
-        setLocationInput(loc.label);
-        setLocLoading(false);
-      },
-      () => {
-        setLocLoading(false);
-      },
-      { timeout: 8000 }
-    );
+    try {
+      const loc = await getCurrentLocationTag();
+      setPostLocation(loc);
+      setLocationInput(loc.label);
+    } catch {
+      // Allow manual typing if GPS is unavailable or denied
+    } finally {
+      setLocLoading(false);
+    }
   };
 
   const voteOnPost = async (postId: string, optionIndex: number) => {
