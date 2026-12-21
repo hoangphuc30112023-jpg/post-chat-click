@@ -76,6 +76,15 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (mediaRecRef.current && mediaRecRef.current.state === 'recording') {
+        mediaRecRef.current.stop();
+      }
+    };
+  }, []);
+
   const loadSocialData = () => {
     fetch(`${serverUrl}/api/rooms`)
       .then((r) => r.json())

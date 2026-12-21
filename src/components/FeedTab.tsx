@@ -112,6 +112,15 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (mediaRecRef.current && mediaRecRef.current.state === 'recording') {
+        mediaRecRef.current.stop();
+      }
+    };
+  }, []);
   const [showVideoLink, setShowVideoLink] = useState(false);
   const [showPollBuilder, setShowPollBuilder] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
