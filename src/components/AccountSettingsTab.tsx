@@ -453,19 +453,6 @@ export function AccountSettingsTab({
                   ))}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Trạng thái:</span>
-              {['Đang rảnh', 'Đang chơi game', 'Đang treo máy', 'Bận'].map((st) => (
-                <button
-                  key={st}
-                  className={`ghost-btn ${userStatus === st ? 'active' : ''}`}
-                  style={{ padding: '4px 9px', fontSize: 12 }}
-                  onClick={() => onChangeStatus(st)}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
 
             {user && (
                 <button className="btn btn-danger" onClick={onLogout}>

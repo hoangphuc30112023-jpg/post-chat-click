@@ -301,7 +301,7 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
             />
             <input
               className="input"
-              style={{ flex: 1, minWidth: 140 }}
+              style={{ flex: 1, minWidth: 195 }}
               placeholder="Mã PIN phòng (tùy chọn)"
               value={roomPin}
               onChange={(e) => setRoomPin(e.target.value)}
