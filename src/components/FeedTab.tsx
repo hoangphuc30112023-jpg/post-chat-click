@@ -213,7 +213,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     if (linkedAccounts?.youtube) badges.push('📺 YouTube');
     if (linkedAccounts?.gameId) badges.push(`🎮 ${linkedAccounts.gameId}`);
 
-    await fetch(`${apiSettings.serverUrl}/api/posts`, {
+    const res = await fetch(`${apiSettings.serverUrl}/api/posts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -227,6 +227,10 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         ...(effectiveLocation ? { location: effectiveLocation } : {}),
       }),
     });
+    if (res.ok) {
+      const created: Post = await res.json();
+      setPosts((prev) => (prev.some((p) => p.id === created.id) ? prev : [created, ...prev]));
+    }
     navigator.vibrate?.(15);
     setContent('');
     setImageData('');
@@ -264,11 +268,15 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   };
 
   const voteOnPost = async (postId: string, optionIndex: number) => {
-    await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/vote`, {
+    const res = await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/vote`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, optionIndex }),
     });
+    if (res.ok) {
+      const updated: Post = await res.json();
+      setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    }
   };
 
   const deletePost = async (postId: string) => {
