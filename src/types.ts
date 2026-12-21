@@ -1,4 +1,20 @@
-export type TabId = 'chat' | 'feed' | 'youtube' | 'live' | 'voice' | 'ai' | 'automation' | 'account';
+export type TabId = 'chat' | 'feed' | 'youtube' | 'live' | 'voice' | 'ai' | 'automation' | 'shop' | 'account';
+
+export interface AppNotification {
+  id: string;
+  type: 'like' | 'comment' | 'gift' | 'live' | 'chat' | 'system';
+  title: string;
+  message: string;
+  tab?: TabId;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface UserCosmetics {
+  owned: string[];
+  activeFrame: string;
+  activeBadge: string;
+}
 
 export interface LinkedAccounts {
   google?: {

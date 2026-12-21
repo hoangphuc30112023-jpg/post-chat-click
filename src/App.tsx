@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
+  Bell,
   Bot,
   Gamepad2,
   MessageCircle,
@@ -8,11 +9,12 @@ import {
   PhoneCall,
   Radio,
   Search,
+  Trophy,
   User,
   X,
   Youtube,
 } from 'lucide-react';
-import type { OnlineUser, TabId, UserProfile } from './types';
+import type { AppNotification, OnlineUser, TabId, UserCosmetics, UserProfile } from './types';
 import { ChatTab } from './components/ChatTab';
 import { FeedTab } from './components/FeedTab';
 import { YouTubeTab } from './components/YouTubeTab';
@@ -24,6 +26,7 @@ import { ApiHubModal, type ApiSettings } from './components/ApiHubModal';
 import { AvatarView } from './components/AvatarView';
 import { AccountSettingsTab } from './components/AccountSettingsTab';
 import { LiveTab } from './components/LiveTab';
+import { ShopLeaderboardTab } from './components/ShopLeaderboardTab';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
 import { playNotificationChime, showBrowserNotification } from './utils/sound';
@@ -36,6 +39,7 @@ const NAV_ITEMS: { id: TabId; icon: typeof MessageCircle }[] = [
   { id: 'voice', icon: PhoneCall },
   { id: 'ai', icon: Bot },
   { id: 'automation', icon: Gamepad2 },
+  { id: 'shop', icon: Trophy },
   { id: 'account', icon: User },
 ];
 
@@ -85,6 +89,9 @@ export default function App() {
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [unreadChat, setUnreadChat] = useState(0);
   const [unreadFeed, setUnreadFeed] = useState(0);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [myCosmetics, setMyCosmetics] = useState<UserCosmetics>({ owned: [], activeFrame: '', activeBadge: '' });
   const [globalQuery, setGlobalQuery] = useState('');
   const [globalResults, setGlobalResults] = useState<{ users: any[]; groups: any[]; posts: any[] } | null>(null);
 
@@ -190,6 +197,20 @@ export default function App() {
         playNotificationChime();
         showBrowserNotification('Tin nhắn mới — Post Chat Click', `${sender} vừa gửi một tin nhắn.`);
       }
+      if (sender !== username) {
+        setNotifications((prev) => [
+          {
+            id: `chat-${Date.now()}-${Math.random()}`,
+            type: 'chat',
+            title: 'Tin nhắn mới',
+            message: `${sender} vừa gửi một tin nhắn.`,
+            tab: 'chat',
+            createdAt: new Date().toISOString(),
+            read: activeTab === 'chat',
+          },
+          ...prev.slice(0, 29),
+        ]);
+      }
     };
     const onNewPost = () => {
       if (activeTab !== 'feed') setUnreadFeed((c) => c + 1);
@@ -200,6 +221,13 @@ export default function App() {
         playNotificationChime();
       }
     };
+    const onAppNotification = (notif: AppNotification) => {
+      setNotifications((prev) => [notif, ...prev.slice(0, 29)]);
+      playNotificationChime();
+    };
+    const onCosmeticsUpdated = (payload: { username: string; cosmetics: UserCosmetics }) => {
+      if (payload.username === username) setMyCosmetics(payload.cosmetics);
+    };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
@@ -207,6 +235,8 @@ export default function App() {
     socket.on('chat-notify', onChatNotify);
     socket.on('new-post', onNewPost);
     socket.on('friends-updated', onFriendsUpdated);
+    socket.on('app-notification', onAppNotification);
+    socket.on('cosmetics-updated', onCosmeticsUpdated);
 
     if (socket.connected) onConnect();
 
@@ -217,6 +247,8 @@ export default function App() {
       socket.off('chat-notify', onChatNotify);
       socket.off('new-post', onNewPost);
       socket.off('friends-updated', onFriendsUpdated);
+      socket.off('app-notification', onAppNotification);
+      socket.off('cosmetics-updated', onCosmeticsUpdated);
       socket.close();
     };
   }, [socket, username, avatar, userStatus, userProfile, activeTab]);
@@ -225,6 +257,16 @@ export default function App() {
     if (activeTab === 'chat') setUnreadChat(0);
     if (activeTab === 'feed') setUnreadFeed(0);
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!username) return;
+    fetch(`${apiSettings.serverUrl}/api/shop/state?username=${encodeURIComponent(username)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.cosmetics) setMyCosmetics(data.cosmetics);
+      })
+      .catch(() => {});
+  }, [username, apiSettings.serverUrl]);
 
   const saveApiSettings = (next: ApiSettings) => {
     setApiSettings(next);
@@ -350,7 +392,7 @@ export default function App() {
             style={{ padding: '8px', background: 'rgba(255,255,255,0.03)' }}
             onClick={() => setActiveTab('account')}
           >
-            <AvatarView avatar={avatar} name={username} size={30} />
+            <AvatarView avatar={avatar} name={username} size={30} frameId={myCosmetics.activeFrame} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {username}
@@ -366,7 +408,7 @@ export default function App() {
       <main className="main-area">
         <header className="topbar">
           <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="mobile-only"><AvatarView avatar={avatar} name={username} size={26} /></span>
+            <span className="mobile-only"><AvatarView avatar={avatar} name={username} size={26} frameId={myCosmetics.activeFrame} /></span>
             {TRANSLATIONS[lang].nav[activeTab]}
           </div>
 
@@ -454,7 +496,99 @@ export default function App() {
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', position: 'relative' }}>
+            <button
+              className="ghost-btn"
+              style={{ position: 'relative', padding: '6px 8px' }}
+              title="Thông báo"
+              onClick={() => setShowNotifications((v) => !v)}
+            >
+              <Bell size={16} />
+              {notifications.filter((n) => !n.read).length > 0 && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: -2,
+                    right: -2,
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    borderRadius: 99,
+                    padding: '0 5px',
+                    lineHeight: '15px',
+                  }}
+                >
+                  {notifications.filter((n) => !n.read).length}
+                </span>
+              )}
+            </button>
+
+            {showNotifications && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '115%',
+                  right: 0,
+                  width: 310,
+                  maxWidth: '88vw',
+                  background: 'var(--bg-card-solid)',
+                  border: '1px solid var(--border-bright)',
+                  borderRadius: 12,
+                  padding: 12,
+                  zIndex: 90,
+                  boxShadow: '0 14px 36px rgba(0,0,0,0.5)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  maxHeight: 360,
+                  overflowY: 'auto',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 6 }}>
+                  <strong style={{ fontSize: 13.5 }}>Thông báo</strong>
+                  {notifications.length > 0 && (
+                    <button
+                      className="ghost-btn"
+                      style={{ fontSize: 11, padding: '2px 7px' }}
+                      onClick={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
+                    >
+                      Đánh dấu đã đọc
+                    </button>
+                  )}
+                </div>
+                {notifications.length === 0 ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', padding: '8px 0' }}>
+                    Chưa có thông báo mới.
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      onClick={() => {
+                        setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+                        if (n.tab) setActiveTab(n.tab);
+                        setShowNotifications(false);
+                      }}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: n.read ? 'var(--bg-input)' : 'rgba(139,92,246,0.16)',
+                        border: n.read ? '1px solid var(--border)' : '1px solid rgba(139,92,246,0.45)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: 12.5 }}>{n.title}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{n.message}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 6 }} className="desktop-only">
               <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? '#22c55e' : '#ef4444' }} />
               {onlineUsers.length} {TRANSLATIONS[lang].common.online}
@@ -501,6 +635,15 @@ export default function App() {
             />
           )}
           {activeTab === 'automation' && <AutomationTab />}
+          {activeTab === 'shop' && (
+            <ShopLeaderboardTab
+              serverUrl={apiSettings.serverUrl}
+              username={username}
+              avatar={avatar}
+              socket={socket}
+              onCosmeticsChanged={setMyCosmetics}
+            />
+          )}
           {activeTab === 'account' && (
             <AccountSettingsTab
               apiSettings={apiSettings}

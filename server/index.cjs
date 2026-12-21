@@ -59,6 +59,7 @@ const defaultData = {
   reports: [],
   pinnedMessages: {},
   gamification: {},
+  cosmetics: {},
   stories: [],
   posts: [
     {
@@ -119,6 +120,7 @@ function loadData() {
         reports: parsed.reports || [],
         pinnedMessages: parsed.pinnedMessages || {},
         gamification: parsed.gamification || {},
+        cosmetics: parsed.cosmetics || {},
         stories: parsed.stories || [],
         posts: parsed.posts || defaultData.posts,
         messages: parsed.messages || defaultData.messages,
@@ -827,6 +829,120 @@ app.post('/api/gamification/checkin', (req, res) => {
   });
 });
 
+// Xu Shop & Cosmetics APIs
+const SHOP_ITEMS = [
+  { id: 'frame-neon', type: 'frame', name: 'Khung Neon Tím', price: 30, desc: 'Viền phát sáng tím rực rỡ quanh Avatar', previewColor: '#a855f7' },
+  { id: 'frame-gold', type: 'frame', name: 'Khung Vàng Hoàng Gia', price: 60, desc: 'Viền vàng kim sang trọng cho đại gia', previewColor: '#eab308' },
+  { id: 'frame-fire', type: 'frame', name: 'Khung Lửa Đỏ', price: 90, desc: 'Viền đỏ rực cháy dành cho Streamer', previewColor: '#ef4444' },
+  { id: 'frame-emerald', type: 'frame', name: 'Khung Ngọc Lục Bảo', price: 50, desc: 'Viền xanh ngọc tinh tế', previewColor: '#10b981' },
+  { id: 'badge-vip', type: 'badge', name: 'Huy hiệu VIP', price: 40, desc: 'Nhãn VIP nổi bật cạnh tên bạn', previewColor: '#f59e0b' },
+  { id: 'badge-streamer', type: 'badge', name: 'Huy hiệu Idol Live', price: 80, desc: 'Danh hiệu Idol cho các buổi phát sóng', previewColor: '#ec4899' },
+  { id: 'badge-legend', type: 'badge', name: 'Huy hiệu Huyền Thoại', price: 150, desc: 'Danh hiệu tối thượng Post Chat Click', previewColor: '#38bdf8' },
+];
+
+function getUserCosmetics(username) {
+  if (!store.cosmetics) store.cosmetics = {};
+  return store.cosmetics[username] || { owned: [], activeFrame: '', activeBadge: '' };
+}
+
+function emitAppNotification(targetUser, payload) {
+  const notif = {
+    id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: new Date().toISOString(),
+    read: false,
+    ...payload,
+  };
+  if (!targetUser) {
+    io.emit('app-notification', notif);
+    return;
+  }
+  for (const [sid, u] of onlineUsers.entries()) {
+    if (u.username === targetUser) {
+      io.to(sid).emit('app-notification', notif);
+    }
+  }
+}
+
+app.get('/api/shop/state', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  const g = (store.gamification && store.gamification[username]) || { points: 0, streak: 0 };
+  const cosmetics = getUserCosmetics(username);
+  res.json({
+    items: SHOP_ITEMS,
+    points: g.points || 0,
+    cosmetics,
+    allCosmetics: store.cosmetics || {},
+  });
+});
+
+app.post('/api/shop/buy', (req, res) => {
+  const username = (req.body?.username || '').toString().trim();
+  const itemId = (req.body?.itemId || '').toString().trim();
+  const item = SHOP_ITEMS.find((i) => i.id === itemId);
+  if (!username || !item) return res.status(400).json({ error: 'Thông tin mua vật phẩm không hợp lệ.' });
+  if (!store.gamification) store.gamification = {};
+  if (!store.cosmetics) store.cosmetics = {};
+
+  const g = store.gamification[username] || { points: 0, streak: 0, lastCheckIn: '' };
+  const cos = getUserCosmetics(username);
+  if (cos.owned.includes(item.id)) {
+    return res.status(400).json({ error: 'Bạn đã sở hữu vật phẩm này rồi.' });
+  }
+  if ((g.points || 0) < item.price) {
+    return res.status(400).json({ error: `Không đủ xu! Cần ${item.price} xu, bạn có ${g.points || 0} xu.` });
+  }
+
+  g.points -= item.price;
+  cos.owned.push(item.id);
+  if (item.type === 'frame') cos.activeFrame = item.id;
+  if (item.type === 'badge') cos.activeBadge = item.id;
+
+  store.gamification[username] = g;
+  store.cosmetics[username] = cos;
+  saveData(store);
+  io.emit('cosmetics-updated', { username, cosmetics: cos });
+  res.json({ ok: true, points: g.points, cosmetics: cos });
+});
+
+app.post('/api/shop/equip', (req, res) => {
+  const username = (req.body?.username || '').toString().trim();
+  const itemId = (req.body?.itemId || '').toString().trim();
+  const type = (req.body?.type || '').toString().trim();
+  if (!username) return res.status(400).json({ error: 'Thiếu username.' });
+  const cos = getUserCosmetics(username);
+  if (itemId && !cos.owned.includes(itemId)) {
+    return res.status(400).json({ error: 'Bạn chưa sở hữu vật phẩm này.' });
+  }
+  if (type === 'frame') cos.activeFrame = itemId;
+  if (type === 'badge') cos.activeBadge = itemId;
+  store.cosmetics[username] = cos;
+  saveData(store);
+  io.emit('cosmetics-updated', { username, cosmetics: cos });
+  res.json({ ok: true, cosmetics: cos });
+});
+
+// Leaderboard API
+app.get('/api/leaderboard', (req, res) => {
+  const entries = Object.entries(store.gamification || {}).map(([name, g]) => {
+    const userObj = store.users.find((u) => u.username === name);
+    const cos = getUserCosmetics(name);
+    return {
+      username: name,
+      avatar: userObj?.avatar || '',
+      points: g.points || 0,
+      streak: g.streak || 0,
+      giftsReceived: g.giftsReceived || 0,
+      giftsSent: g.giftsSent || 0,
+      badge: computeBadge(g.points || 0),
+      activeFrame: cos.activeFrame || '',
+      activeBadge: cos.activeBadge || '',
+    };
+  });
+  const topPoints = [...entries].sort((a, b) => b.points - a.points || b.streak - a.streak).slice(0, 15);
+  const topStreamers = [...entries].sort((a, b) => b.giftsReceived - a.giftsReceived || b.points - a.points).slice(0, 15);
+  res.json({ topPoints, topStreamers });
+});
+
 // Global Search API
 app.get('/api/search', (req, res) => {
   const q = (req.query.q || '').toString().trim().toLowerCase();
@@ -911,6 +1027,14 @@ app.post('/api/posts/:id/like', (req, res) => {
   post.likes = post.likedBy.length;
   saveData(store);
   io.emit('post-updated', post);
+  if (post.author && post.author !== user && post.reactions[user]) {
+    emitAppNotification(post.author, {
+      type: 'like',
+      title: 'Tương tác bài viết',
+      message: `${user} đã thả ${reaction} vào bài viết của bạn.`,
+      tab: 'feed',
+    });
+  }
   res.json(post);
 });
 
@@ -991,6 +1115,14 @@ app.post('/api/posts/:id/comment', (req, res) => {
   });
   saveData(store);
   io.emit('post-updated', post);
+  if (post.author && post.author !== (author || '').trim()) {
+    emitAppNotification(post.author, {
+      type: 'comment',
+      title: 'Bình luận mới',
+      message: `${(author || 'Người dùng').trim()} đã bình luận: "${text.trim().slice(0, 40)}"`,
+      tab: 'feed',
+    });
+  }
   res.json(post);
 });
 
@@ -1591,6 +1723,15 @@ io.on('connection', (socket) => {
     });
     socket.join(`live:${socket.id}`);
     broadcastLiveStreams();
+    socket.broadcast.emit('app-notification', {
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+      read: false,
+      type: 'live',
+      title: 'Phát trực tiếp mới',
+      message: `${hostName || 'Streamer'} vừa bắt đầu Live: ${(title || 'Phát trực tiếp').trim()}`,
+      tab: 'live',
+    });
   });
 
   socket.on('live-stop', () => {
@@ -1635,12 +1776,20 @@ io.on('connection', (socket) => {
     }
 
     senderStats.points -= giftCost;
+    senderStats.giftsSent = (senderStats.giftsSent || 0) + giftCost;
     store.gamification[senderKey] = senderStats;
 
     if (stream.hostName && stream.hostName !== senderKey) {
       const hostStats = store.gamification[stream.hostName] || { points: 0, streak: 0, lastCheckIn: '' };
       hostStats.points += giftCost;
+      hostStats.giftsReceived = (hostStats.giftsReceived || 0) + giftCost;
       store.gamification[stream.hostName] = hostStats;
+      emitAppNotification(stream.hostName, {
+        type: 'gift',
+        title: 'Nhận quà Live Stream',
+        message: `${senderKey} vừa tặng bạn ${giftName || 'Quà tặng'} (${giftCost} xu)!`,
+        tab: 'live',
+      });
     }
     saveData(store);
 

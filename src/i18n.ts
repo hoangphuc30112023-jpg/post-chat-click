@@ -10,6 +10,7 @@ export const TRANSLATIONS = {
       voice: 'Voice & Gọi điện',
       ai: 'Nhắn tin với AI',
       automation: 'Auto Click & Treo Game',
+      shop: 'Xu Shop & Xếp hạng',
       account: 'Tài khoản & Cài đặt',
     },
     mobileNav: {
@@ -20,6 +21,7 @@ export const TRANSLATIONS = {
       voice: 'Gọi',
       ai: 'AI',
       automation: 'Auto',
+      shop: 'Shop',
       account: 'Tôi',
     },
     auth: {
@@ -60,6 +62,7 @@ export const TRANSLATIONS = {
       voice: 'Voice & Video Call',
       ai: 'AI Assistant',
       automation: 'Auto Click & AFK',
+      shop: 'Xu Shop & Ranks',
       account: 'Account & Settings',
     },
     mobileNav: {
@@ -70,6 +73,7 @@ export const TRANSLATIONS = {
       voice: 'Call',
       ai: 'AI',
       automation: 'Auto',
+      shop: 'Shop',
       account: 'Me',
     },
     auth: {

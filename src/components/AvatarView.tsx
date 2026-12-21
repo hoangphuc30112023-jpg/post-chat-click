@@ -6,15 +6,37 @@ const GRADIENTS = [
   'linear-gradient(135deg, #f59e0b, #ea580c)',
 ];
 
+const FRAME_STYLES: Record<string, { border: string; boxShadow: string }> = {
+  'frame-neon': {
+    border: '2.5px solid #a855f7',
+    boxShadow: '0 0 12px rgba(168,85,247,0.85), 0 0 4px rgba(192,132,252,0.9)',
+  },
+  'frame-gold': {
+    border: '2.5px solid #eab308',
+    boxShadow: '0 0 12px rgba(234,179,8,0.85), 0 0 4px rgba(250,204,21,0.9)',
+  },
+  'frame-fire': {
+    border: '2.5px solid #ef4444',
+    boxShadow: '0 0 12px rgba(239,68,68,0.85), 0 0 4px rgba(249,115,22,0.9)',
+  },
+  'frame-emerald': {
+    border: '2.5px solid #10b981',
+    boxShadow: '0 0 12px rgba(16,185,129,0.8), 0 0 4px rgba(52,211,153,0.9)',
+  },
+};
+
 export function AvatarView({
   avatar,
   name,
   size = 32,
+  frameId,
 }: {
   avatar?: string;
   name?: string;
   size?: number;
+  frameId?: string;
 }) {
+  const frame = frameId ? FRAME_STYLES[frameId] : undefined;
   const isImage = avatar?.startsWith('data:image') || avatar?.startsWith('http');
   if (isImage) {
     return (
@@ -27,8 +49,8 @@ export function AvatarView({
           borderRadius: '50%',
           objectFit: 'cover',
           flexShrink: 0,
-          border: '1.5px solid rgba(255,255,255,0.2)',
-          boxShadow: '0 2px 10px rgba(0,0,0,0.3)',
+          border: frame ? frame.border : '1.5px solid rgba(255,255,255,0.2)',
+          boxShadow: frame ? frame.boxShadow : '0 2px 10px rgba(0,0,0,0.3)',
         }}
       />
     );
@@ -56,8 +78,8 @@ export function AvatarView({
         fontWeight: 700,
         letterSpacing: '-0.02em',
         flexShrink: 0,
-        border: '1.5px solid rgba(255,255,255,0.2)',
-        boxShadow: '0 2px 10px rgba(0,0,0,0.25)',
+        border: frame ? frame.border : '1.5px solid rgba(255,255,255,0.2)',
+        boxShadow: frame ? frame.boxShadow : '0 2px 10px rgba(0,0,0,0.25)',
       }}
     >
       {label}
