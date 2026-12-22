@@ -52,7 +52,16 @@ export function YouTubeTab({
       ytPlayerRef.current?.unMute?.();
       ytPlayerRef.current?.setVolume?.(100);
       ytPlayerRef.current?.playVideo?.();
-    } catch {}
+      const vol = ytPlayerRef.current?.getVolume?.();
+      const muted = ytPlayerRef.current?.isMuted?.();
+      setStatus(
+        muted === false
+          ? `Đã bật tiếng YouTube (Âm lượng ${vol ?? 100}%). Nếu vẫn không nghe thấy, hãy kiểm tra loa máy hoặc xem tab trình duyệt có đang bị Mute không.`
+          : 'Đã gửi lệnh bật tiếng YouTube. Hãy bấm nút Play trên video hoặc bấm "Mở YouTube" nếu video chặn phát nhúng.'
+      );
+    } catch {
+      setStatus('Đã gửi lệnh bật tiếng. Nếu vẫn không có tiếng, hãy bấm "Mở YouTube".');
+    }
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     const cmds = [
