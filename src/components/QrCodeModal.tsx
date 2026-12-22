@@ -86,7 +86,7 @@ export function QrCodeModal({ username, onClose }: Props) {
           <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 7 }}>
             <QrCode size={17} color="#38bdf8" /> Mã QR Kết Bạn
           </strong>
-          <button className="ghost-btn" style={{ padding: 4 }} onClick={onClose}>
+          <button className="ghost-btn" aria-label="Đóng mã QR" style={{ padding: 4 }} onClick={onClose}>
             <X size={16} />
           </button>
         </div>

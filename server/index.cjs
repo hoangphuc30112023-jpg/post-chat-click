@@ -278,7 +278,6 @@ app.get('/api/config/public', (_req, res) => {
   res.json({
     aiReady: Boolean(gKey || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
     youtubeReady: Boolean(gKey),
-    googleKeyMasked: maskKey(gKey),
     googleOAuthReady: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
     facebookOAuthReady: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
     rateLimitPerMin: 25,
@@ -292,7 +291,7 @@ function getServerOrigin(req) {
 }
 
 function upsertOAuthUser(provider, { email, name, avatar }) {
-  const cleanEmail = (email || `${provider}_${Date.now()}@omnihub.local`).trim().toLowerCase();
+  const cleanEmail = (email || `${provider}_${Date.now()}@postchatclick.local`).trim().toLowerCase();
   const cleanName = (name || cleanEmail.split('@')[0]).trim();
   let user = store.users.find(
     (u) => u.linkedAccounts?.[provider]?.email === cleanEmail || (cleanEmail && u.email === cleanEmail)
@@ -453,7 +452,6 @@ app.post('/api/config/keys', (req, res) => {
   res.json({
     ok: true,
     aiReady: Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
-    googleKeyMasked: maskKey(process.env.GEMINI_API_KEY || ''),
   });
 });
 
@@ -462,8 +460,8 @@ app.post('/api/auth/change-password', (req, res) => {
   const user = getAuthUser(req);
   if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
   const { currentPassword, newPassword } = req.body || {};
-  if (!newPassword || newPassword.length < 4) {
-    return res.status(400).json({ error: 'Mật khẩu mới phải từ 4 ký tự trở lên.' });
+  if (!newPassword || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Mật khẩu mới phải từ 6 ký tự trở lên.' });
   }
   if (user.passwordHash && currentPassword && !verifyPassword(currentPassword, user.passwordHash)) {
     return res.status(401).json({ error: 'Mật khẩu hiện tại không đúng.' });
@@ -497,8 +495,8 @@ app.post('/api/auth/register', (req, res) => {
     return res.status(429).json({ error: 'Thao tác quá nhanh, vui lòng thử lại sau 1 phút.' });
   }
   const { username, email, password, avatar } = req.body || {};
-  if (!username?.trim() || !password || password.length < 4) {
-    return res.status(400).json({ error: 'Tên tài khoản và mật khẩu (>= 4 ký tự) là bắt buộc.' });
+  if (!username?.trim() || !password || password.length < 6) {
+    return res.status(400).json({ error: 'Tên tài khoản và mật khẩu (>= 6 ký tự) là bắt buộc.' });
   }
   const cleanName = username.trim();
   const cleanEmail = (email || '').trim().toLowerCase();
@@ -1065,23 +1063,28 @@ app.post('/api/shop/equip', (req, res) => {
 
 // Leaderboard API
 app.get('/api/shop/leaderboard', (req, res) => {
-  const entries = Object.entries(store.gamification || {}).map(([name, g]) => {
-    const userObj = store.users.find((u) => u.username === name);
-    const cos = getUserCosmetics(name);
-    return {
-      username: name,
-      avatar: userObj?.avatar || '',
-      points: g.points || 0,
-      streak: g.streak || 0,
-      giftsReceived: g.giftsReceived || 0,
-      giftsSent: g.giftsSent || 0,
-      badge: computeBadge(g.points || 0),
-      activeFrame: cos.activeFrame || '',
-      activeBadge: cos.activeBadge || '',
-    };
-  });
+  const entries = Object.entries(store.gamification || {})
+    .filter(([name]) => !name.startsWith('__check_'))
+    .map(([name, g]) => {
+      const userObj = store.users.find((u) => u.username === name);
+      const cos = getUserCosmetics(name);
+      return {
+        username: name,
+        avatar: userObj?.avatar || '',
+        points: g.points || 0,
+        streak: g.streak || 0,
+        giftsReceived: g.giftsReceived || 0,
+        giftsSent: g.giftsSent || 0,
+        badge: computeBadge(g.points || 0),
+        activeFrame: cos.activeFrame || '',
+        activeBadge: cos.activeBadge || '',
+      };
+    });
   const topPoints = [...entries].sort((a, b) => b.points - a.points || b.streak - a.streak).slice(0, 15);
-  const topStreamers = [...entries].sort((a, b) => b.giftsReceived - a.giftsReceived || b.points - a.points).slice(0, 15);
+  const topStreamers = entries
+    .filter((e) => e.giftsReceived > 0)
+    .sort((a, b) => b.giftsReceived - a.giftsReceived || b.points - a.points)
+    .slice(0, 15);
   res.json({ topPoints, topStreamers });
 });
 

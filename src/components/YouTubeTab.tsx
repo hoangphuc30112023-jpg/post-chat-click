@@ -61,6 +61,7 @@ export function YouTubeTab({
   const musicAudioRef = useRef<HTMLAudioElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytPlayerRef = useRef<any>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
 
   const unMuteYouTube = () => {
     try {
@@ -134,19 +135,23 @@ export function YouTubeTab({
   }, [videoId, miniPlayer]);
 
   const fetchVideos = async (q: string) => {
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     setLoading(true);
     try {
       const res = await fetch(
-        `${serverUrl}/api/youtube/search?q=${encodeURIComponent(q)}&key=${encodeURIComponent(googleApiKey)}`
+        `${serverUrl}/api/youtube/search?q=${encodeURIComponent(q)}&key=${encodeURIComponent(googleApiKey)}`,
+        { signal: controller.signal }
       );
       const data = await res.json();
-      if (Array.isArray(data.items)) {
+      if (!controller.signal.aborted && Array.isArray(data.items)) {
         setVideos(data.items);
       }
     } catch {
-      // ignore
+      // ignore abort/network error
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
@@ -354,7 +359,7 @@ export function YouTubeTab({
                 onChange={(e) => setYtInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && sendYtChat()}
               />
-              <button className="btn" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
+              <button className="btn" aria-label="Gửi bình luận YouTube" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
                 <Send size={13} />
               </button>
             </div>
@@ -506,7 +511,7 @@ export function YouTubeTab({
                 onChange={(e) => setYtInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && sendYtChat()}
               />
-              <button className="btn" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
+              <button className="btn" aria-label="Gửi bình luận YouTube" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
                 <Send size={13} />
               </button>
             </div>
@@ -673,7 +678,7 @@ export function YouTubeTab({
                 onChange={(e) => setYtInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && sendYtChat()}
               />
-              <button className="btn" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
+              <button className="btn" aria-label="Gửi bình luận YouTube" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
                 <Send size={13} />
               </button>
             </div>
@@ -714,11 +719,11 @@ export function YouTubeTab({
               >
                 {v.title}
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>{v.channel}</span>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 'auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{v.channel}</span>
                 <button
                   className="ghost-btn"
-                  style={{ padding: '3px 6px', fontSize: 11 }}
+                  style={{ padding: '3px 6px', fontSize: 11, whiteSpace: 'nowrap', flexShrink: 0 }}
                   onClick={() => setQueue((prev) => [...prev, v])}
                   title="Thêm vào hàng đợi"
                 >

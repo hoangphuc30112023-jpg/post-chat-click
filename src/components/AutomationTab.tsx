@@ -206,7 +206,7 @@ export function AutomationTab() {
     <div style={{ maxWidth: 960, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {!isElectron && !isAndroid && (
         <div className="card" style={{ borderColor: 'var(--warning)', color: '#fcd34d' }}>
-          Bạn đang mở trên trình duyệt Web. Để dùng <strong>Auto Click</strong> và <strong>Treo game</strong> thật, hãy mở bằng bản <strong>Android (.apk)</strong> hoặc file <code>E:\omni-hub\start-omnihub.bat</code> trên Windows.
+          Bạn đang mở trên trình duyệt Web. Để dùng <strong>Auto Click</strong> và <strong>Treo game</strong> thật, hãy mở bằng bản <strong>Android (.apk)</strong> hoặc ứng dụng <strong>Post Chat Click Desktop</strong> trên Windows.
         </div>
       )}
 

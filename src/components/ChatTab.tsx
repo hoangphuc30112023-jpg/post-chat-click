@@ -82,6 +82,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   const [notesMap, setNotesMap] = useState<Record<string, { text: string; expiresAt: number }>>({});
   const [noteInput, setNoteInput] = useState('');
   const [showStickers, setShowStickers] = useState(false);
+  const [showQuickTools, setShowQuickTools] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [selfDestruct, setSelfDestruct] = useState(false);
   const [replyingTo, setReplyingTo] = useState<{ id: string; sender: string; text: string } | null>(null);
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
@@ -384,11 +386,25 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
     const dmId = 'dm:' + [username, other].sort().join(':');
     setActiveRoom(dmId);
     setActiveTitle(`🔒 Chat riêng: ${other}`);
+    setMobileDrawerOpen(false);
   };
 
   return (
     <div className="chat-layout">
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
+      {mobileDrawerOpen && (
+        <div
+          className="mobile-only"
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 59 }}
+          onClick={() => setMobileDrawerOpen(false)}
+        />
+      )}
+      <div className={`card chat-sidebar ${mobileDrawerOpen ? 'open' : ''}`} style={{ display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto' }}>
+        <div className="mobile-only" style={{ justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+          <strong style={{ fontSize: 13.5 }}>Kênh, Nhóm &amp; Bạn bè</strong>
+          <button className="ghost-btn" aria-label="Đóng danh sách kênh" style={{ padding: 4 }} onClick={() => setMobileDrawerOpen(false)}>
+            <X size={16} />
+          </button>
+        </div>
         {/* Kết bạn */}
         <div>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6 }}>
@@ -457,6 +473,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                 onClick={() => {
                   setActiveRoom(g.id);
                   setActiveTitle(`👥 ${g.name} (${g.members.length})`);
+                  setMobileDrawerOpen(false);
                 }}
               >
                 <Users size={15} /> {g.name}
@@ -490,6 +507,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                 onClick={() => {
                   setActiveRoom(r);
                   setActiveTitle(`# ${r}`);
+                  setMobileDrawerOpen(false);
                 }}
               >
                 <Hash size={15} /> {r}
@@ -568,9 +586,17 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
       {/* Chat Pane */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
         <div style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              className="btn btn-secondary mobile-only"
+              style={{ padding: '4px 8px', fontSize: 12 }}
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Mở danh sách kênh và bạn bè"
+            >
+              <Users size={14} /> Kênh
+            </button>
             <span style={{ fontWeight: 700 }}>{activeTitle}</span>
-            {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc', marginLeft: 8 }}>{typingUser} đang nhập...</span>}
+            {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc', marginLeft: 4 }}>{typingUser} đang nhập...</span>}
           </div>
           {mentionCandidates.length > 0 && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px', background: 'var(--bg-input)', borderRadius: 8, border: '1px solid var(--border)' }}>
@@ -848,8 +874,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                           fontSize: 11,
                           padding: '2px 6px',
                           borderRadius: 99,
-                          border: active ? `1px solid ${color}` : '1px solid rgba(255,255,255,0.14)',
-                          background: active ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.16)',
+                          border: active ? `1px solid ${color}` : '1px solid rgba(255,255,255,0.28)',
+                          background: active ? 'rgba(15,23,42,0.55)' : 'rgba(15,23,42,0.36)',
                           color: '#fff',
                           cursor: 'pointer',
                         }}
@@ -920,28 +946,44 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           >
             <AtSign size={13} /> Tag
           </button>
-          {QUICK_EMOJIS.map((em) => (
-            <button key={em} className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 13 }} onClick={() => setInput((prev) => prev + em)}>
-              {em}
-            </button>
-          ))}
-          <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginLeft: 4 }}>Lệnh:</span>
-          {[
-            { label: '/dice', val: '/dice' },
-            { label: '/rps', val: '/rps búa' },
-            { label: '/ai', val: '/ai ' },
-            { label: '/poll', val: '/poll Chơi game gì? | Liên Quân | Minecraft' },
-          ].map((cmd) => (
-            <button
-              key={cmd.label}
-              className="ghost-btn"
-              style={{ padding: '3px 7px', fontSize: 11.5 }}
-              onClick={() => setInput(cmd.val)}
-            >
-              {cmd.label}
-            </button>
-          ))}
+          <button
+            className={`btn ${showQuickTools ? '' : 'btn-secondary'}`}
+            style={{ padding: '4px 8px', fontSize: 12 }}
+            onClick={() => setShowQuickTools((v) => !v)}
+            title="Emoji nhanh & Lệnh (/dice, /rps, /ai, /poll)"
+          >
+            <Plus size={13} /> Emoji &amp; Lệnh
+          </button>
         </div>
+
+        {showQuickTools && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '6px 8px', background: 'var(--bg-input)', borderRadius: 8, border: '1px solid var(--border)' }}>
+            {QUICK_EMOJIS.map((em) => (
+              <button key={em} className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 13 }} onClick={() => setInput((prev) => prev + em)}>
+                {em}
+              </button>
+            ))}
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginLeft: 4 }}>Lệnh:</span>
+            {[
+              { label: '/dice', val: '/dice' },
+              { label: '/rps', val: '/rps búa' },
+              { label: '/ai', val: '/ai ' },
+              { label: '/poll', val: '/poll Chơi game gì? | Liên Quân | Minecraft' },
+            ].map((cmd) => (
+              <button
+                key={cmd.label}
+                className="ghost-btn"
+                style={{ padding: '3px 7px', fontSize: 11.5 }}
+                onClick={() => {
+                  setInput(cmd.val);
+                  setShowQuickTools(false);
+                }}
+              >
+                {cmd.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {mentionCandidates.length > 0 && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px', background: 'var(--bg-input)', borderRadius: 8, border: '1px solid var(--border)' }}>

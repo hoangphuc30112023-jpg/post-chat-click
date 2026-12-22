@@ -3,8 +3,10 @@ import { io } from 'socket.io-client';
 import {
   Bell,
   Bot,
+  Coins,
   Gamepad2,
   MessageCircle,
+  MoreHorizontal,
   Newspaper,
   PhoneCall,
   Radio,
@@ -108,8 +110,10 @@ export default function App() {
 
   const [showApiHub, setShowApiHub] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+  const [showMoreNav, setShowMoreNav] = useState(false);
+  const [userCoins, setUserCoins] = useState<number | null>(null);
+  const [unclaimedQuests, setUnclaimedQuests] = useState(0);
   const [serverAiReady, setServerAiReady] = useState(false);
-  const [googleKeyMasked, setGoogleKeyMasked] = useState('');
   const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
   const [facebookOAuthReady, setFacebookOAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
@@ -186,7 +190,6 @@ export default function App() {
       .then((r) => r.json())
       .then((cfg) => {
         setServerAiReady(!!cfg.aiReady);
-        setGoogleKeyMasked(cfg.googleKeyMasked || '');
         setGoogleOAuthReady(!!cfg.googleOAuthReady);
         setFacebookOAuthReady(!!cfg.facebookOAuthReady);
       })
@@ -199,6 +202,24 @@ export default function App() {
 
   const username = userProfile?.username || apiSettings.guestName;
   const avatar = userProfile?.avatar || apiSettings.guestAvatar;
+
+  useEffect(() => {
+    if (!username) return;
+    fetch(`${apiSettings.serverUrl}/api/shop/me?username=${encodeURIComponent(username)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (typeof d.points === 'number') setUserCoins(d.points);
+      })
+      .catch(() => {});
+    fetch(`${apiSettings.serverUrl}/api/quests/me?username=${encodeURIComponent(username)}`)
+      .then((r) => r.json())
+      .then((d) => {
+        const list = Array.isArray(d.quests) ? d.quests : [];
+        const readyCount = list.filter((q: any) => (q.progress || 0) >= (q.target || 1) && !q.claimed).length;
+        setUnclaimedQuests(readyCount);
+      })
+      .catch(() => {});
+  }, [apiSettings.serverUrl, username, activeTab]);
 
   useEffect(() => {
     if (!token) {
@@ -499,12 +520,13 @@ export default function App() {
               <input
                 className="input"
                 style={{ border: 'none', padding: '6px 8px', fontSize: 12.5, background: 'transparent' }}
-                placeholder="Tìm người, nhóm, bài viết..."
+                placeholder="Tìm kiếm..."
+                aria-label="Tìm kiếm người, nhóm, bài viết"
                 value={globalQuery}
                 onChange={(e) => setGlobalQuery(e.target.value)}
               />
               {globalQuery && (
-                <button onClick={() => { setGlobalQuery(''); setGlobalResults(null); }} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <button aria-label="Xóa tìm kiếm" onClick={() => { setGlobalQuery(''); setGlobalResults(null); }} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                   <X size={13} />
                 </button>
               )}
@@ -669,6 +691,30 @@ export default function App() {
               </div>
             )}
 
+            {userCoins !== null && (
+              <button
+                className="ghost-btn"
+                title="Xu Shop & Nhiệm vụ"
+                aria-label={`Số dư ${userCoins} xu`}
+                style={{
+                  padding: '4px 9px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: '#fbbf24',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  borderColor: 'rgba(245, 158, 11, 0.35)',
+                  position: 'relative',
+                  whiteSpace: 'nowrap',
+                }}
+                onClick={() => setActiveTab('shop')}
+              >
+                <Coins size={13} />
+                <span>{userCoins}</span>
+                {unclaimedQuests > 0 && (
+                  <span style={{ position: 'absolute', top: -3, right: -3, width: 8, height: 8, borderRadius: '50%', background: '#ef4444' }} />
+                )}
+              </button>
+            )}
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 6 }} className="desktop-only">
               <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? '#22c55e' : '#ef4444' }} />
               {onlineUsers.length} {TRANSLATIONS[lang].common.online}
@@ -678,7 +724,7 @@ export default function App() {
                 </span>
               )}
             </span>
-            <button className="btn btn-secondary mobile-only" style={{ padding: '5px 8px' }} onClick={() => setActiveTab('account')}>
+            <button className="btn btn-secondary mobile-only" aria-label="Tài khoản & Cài đặt" style={{ padding: '5px 8px' }} onClick={() => setActiveTab('account')}>
               <User size={14} />
             </button>
           </div>
@@ -741,8 +787,19 @@ export default function App() {
             <AiChatTab
               apiSettings={apiSettings}
               serverAiReady={serverAiReady}
-              googleKeyMasked={googleKeyMasked}
               onOpenApiHub={() => setShowApiHub(true)}
+              onShareToChat={async (text) => {
+                socket.emit('chat:send', { user: username, avatar, text, room: 'chung' });
+                setActiveTab('chat');
+              }}
+              onShareToFeed={async (text) => {
+                await fetch(`${apiSettings.serverUrl}/api/posts`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ author: username, avatar, content: text }),
+                });
+                setActiveTab('feed');
+              }}
             />
           )}
           {activeTab === 'automation' && <AutomationTab />}
@@ -771,7 +828,6 @@ export default function App() {
               token={token}
               user={userProfile}
               serverAiReady={serverAiReady}
-              googleKeyMasked={googleKeyMasked}
               onAuthSuccess={(newToken, newUser) => {
                 setToken(newToken);
                 setUserProfile(newUser);
@@ -794,8 +850,8 @@ export default function App() {
         </div>
       </main>
 
-      <nav className="mobile-nav">
-        {NAV_ITEMS.map((item) => {
+      <nav className="mobile-nav" aria-label="Điều hướng chính">
+        {NAV_ITEMS.filter((item) => ['chat', 'feed', 'youtube', 'live'].includes(item.id)).map((item) => {
           const Icon = item.icon;
           const badgeCount = item.id === 'chat' ? unreadChat : item.id === 'feed' ? unreadFeed : 0;
           return (
@@ -803,7 +859,10 @@ export default function App() {
               key={item.id}
               className={`mobile-nav-btn ${activeTab === item.id ? 'active' : ''}`}
               style={{ position: 'relative' }}
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => {
+                setActiveTab(item.id);
+                setShowMoreNav(false);
+              }}
             >
               <Icon size={18} />
               {badgeCount > 0 && (
@@ -813,7 +872,70 @@ export default function App() {
             </button>
           );
         })}
+        <button
+          className={`mobile-nav-btn ${['voice', 'ai', 'automation', 'shop', 'account'].includes(activeTab) || showMoreNav ? 'active' : ''}`}
+          style={{ position: 'relative' }}
+          aria-label="Mở thêm tính năng"
+          onClick={() => setShowMoreNav((v) => !v)}
+        >
+          <MoreHorizontal size={18} />
+          {unclaimedQuests > 0 && (
+            <span style={{ position: 'absolute', top: 2, right: 8, width: 8, height: 8, borderRadius: '50%', background: '#ef4444' }} />
+          )}
+          <span>Thêm</span>
+        </button>
       </nav>
+
+      {showMoreNav && (
+        <div
+          className="mobile-only"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.55)',
+            zIndex: 44,
+            alignItems: 'flex-end',
+          }}
+          onClick={() => setShowMoreNav(false)}
+        >
+          <div
+            style={{
+              width: '100%',
+              background: 'var(--bg-card-solid)',
+              borderTop: '1px solid var(--border-bright)',
+              borderTopLeftRadius: 16,
+              borderTopRightRadius: 16,
+              padding: '14px 16px calc(74px + env(safe-area-inset-bottom))',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, 1fr)',
+              gap: 10,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {NAV_ITEMS.filter((item) => !['chat', 'feed', 'youtube', 'live'].includes(item.id)).map((item) => {
+              const Icon = item.icon;
+              const isShopBadge = item.id === 'shop' && unclaimedQuests > 0;
+              return (
+                <button
+                  key={item.id}
+                  className={`btn ${activeTab === item.id ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ flexDirection: 'column', gap: 5, padding: '12px 6px', fontSize: 11.5, position: 'relative' }}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setShowMoreNav(false);
+                  }}
+                >
+                  <Icon size={18} />
+                  <span>{TRANSLATIONS[lang].mobileNav[item.id]}</span>
+                  {isShopBadge && (
+                    <span style={{ position: 'absolute', top: 6, right: 10, width: 8, height: 8, borderRadius: '50%', background: '#ef4444' }} />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {miniPlayer && (
         <div
@@ -875,7 +997,6 @@ export default function App() {
           settings={apiSettings}
           isLoggedIn={!!userProfile}
           serverAiReady={serverAiReady}
-          googleKeyMasked={googleKeyMasked}
           onSave={saveApiSettings}
           onClose={() => setShowApiHub(false)}
         />

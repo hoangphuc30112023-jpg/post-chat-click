@@ -267,9 +267,13 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
           </button>
           <button
             className={`btn ${subTab === 'quests' ? '' : 'btn-secondary'}`}
+            style={{ position: 'relative' }}
             onClick={() => { setSubTab('quests'); loadQuests(); }}
           >
             <Target size={15} /> Nhiệm Vụ
+            {quests.some((q) => q.progress >= q.target && !q.claimed) && (
+              <span style={{ position: 'absolute', top: -3, right: -3, width: 9, height: 9, borderRadius: '50%', background: '#ef4444' }} />
+            )}
           </button>
           <button className={`btn ${subTab === 'wheel' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('wheel')}>
             <RotateCw size={15} /> Vòng Quay
@@ -295,6 +299,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
             {items.map((item) => {
               const owned = cosmetics.owned.includes(item.id);
               const equipped = cosmetics.activeFrame === item.id || cosmetics.activeBadge === item.id;
+              const canAfford = points >= item.price;
               return (
                 <div
                   key={item.id}
@@ -307,6 +312,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
                     flexDirection: 'column',
                     gap: 10,
                     justifyContent: 'space-between',
+                    opacity: !owned && !canAfford ? 0.72 : 1,
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -345,8 +351,13 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
                       </button>
                     )
                   ) : (
-                    <button className="btn" onClick={() => buyItem(item.id)}>
-                      <ShoppingBag size={14} /> Mua ({item.price} xu)
+                    <button
+                      className={`btn ${canAfford ? '' : 'btn-secondary'}`}
+                      disabled={!canAfford}
+                      style={!canAfford ? { opacity: 0.65, cursor: 'not-allowed' } : undefined}
+                      onClick={() => buyItem(item.id)}
+                    >
+                      <ShoppingBag size={14} /> {canAfford ? `Mua (${item.price} xu)` : `Thiếu ${item.price - points} xu`}
                     </button>
                   )}
                 </div>

@@ -18,7 +18,6 @@ interface Props {
   settings: ApiSettings;
   isLoggedIn: boolean;
   serverAiReady?: boolean;
-  googleKeyMasked?: string;
   onSave: (next: ApiSettings) => void;
   onClose: () => void;
 }
@@ -37,7 +36,7 @@ const REST_ENDPOINTS = [
   { method: 'POST', path: '/api/integrations/telegram', desc: 'Đẩy thông báo qua Telegram Bot' },
 ];
 
-export function ApiHubModal({ settings, isLoggedIn, serverAiReady, googleKeyMasked, onSave, onClose }: Props) {
+export function ApiHubModal({ settings, isLoggedIn, serverAiReady, onSave, onClose }: Props) {
   const [tab, setTab] = useState<'keys' | 'webhooks' | 'rest'>('keys');
   const [draft, setDraft] = useState<ApiSettings>(settings);
   const [testMsg, setTestMsg] = useState('');
@@ -66,7 +65,7 @@ export function ApiHubModal({ settings, isLoggedIn, serverAiReady, googleKeyMask
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           webhookUrl: draft.discordWebhook,
-          content: '🚀 Test kết nối Discord Webhook từ **OmniHub** thành công!',
+          content: '🚀 Test kết nối Discord Webhook từ **Post Chat Click** thành công!',
         }),
       });
       const data = await res.json();
@@ -85,7 +84,7 @@ export function ApiHubModal({ settings, isLoggedIn, serverAiReady, googleKeyMask
         body: JSON.stringify({
           botToken: draft.telegramToken,
           chatId: draft.telegramChatId,
-          text: '🚀 Test kết nối Telegram Bot từ OmniHub thành công!',
+          text: '🚀 Test kết nối Telegram Bot từ Post Chat Click thành công!',
         }),
       });
       const data = await res.json();
@@ -126,14 +125,14 @@ export function ApiHubModal({ settings, isLoggedIn, serverAiReady, googleKeyMask
             <Webhook size={14} /> Discord & Telegram API
           </button>
           <button className={`btn ${tab === 'rest' ? '' : 'btn-secondary'}`} onClick={() => setTab('rest')}>
-            <Code2 size={14} /> OmniHub REST API
+            <Code2 size={14} /> Post Chat Click REST API
           </button>
         </div>
 
         {testMsg && <div className="badge" style={{ padding: '8px 12px', borderRadius: 8 }}>{testMsg}</div>}
         {serverAiReady && (
           <div className="badge badge-green" style={{ padding: '8px 12px', borderRadius: 8 }}>
-            🟢 Server đã lưu sẵn API Key vĩnh viễn ({googleKeyMasked || '.env'}) — cập nhật app không bị mất!
+            🟢 Server đã lưu sẵn API Key vĩnh viễn — cập nhật app không bị mất!
           </div>
         )}
 
@@ -253,7 +252,7 @@ export function ApiHubModal({ settings, isLoggedIn, serverAiReady, googleKeyMask
         {tab === 'rest' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              Các API mở của OmniHub (có thể gọi từ Android, Python, hoặc script Auto Click bên ngoài):
+              Các API mở của Post Chat Click (có thể gọi từ Android, Python, hoặc script Auto Click bên ngoài):
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
               {REST_ENDPOINTS.map((ep) => (

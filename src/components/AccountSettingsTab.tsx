@@ -40,7 +40,6 @@ interface Props {
   token: string;
   user: UserProfile | null;
   serverAiReady: boolean;
-  googleKeyMasked: string;
   onAuthSuccess: (token: string, user: UserProfile) => void;
   onLogout: () => void;
   onSaveSettings: (next: ApiSettings) => void;
@@ -91,7 +90,6 @@ export function AccountSettingsTab({
   token,
   user,
   serverAiReady,
-  googleKeyMasked,
   onAuthSuccess,
   onLogout,
   onSaveSettings,
@@ -422,8 +420,8 @@ export function AccountSettingsTab({
           </button>
         )}
         {serverAiReady && (
-          <span className="badge badge-green" style={{ marginLeft: 'auto' }}>
-            <CheckCircle2 size={13} /> Server API Ready ({googleKeyMasked})
+          <span className="badge badge-green" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+            <CheckCircle2 size={13} /> Server API Ready
           </span>
         )}
       </div>
@@ -543,7 +541,7 @@ export function AccountSettingsTab({
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                 />
-                <button className="btn btn-secondary" onClick={saveBio}>Lưu Bio</button>
+                <button className="btn btn-secondary" style={{ whiteSpace: 'nowrap' }} onClick={saveBio}>Lưu Bio</button>
               </div>
             )}
 
@@ -870,7 +868,7 @@ export function AccountSettingsTab({
 
           <div>
             <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              Google / Gemini API Key {serverAiReady && `(Server đã lưu sẵn: ${googleKeyMasked})`}
+              Google / Gemini API Key {serverAiReady && '(Server đã cấu hình sẵn)'}
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -880,7 +878,7 @@ export function AccountSettingsTab({
                 value={draft.googleApiKey}
                 onChange={(e) => setDraft({ ...draft, googleApiKey: e.target.value })}
               />
-              <button className="btn btn-secondary" onClick={testGoogleApi}>Kiểm tra</button>
+              <button className="btn btn-secondary" style={{ whiteSpace: 'nowrap' }} onClick={testGoogleApi}>Kiểm tra</button>
             </div>
           </div>
 

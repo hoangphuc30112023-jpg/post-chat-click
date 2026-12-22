@@ -457,8 +457,8 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
                   <strong>{u.username}</strong>
                 </span>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <button className="btn btn-secondary" onClick={() => callUser(u, 'audio')} title="Gọi nghe tai">
-                    <Headphones size={14} /> Nghe tai
+                  <button className="btn btn-secondary" onClick={() => callUser(u, 'audio')} title="Tham gia Voice">
+                    <Headphones size={14} /> Tham gia Voice
                   </button>
                   <button className="btn btn-success" onClick={() => callUser(u, 'video')} title="Gọi Video">
                     <Video size={14} /> Video
@@ -468,7 +468,7 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
             ))}
           {onlineUsers.filter((u) => u.username !== username).length === 0 && (
             <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
-              Chưa có bạn bè nào online. Mở thêm 1 tab trình duyệt vào <code>http://localhost:3001</code> để gọi thử!
+              Chưa có bạn bè nào online. Mở thêm 1 tab trình duyệt hoặc mời bạn bè tham gia để gọi thử!
             </div>
           )}
         </div>

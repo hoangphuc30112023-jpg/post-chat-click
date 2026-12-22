@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { Bot, Check, Copy, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Bot, Check, Copy, MessageCircle, Newspaper, Send, Sparkles, Trash2 } from 'lucide-react';
 import type { ApiSettings } from './ApiHubModal';
 
 interface Props {
   apiSettings: ApiSettings;
   serverAiReady?: boolean;
-  googleKeyMasked?: string;
   onOpenApiHub: () => void;
+  onShareToChat?: (text: string) => void;
+  onShareToFeed?: (text: string) => void;
 }
 
 interface AiMsg {
@@ -22,7 +23,7 @@ const PROVIDER_MODELS: Record<string, { label: string; models: string[] }> = {
 };
 
 const PERSONAS = [
-  { id: 'general', label: '🤖 Trợ lý chung', prompt: 'Bạn là trợ lý AI thông minh, thân thiện trong ứng dụng OmniHub. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.' },
+  { id: 'general', label: '🤖 Trợ lý chung', prompt: 'Bạn là trợ lý AI thông minh, thân thiện trong ứng dụng Post Chat Click. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.' },
   { id: 'gamer', label: '🎮 Huấn luyện viên Game', prompt: 'Bạn là chuyên gia chơi game, hiểu biết về tối ưu hóa, mẹo leo rank, và treo game an toàn. Trả lời bằng tiếng Việt.' },
   { id: 'creator', label: '✍️ Sáng tạo nội dung', prompt: 'Bạn là chuyên gia viết status, kịch bản YouTube và nội dung mạng xã hội thu hút. Trả lời bằng tiếng Việt.' },
 ];
@@ -30,10 +31,10 @@ const PERSONAS = [
 const QUICK_PROMPTS = [
   'Gợi ý cấu hình Auto Click an toàn khi treo game',
   'Viết 1 status hay để đăng lên bảng tin',
-  'Tóm tắt ý tưởng app OmniHub bằng 3 gạch đầu dòng',
+  'Tóm tắt ý tưởng app Post Chat Click bằng 3 gạch đầu dòng',
 ];
 
-export function AiChatTab({ apiSettings, serverAiReady, googleKeyMasked, onOpenApiHub }: Props) {
+export function AiChatTab({ apiSettings, serverAiReady, onOpenApiHub, onShareToChat, onShareToFeed }: Props) {
   const [messages, setMessages] = useState<AiMsg[]>([
     {
       role: 'assistant',
@@ -113,7 +114,7 @@ export function AiChatTab({ apiSettings, serverAiReady, googleKeyMasked, onOpenA
             <div style={{ fontWeight: 700 }}>Trợ lý AI Đa Nền Tảng</div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {getActiveKey() || (provider === 'google' && serverAiReady) || provider === 'ollama'
-                ? `🟢 Đã sẵn sàng (${provider === 'google' && serverAiReady && !getActiveKey() ? `Server Key ${googleKeyMasked}` : provider.toUpperCase()})`
+                ? `🟢 Đã sẵn sàng (${provider === 'google' && serverAiReady && !getActiveKey() ? 'Server AI Key' : provider.toUpperCase()})`
                 : '🟡 Chế độ Demo · Gắn API Key trong Tài khoản & Cài đặt'}
             </div>
           </div>
@@ -140,6 +141,8 @@ export function AiChatTab({ apiSettings, serverAiReady, googleKeyMasked, onOpenA
           </button>
           <button
             className="btn btn-secondary"
+            aria-label="Làm mới cuộc trò chuyện AI"
+            title="Làm mới cuộc trò chuyện"
             onClick={() => setMessages([{ role: 'assistant', content: 'Đã làm mới cuộc trò chuyện. Mình giúp gì được cho bạn?' }])}
           >
             <Trash2 size={14} />
@@ -162,12 +165,36 @@ export function AiChatTab({ apiSettings, serverAiReady, googleKeyMasked, onOpenA
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, opacity: 0.75, marginBottom: 4, gap: 12 }}>
                 <span>{m.role === 'user' ? 'Bạn' : `🤖 ${model}`}</span>
                 {m.role === 'assistant' && (
-                  <button
-                    onClick={() => copyMsg(idx, m.content)}
-                    style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                  >
-                    {copiedIdx === idx ? <Check size={12} /> : <Copy size={12} />}
-                  </button>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    {onShareToChat && (
+                      <button
+                        aria-label="Gửi câu trả lời vào Chat"
+                        title="Gửi vào Chat"
+                        onClick={() => onShareToChat(m.content)}
+                        style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                      >
+                        <MessageCircle size={12} />
+                      </button>
+                    )}
+                    {onShareToFeed && (
+                      <button
+                        aria-label="Đăng câu trả lời lên Feed"
+                        title="Đăng lên Feed"
+                        onClick={() => onShareToFeed(m.content)}
+                        style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                      >
+                        <Newspaper size={12} />
+                      </button>
+                    )}
+                    <button
+                      aria-label="Sao chép câu trả lời"
+                      title="Sao chép"
+                      onClick={() => copyMsg(idx, m.content)}
+                      style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                    >
+                      {copiedIdx === idx ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                  </div>
                 )}
               </div>
               <div>{m.content}</div>
