@@ -205,16 +205,16 @@ export default function App() {
 
   useEffect(() => {
     if (!username) return;
-    fetch(`${apiSettings.serverUrl}/api/shop/me?username=${encodeURIComponent(username)}`)
-      .then((r) => r.json())
+    fetch(`${apiSettings.serverUrl}/api/shop/state?username=${encodeURIComponent(username)}`)
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (typeof d.points === 'number') setUserCoins(d.points);
+        if (d && typeof d.points === 'number') setUserCoins(d.points);
       })
       .catch(() => {});
-    fetch(`${apiSettings.serverUrl}/api/quests/me?username=${encodeURIComponent(username)}`)
-      .then((r) => r.json())
+    fetch(`${apiSettings.serverUrl}/api/quests?username=${encodeURIComponent(username)}`)
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        const list = Array.isArray(d.quests) ? d.quests : [];
+        const list = d && Array.isArray(d.quests) ? d.quests : [];
         const readyCount = list.filter((q: any) => (q.progress || 0) >= (q.target || 1) && !q.claimed).length;
         setUnclaimedQuests(readyCount);
       })
