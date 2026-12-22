@@ -204,13 +204,13 @@ export function YouTubeTab({
               ))}
             </div>
             <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ minWidth: 180, flex: 1 }}>
                 <div style={{ fontWeight: 700, fontSize: 14.5 }}>{currentVideo?.title || 'Đang phát YouTube'}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
                   {currentVideo?.channel || 'Bấm Play trên video để phát âm thanh'}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={unMuteYouTube} title="Bật âm thanh YouTube">
                   <Volume2 size={14} /> Bật tiếng
                 </button>
