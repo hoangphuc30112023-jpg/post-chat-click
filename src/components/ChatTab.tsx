@@ -584,7 +584,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}>
               <Search size={13} color="var(--text-secondary)" />
               <input
@@ -866,7 +866,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
             <ImagePlus size={16} />
           </button>
@@ -887,6 +887,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           </button>
           <input
             className="input"
+            style={{ flex: '1 1 160px', minWidth: 160 }}
             placeholder={recording ? `Đang ghi âm ${Math.floor(recordSecs / 60)}:${String(recordSecs % 60).padStart(2, '0')}... Bấm nút đỏ để gửi` : 'Nhập tin nhắn...'}
             value={input}
             onChange={(e) => {
