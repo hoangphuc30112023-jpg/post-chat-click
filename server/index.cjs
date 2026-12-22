@@ -60,6 +60,8 @@ const defaultData = {
   pinnedMessages: {},
   gamification: {},
   cosmetics: {},
+  quests: {},
+  notes: {},
   stories: [],
   posts: [
     {
@@ -121,6 +123,8 @@ function loadData() {
         pinnedMessages: parsed.pinnedMessages || {},
         gamification: parsed.gamification || {},
         cosmetics: parsed.cosmetics || {},
+        quests: parsed.quests || {},
+        notes: parsed.notes || {},
         stories: parsed.stories || [],
         posts: parsed.posts || defaultData.posts,
         messages: parsed.messages || defaultData.messages,
@@ -1012,6 +1016,119 @@ app.get('/api/shop/leaderboard', (req, res) => {
   res.json({ topPoints, topStreamers });
 });
 
+// Daily Quests & Notes 24h APIs
+const DAILY_QUEST_DEFS = [
+  { id: 'post-1', title: 'Đăng 1 bài viết hôm nay', field: 'posts', target: 1, reward: 15 },
+  { id: 'msg-5', title: 'Gửi 5 tin nhắn trò chuyện', field: 'messages', target: 5, reward: 10 },
+  { id: 'react-3', title: 'Thả cảm xúc 3 bài viết', field: 'reactions', target: 3, reward: 10 },
+];
+
+function getTodayQuestState(username) {
+  if (!store.quests) store.quests = {};
+  const today = new Date().toISOString().slice(0, 10);
+  const curr = store.quests[username];
+  if (!curr || curr.date !== today) {
+    store.quests[username] = { date: today, posts: 0, messages: 0, reactions: 0, claimed: [] };
+  }
+  return store.quests[username];
+}
+
+function trackQuest(username, field) {
+  const key = String(username || '').trim();
+  if (!key) return;
+  const q = getTodayQuestState(key);
+  q[field] = (q[field] || 0) + 1;
+}
+
+app.get('/api/quests', (req, res) => {
+  const username = (req.query.username || '').toString().trim();
+  if (!username) return res.json({ quests: [], points: 0 });
+  const q = getTodayQuestState(username);
+  const g = (store.gamification && store.gamification[username]) || { points: 0 };
+  res.json({
+    points: g.points || 0,
+    quests: DAILY_QUEST_DEFS.map((def) => ({
+      id: def.id,
+      title: def.title,
+      progress: Math.min(q[def.field] || 0, def.target),
+      target: def.target,
+      reward: def.reward,
+      claimed: Array.isArray(q.claimed) && q.claimed.includes(def.id),
+    })),
+  });
+});
+
+app.post('/api/quests/claim', (req, res) => {
+  const username = (req.body?.username || '').toString().trim();
+  const questId = (req.body?.questId || '').toString().trim();
+  const def = DAILY_QUEST_DEFS.find((d) => d.id === questId);
+  if (!username || !def) return res.status(400).json({ error: 'Nhiệm vụ không hợp lệ.' });
+  const q = getTodayQuestState(username);
+  if (q.claimed.includes(def.id)) {
+    return res.status(400).json({ error: 'Bạn đã nhận thưởng nhiệm vụ này hôm nay rồi.' });
+  }
+  if ((q[def.field] || 0) < def.target) {
+    return res.status(400).json({ error: 'Bạn chưa hoàn thành nhiệm vụ này.' });
+  }
+  if (!store.gamification) store.gamification = {};
+  const g = store.gamification[username] || { points: 0, streak: 0, lastCheckIn: '' };
+  g.points = (g.points || 0) + def.reward;
+  store.gamification[username] = g;
+  q.claimed.push(def.id);
+  saveData(store);
+  res.json({
+    ok: true,
+    points: g.points,
+    reward: def.reward,
+    quests: DAILY_QUEST_DEFS.map((d) => ({
+      id: d.id,
+      title: d.title,
+      progress: Math.min(q[d.field] || 0, d.target),
+      target: d.target,
+      reward: d.reward,
+      claimed: q.claimed.includes(d.id),
+    })),
+  });
+});
+
+function getActiveNotes() {
+  if (!store.notes) store.notes = {};
+  const now = Date.now();
+  const active = {};
+  for (const [user, note] of Object.entries(store.notes)) {
+    if (note && note.text && note.expiresAt > now) {
+      active[user] = note;
+    } else {
+      delete store.notes[user];
+    }
+  }
+  return active;
+}
+
+app.get('/api/notes', (_req, res) => {
+  res.json(getActiveNotes());
+});
+
+app.post('/api/notes', (req, res) => {
+  const username = (req.body?.username || '').toString().trim();
+  const text = (req.body?.text || '').toString().trim().slice(0, 60);
+  if (!username) return res.status(400).json({ error: 'Thiếu username.' });
+  if (!store.notes) store.notes = {};
+  if (!text) {
+    delete store.notes[username];
+  } else {
+    store.notes[username] = {
+      text,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+    };
+  }
+  saveData(store);
+  const active = getActiveNotes();
+  io.emit('notes-updated', active);
+  res.json(active);
+});
+
 // Global Search API
 app.get('/api/search', (req, res) => {
   const q = (req.query.q || '').toString().trim().toLowerCase();
@@ -1091,6 +1208,7 @@ app.post('/api/posts', (req, res) => {
     comments: [],
   };
   store.posts.unshift(newPost);
+  trackQuest(newPost.author, 'posts');
   saveData(store);
   io.emit('new-post', newPost);
   res.status(201).json(newPost);
@@ -1139,6 +1257,7 @@ app.post('/api/posts/:id/like', (req, res) => {
   }
   post.likedBy = Object.keys(post.reactions);
   post.likes = post.likedBy.length;
+  if (post.reactions[user]) trackQuest(user, 'reactions');
   saveData(store);
   io.emit('post-updated', post);
   if (post.author && post.author !== user && post.reactions[user]) {
@@ -1602,6 +1721,7 @@ const io = new Server(server, { cors: { origin: '*' } });
 const onlineUsers = new Map();
 const voiceRooms = new Map();
 const liveStreams = new Map(); // hostSocketId -> { hostSocketId, hostName, hostAvatar, title, viewers: Set<string> }
+const roomSeenBy = new Map(); // room -> Set<username>
 
 function broadcastLiveStreams() {
   const list = Array.from(liveStreams.values()).map((s) => ({
@@ -1670,9 +1790,20 @@ io.on('connection', (socket) => {
     socket.to(`chat:${room}`).emit('chat-typing', { room, username });
   });
 
-  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location }) => {
+  socket.on('room-seen', ({ room, username }) => {
+    if (!room || !username) return;
+    if (!roomSeenBy.has(room)) roomSeenBy.set(room, new Set());
+    roomSeenBy.get(room).add(username);
+    io.to(`chat:${room}`).emit('room-seen-update', {
+      room,
+      seenBy: Array.from(roomSeenBy.get(room)),
+    });
+  });
+
+  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location, sticker }) => {
     const hasLocation = location && String(location.label || '').trim();
-    if ((!text || !text.trim()) && !imageUrl && !audioUrl && !hasLocation) return;
+    const hasSticker = sticker && String(sticker).trim();
+    if ((!text || !text.trim()) && !imageUrl && !audioUrl && !hasLocation && !hasSticker) return;
     if (!store.messages[room]) store.messages[room] = [];
     const cleanText = (text || '').trim();
     const senderName = sender || 'Ẩn danh';
@@ -1706,6 +1837,7 @@ io.on('connection', (socket) => {
       text: cleanText,
       imageUrl: imageUrl || '',
       audioUrl: audioUrl || '',
+      ...(hasSticker ? { sticker: String(sticker).trim() } : {}),
       ...(hasLocation
         ? {
             location: {
@@ -1720,7 +1852,10 @@ io.on('connection', (socket) => {
     };
     store.messages[room].push(msg);
     if (store.messages[room].length > 200) store.messages[room] = store.messages[room].slice(-200);
+    roomSeenBy.set(room, new Set([senderName]));
+    trackQuest(senderName, 'messages');
     saveData(store);
+    io.to(`chat:${room}`).emit('room-seen-update', { room, seenBy: [senderName] });
     io.to(`chat:${room}`).emit('new-message', msg);
     socket.broadcast.emit('chat-notify', { room, sender: msg.sender });
 

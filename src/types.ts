@@ -56,6 +56,7 @@ export interface ChatMessage {
   text: string;
   imageUrl?: string;
   audioUrl?: string;
+  sticker?: string;
   poll?: ChatPoll;
   location?: LocationTag;
   createdAt: string;

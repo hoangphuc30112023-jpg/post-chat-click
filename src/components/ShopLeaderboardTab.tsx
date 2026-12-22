@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Award, Check, Coins, Crown, Flame, Gift, RotateCw, ShoppingBag, Sparkles, Trophy } from 'lucide-react';
+import { Award, Check, CheckCircle2, Coins, Crown, Flame, Gift, RotateCw, ShoppingBag, Sparkles, Target, Trophy } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { AvatarView } from './AvatarView';
 import type { UserCosmetics } from '../types';
@@ -25,6 +25,15 @@ interface LeaderboardEntry {
   activeBadge: string;
 }
 
+interface QuestItem {
+  id: string;
+  title: string;
+  progress: number;
+  target: number;
+  reward: number;
+  claimed: boolean;
+}
+
 interface Props {
   serverUrl: string;
   username: string;
@@ -43,8 +52,9 @@ const WHEEL_LABELS = ['0 xu', '+10 xu', '+5 xu', '+25 xu', '0 xu', '+50 xu', '+1
 const WHEEL_COLORS = ['#334155', '#6366f1', '#0ea5e9', '#a855f7', '#475569', '#ec4899', '#10b981', '#eab308'];
 
 export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosmeticsChanged }: Props) {
-  const [subTab, setSubTab] = useState<'shop' | 'wheel' | 'leaderboard'>('shop');
+  const [subTab, setSubTab] = useState<'shop' | 'quests' | 'wheel' | 'leaderboard'>('shop');
   const [items, setItems] = useState<ShopItem[]>([]);
+  const [quests, setQuests] = useState<QuestItem[]>([]);
   const [points, setPoints] = useState(0);
   const [freeSpinAvailable, setFreeSpinAvailable] = useState(false);
   const [spinning, setSpinning] = useState(false);
@@ -89,9 +99,20 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     } catch {}
   };
 
+  const loadQuests = async () => {
+    try {
+      const res = await fetch(`${base}/api/quests?username=${encodeURIComponent(username)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setQuests(data.quests || []);
+      if (typeof data.points === 'number') setPoints(data.points);
+    } catch {}
+  };
+
   useEffect(() => {
     loadShop();
     loadLeaderboard();
+    loadQuests();
   }, [username, serverUrl]);
 
   useEffect(() => {
@@ -190,6 +211,29 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     }
   };
 
+  const claimQuest = async (questId: string) => {
+    setErrorMsg('');
+    setNotice('');
+    try {
+      const res = await fetch(`${base}/api/quests/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, questId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Chưa thể nhận thưởng.');
+        return;
+      }
+      setPoints(data.points);
+      setQuests(data.quests || []);
+      setNotice(`Đã nhận +${data.reward} xu từ Nhiệm vụ hàng ngày!`);
+      loadLeaderboard();
+    } catch {
+      setErrorMsg('Lỗi kết nối máy chủ.');
+    }
+  };
+
   const openUserProfile = (name: string) => {
     window.dispatchEvent(new CustomEvent('omni-open-profile', { detail: name }));
   };
@@ -220,6 +264,12 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
           </span>
           <button className={`btn ${subTab === 'shop' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('shop')}>
             <ShoppingBag size={15} /> Xu Shop
+          </button>
+          <button
+            className={`btn ${subTab === 'quests' ? '' : 'btn-secondary'}`}
+            onClick={() => { setSubTab('quests'); loadQuests(); }}
+          >
+            <Target size={15} /> Nhiệm Vụ
           </button>
           <button className={`btn ${subTab === 'wheel' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('wheel')}>
             <RotateCw size={15} /> Vòng Quay
@@ -303,6 +353,53 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
               );
             })}
           </div>
+        </div>
+      )}
+
+      {subTab === 'quests' && (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Target size={17} color="#22c55e" /> Nhiệm vụ Hàng ngày (Làm mới mỗi ngày)
+          </div>
+          {quests.map((q) => {
+            const done = q.progress >= q.target;
+            const pct = Math.min(100, Math.round((q.progress / q.target) * 100));
+            return (
+              <div
+                key={q.id}
+                style={{
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 10,
+                  padding: 12,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 4 }}>{q.title}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                    Tiến độ: {q.progress}/{q.target} · Thưởng: <strong style={{ color: '#facc15' }}>+{q.reward} xu</strong>
+                  </div>
+                  <div style={{ height: 6, background: 'rgba(255,255,255,0.08)', borderRadius: 99, overflow: 'hidden' }}>
+                    <div style={{ width: `${pct}%`, height: '100%', background: done ? '#22c55e' : 'var(--accent)', transition: 'width 0.3s ease' }} />
+                  </div>
+                </div>
+                {q.claimed ? (
+                  <span className="badge badge-green" style={{ padding: '6px 10px' }}>
+                    <CheckCircle2 size={14} /> Đã nhận
+                  </span>
+                ) : (
+                  <button className={`btn ${done ? 'btn-success' : 'btn-secondary'}`} disabled={!done} onClick={() => claimQuest(q.id)}>
+                    {done ? `Nhận +${q.reward} xu` : `${q.progress}/${q.target}`}
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

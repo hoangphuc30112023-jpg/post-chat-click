@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, Check, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, Pin, Plus, Send, Square, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { BarChart3, Check, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -10,7 +10,19 @@ interface Props {
   serverUrl: string;
   username: string;
   onlineUsers: OnlineUser[];
+  onOpenVoice?: () => void;
 }
+
+const STICKERS = [
+  { id: 'gg', label: 'GG!', bg: 'linear-gradient(135deg, #6366f1, #8b5cf6)', Icon: Trophy },
+  { id: 'fire', label: 'Cháy quá!', bg: 'linear-gradient(135deg, #ef4444, #f97316)', Icon: Flame },
+  { id: 'love', label: 'Yêu thương', bg: 'linear-gradient(135deg, #ec4899, #f43f5e)', Icon: Heart },
+  { id: 'like', label: 'Tuyệt vời', bg: 'linear-gradient(135deg, #0ea5e9, #3b82f6)', Icon: ThumbsUp },
+  { id: 'vip', label: 'Đỉnh cao', bg: 'linear-gradient(135deg, #eab308, #f59e0b)', Icon: Star },
+  { id: 'wow', label: 'Bất ngờ', bg: 'linear-gradient(135deg, #10b981, #059669)', Icon: Sparkles },
+  { id: 'fast', label: 'Vào ngay!', bg: 'linear-gradient(135deg, #8b5cf6, #ec4899)', Icon: Zap },
+  { id: 'ok', label: 'Chốt kèo', bg: 'linear-gradient(135deg, #14b8a6, #06b6d4)', Icon: Check },
+];
 
 interface FriendReq {
   id: string;
@@ -48,7 +60,7 @@ function resizeChatImage(file: File): Promise<string> {
   });
 }
 
-export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
+export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice }: Props) {
   const [rooms, setRooms] = useState<string[]>(['chung', 'game', 'youtube']);
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [friends, setFriends] = useState<string[]>([]);
@@ -64,6 +76,11 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
   const [activeTitle, setActiveTitle] = useState('# chung');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pinnedMsg, setPinnedMsg] = useState<ChatMessage | null>(null);
+  const [msgSearch, setMsgSearch] = useState('');
+  const [seenBy, setSeenBy] = useState<string[]>([]);
+  const [notesMap, setNotesMap] = useState<Record<string, { text: string; expiresAt: number }>>({});
+  const [noteInput, setNoteInput] = useState('');
+  const [showStickers, setShowStickers] = useState(false);
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [input, setInput] = useState('');
   const [typingUser, setTypingUser] = useState('');
@@ -108,34 +125,57 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
       .then((r) => r.json())
       .then((list) => Array.isArray(list) && setBlockedUsers(list))
       .catch(() => {});
+
+    fetch(`${serverUrl}/api/notes`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (data && typeof data === 'object') {
+          setNotesMap(data);
+          if (data[username]?.text) setNoteInput(data[username].text);
+        }
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
     loadSocialData();
     socket.on('rooms-updated', loadSocialData);
     socket.on('groups-updated', loadSocialData);
+    const onNotesUpdated = (data: Record<string, { text: string; expiresAt: number }>) => {
+      if (data && typeof data === 'object') setNotesMap(data);
+    };
+
     socket.on('friends-updated', loadSocialData);
+    socket.on('notes-updated', onNotesUpdated);
     return () => {
       socket.off('rooms-updated', loadSocialData);
       socket.off('groups-updated', loadSocialData);
       socket.off('friends-updated', loadSocialData);
+      socket.off('notes-updated', onNotesUpdated);
     };
   }, [socket, serverUrl, username]);
 
   useEffect(() => {
     socket.emit('join-room', { room: activeRoom });
+    socket.emit('room-seen', { room: activeRoom, username });
+    setSeenBy([]);
 
     const onHistory = ({ room, messages: hist, pinned }: { room: string; messages: ChatMessage[]; pinned?: ChatMessage | null }) => {
       if (room === activeRoom) {
         setMessages(hist);
         setPinnedMsg(pinned || null);
+        socket.emit('room-seen', { room: activeRoom, username });
       }
     };
     const onNewMsg = (msg: ChatMessage) => {
       if (msg.room === activeRoom) {
         setMessages((prev) => [...prev, msg]);
         setTypingUser('');
+        if (msg.sender !== username) socket.emit('room-seen', { room: activeRoom, username });
       }
+    };
+    const onRoomSeen = ({ room, seenBy: list }: { room: string; seenBy: string[] }) => {
+      if (room === activeRoom) setSeenBy(list || []);
     };
     const onMsgUpdated = (updated: ChatMessage) => {
       if (updated.room === activeRoom) {
@@ -164,6 +204,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
     socket.on('message-deleted', onMsgDeleted);
     socket.on('room-pinned', onRoomPinned);
     socket.on('chat-typing', onTyping);
+    socket.on('room-seen-update', onRoomSeen);
     return () => {
       socket.off('room-history', onHistory);
       socket.off('new-message', onNewMsg);
@@ -171,6 +212,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
       socket.off('message-deleted', onMsgDeleted);
       socket.off('room-pinned', onRoomPinned);
       socket.off('chat-typing', onTyping);
+      socket.off('room-seen-update', onRoomSeen);
     };
   }, [socket, activeRoom, username]);
 
@@ -308,6 +350,19 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
     }
   };
 
+  const saveMyNote = async () => {
+    await fetch(`${serverUrl}/api/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, text: noteInput }),
+    });
+  };
+
+  const sendSticker = (stickerId: string) => {
+    socket.emit('send-message', { room: activeRoom, sender: username, text: '', sticker: stickerId });
+    setShowStickers(false);
+  };
+
   const openDm = (other: string) => {
     const dmId = 'dm:' + [username, other].sort().join(':');
     setActiveRoom(dmId);
@@ -426,10 +481,24 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
           </div>
         </div>
 
-        {/* Online users */}
+        {/* Online users & 24h Notes */}
         <div>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6 }}>
-            ĐANG ONLINE ({onlineUsers.length})
+            GHI CHÚ 24H &amp; ONLINE ({onlineUsers.length})
+          </div>
+          <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
+            <input
+              className="input"
+              style={{ padding: '5px 8px', fontSize: 11.5 }}
+              placeholder="Ghi chú 24h của bạn..."
+              maxLength={60}
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && saveMyNote()}
+            />
+            <button className="btn btn-secondary" style={{ padding: '5px 8px', fontSize: 11.5 }} onClick={saveMyNote}>
+              Lưu
+            </button>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {onlineUsers.filter((u) => u.username !== username).map((u) => (
@@ -438,9 +507,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
                   <AvatarView avatar={u.avatar} name={u.username} size={22} />
                   <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
                     <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.username}</div>
-                    {u.status && (
-                      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {u.status}
+                    {(notesMap[u.username]?.text || u.status) && (
+                      <div style={{ fontSize: 10.5, color: notesMap[u.username]?.text ? '#a5b4fc' : 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {notesMap[u.username]?.text || u.status}
                       </div>
                     )}
                   </div>
@@ -458,9 +527,28 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
 
       {/* Chat Pane */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
-        <div style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontWeight: 700 }}>{activeTitle}</span>
-          {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc' }}>{typingUser} đang nhập...</span>}
+        <div style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div>
+            <span style={{ fontWeight: 700 }}>{activeTitle}</span>
+            {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc', marginLeft: 8 }}>{typingUser} đang nhập...</span>}
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}>
+              <Search size={13} color="var(--text-secondary)" />
+              <input
+                className="input"
+                style={{ border: 'none', background: 'transparent', padding: '4px 6px', fontSize: 12, width: 120 }}
+                placeholder="Tìm tin nhắn..."
+                value={msgSearch}
+                onChange={(e) => setMsgSearch(e.target.value)}
+              />
+            </div>
+            {onOpenVoice && (
+              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={onOpenVoice} title="Gọi nhanh Audio/Video">
+                <PhoneCall size={13} /> Gọi
+              </button>
+            )}
+          </div>
         </div>
 
         {pinnedMsg && (
@@ -481,8 +569,12 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
               Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên!
             </div>
           )}
-          {messages.filter((m) => !blockedUsers.includes(m.sender)).map((m) => {
+          {messages
+            .filter((m) => !blockedUsers.includes(m.sender))
+            .filter((m) => !msgSearch.trim() || (m.text || '').toLowerCase().includes(msgSearch.trim().toLowerCase()) || m.sender.toLowerCase().includes(msgSearch.trim().toLowerCase()))
+            .map((m) => {
             const isMe = m.sender === username;
+            const stickerObj = m.sticker ? STICKERS.find((s) => s.id === m.sticker) : undefined;
             return (
               <div key={m.id} className={`msg-bubble ${isMe ? 'me' : ''}`}>
                 <div style={{ fontSize: 11, opacity: 0.75, marginBottom: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -509,6 +601,28 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
                   </span>
                 </div>
                 {m.text && <div>{m.text}</div>}
+                {stickerObj && (() => {
+                  const StIcon = stickerObj.Icon;
+                  return (
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '10px 14px',
+                        borderRadius: 14,
+                        background: stickerObj.bg,
+                        color: '#fff',
+                        fontWeight: 800,
+                        fontSize: 15,
+                        marginTop: 4,
+                        boxShadow: '0 6px 16px rgba(0,0,0,0.28)',
+                      }}
+                    >
+                      <StIcon size={22} /> {stickerObj.label}
+                    </div>
+                  );
+                })()}
                 {m.location && (
                   <a
                     href={
@@ -567,10 +681,47 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers }: Props) {
               </div>
             );
           })}
+          {seenBy.filter((u) => u !== username).length > 0 && messages.length > 0 && (
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)', textAlign: 'right', paddingRight: 4 }}>
+              Đã xem bởi {seenBy.filter((u) => u !== username).join(', ')}
+            </div>
+          )}
           <div ref={bottomRef} />
         </div>
 
+        {showStickers && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: 8, background: 'var(--bg-input)', borderRadius: 10, border: '1px solid var(--border)' }}>
+            {STICKERS.map((s) => {
+              const Icon = s.Icon;
+              return (
+                <button
+                  key={s.id}
+                  onClick={() => sendSticker(s.id)}
+                  style={{
+                    background: s.bg,
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 10,
+                    padding: '6px 10px',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Icon size={14} /> {s.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button className={`btn ${showStickers ? '' : 'btn-secondary'}`} style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => setShowStickers((v) => !v)} title="Gửi Sticker">
+            <Smile size={14} /> Sticker
+          </button>
           {QUICK_EMOJIS.map((em) => (
             <button key={em} className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 13 }} onClick={() => setInput((prev) => prev + em)}>
               {em}

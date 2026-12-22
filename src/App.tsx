@@ -659,7 +659,13 @@ export default function App() {
           )}
           <ErrorBoundary resetKey={activeTab}>
           {activeTab === 'chat' && (
-            <ChatTab socket={socket} serverUrl={apiSettings.serverUrl} username={username} onlineUsers={onlineUsers} />
+            <ChatTab
+              socket={socket}
+              serverUrl={apiSettings.serverUrl}
+              username={username}
+              onlineUsers={onlineUsers}
+              onOpenVoice={() => setActiveTab('voice')}
+            />
           )}
           {activeTab === 'feed' && (
             <FeedTab
