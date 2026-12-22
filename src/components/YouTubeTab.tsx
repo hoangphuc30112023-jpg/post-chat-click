@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Flame, Heart, ListMusic, MessageCircle, PictureInPicture2, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
+import { Flame, Heart, ListMusic, MessageCircle, Music, PictureInPicture2, Play, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, YouTubeSearchItem } from '../types';
 import { playNotificationChime } from '../utils/sound';
@@ -45,6 +45,11 @@ export function YouTubeTab({
   const [ytMessages, setYtMessages] = useState<ChatMessage[]>([]);
   const [ytInput, setYtInput] = useState('');
   const [floatingReacts, setFloatingReacts] = useState<{ id: string; type: string; left: number }[]>([]);
+  const [mediaMode, setMediaMode] = useState<'youtube' | 'music'>('youtube');
+  const [musicState, setMusicState] = useState<{ current: any; queue: any[]; playing: boolean }>({ current: null, queue: [], playing: false });
+  const [trackTitle, setTrackTitle] = useState('');
+  const [trackUrl, setTrackUrl] = useState('');
+  const musicAudioRef = useRef<HTMLAudioElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytPlayerRef = useRef<any>(null);
 
@@ -164,11 +169,17 @@ export function YouTubeTab({
     socket.on('new-message', onNewMsg);
     socket.on('youtube-sync', onSync);
     socket.on('youtube-react', onReact);
+    const onMusicState = (st: any) => {
+      if (st) setMusicState(st);
+    };
+    socket.on('music-state', onMusicState);
+    socket.emit('music-get');
     return () => {
       socket.off('room-history', onHistory);
       socket.off('new-message', onNewMsg);
       socket.off('youtube-sync', onSync);
       socket.off('youtube-react', onReact);
+      socket.off('music-state', onMusicState);
     };
   }, [socket, onChangeVideoId]);
 
@@ -195,6 +206,121 @@ export function YouTubeTab({
 
   return (
     <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Mode Switcher */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className={`btn ${mediaMode === 'youtube' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('youtube')}>
+          <Youtube size={15} /> Xem YouTube Chung
+        </button>
+        <button className={`btn ${mediaMode === 'music' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('music')}>
+          <Music size={15} /> Phòng Nghe Nhạc Chung
+        </button>
+      </div>
+
+      {mediaMode === 'music' ? (
+        <div className="live-stage-grid">
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Music size={18} color="#a855f7" /> Đang phát cho cả phòng
+            </div>
+            {musicState.current ? (
+              <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{musicState.current.title}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Thêm bởi: {musicState.current.addedBy || 'Hệ thống'}
+                </div>
+                <audio
+                  ref={musicAudioRef}
+                  key={musicState.current.url}
+                  controls
+                  autoPlay={musicState.playing}
+                  src={musicState.current.url}
+                  onEnded={() => socket.emit('music-next')}
+                  style={{ width: '100%' }}
+                />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="btn" onClick={() => socket.emit('music-play', { track: musicState.current, playing: true })}>
+                    <Play size={14} /> Đồng bộ phát cả phòng
+                  </button>
+                  <button className="btn btn-secondary" onClick={() => socket.emit('music-next')} disabled={musicState.queue.length === 0}>
+                    <SkipForward size={14} /> Bài tiếp ({musicState.queue.length})
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chưa có bài hát nào.</div>
+            )}
+
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5 }}>Thêm bài hát (Link MP3 / Audio)</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 160 }}
+                  placeholder="Tên bài hát..."
+                  value={trackTitle}
+                  onChange={(e) => setTrackTitle(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ flex: 2, minWidth: 200 }}
+                  placeholder="Dán link .mp3 / audio..."
+                  value={trackUrl}
+                  onChange={(e) => setTrackUrl(e.target.value)}
+                />
+                <button
+                  className="btn"
+                  onClick={() => {
+                    if (!trackUrl.trim()) return;
+                    socket.emit('music-add', { title: trackTitle.trim() || 'Nhạc cộng đồng', url: trackUrl.trim(), addedBy: username });
+                    setTrackTitle('');
+                    setTrackUrl('');
+                  }}
+                >
+                  <Plus size={14} /> Thêm
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[
+                  { title: 'Lo-Fi Chill 1', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3' },
+                  { title: 'Electronic Beat 2', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3' },
+                  { title: 'Ambient Synth 3', url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3' },
+                ].map((p) => (
+                  <button
+                    key={p.title}
+                    className="ghost-btn"
+                    style={{ fontSize: 11.5, padding: '4px 8px', border: '1px solid var(--border)', borderRadius: 8 }}
+                    onClick={() => socket.emit('music-play', { track: { id: p.title, title: p.title, url: p.url, addedBy: username }, playing: true })}
+                  >
+                    + Phát ngay: {p.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+              Hàng đợi Nhạc Chung ({musicState.queue.length})
+            </div>
+            {musicState.queue.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Hàng đợi đang trống. Hãy thêm link nhạc MP3!</div>
+            ) : (
+              musicState.queue.map((t, idx) => (
+                <div key={t.id} style={{ background: 'var(--bg-input)', padding: '8px 10px', borderRadius: 8, fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>#{idx + 1} {t.title}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{t.addedBy}</div>
+                  </div>
+                  <button className="ghost-btn" style={{ padding: '4px 8px', fontSize: 11 }} onClick={() => socket.emit('music-play', { track: t, playing: true })}>
+                    Phát
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
       {/* Search Bar */}
       <div className="card" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <Youtube size={22} color="#ef4444" />
@@ -410,6 +536,8 @@ export function YouTubeTab({
           </div>
         ))}
       </div>
+        </>
+      )}
     </div>
   );
 }

@@ -59,6 +59,7 @@ export interface ChatMessage {
   sticker?: string;
   poll?: ChatPoll;
   location?: LocationTag;
+  expiresAt?: number;
   createdAt: string;
 }
 

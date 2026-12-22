@@ -1722,6 +1722,18 @@ const onlineUsers = new Map();
 const voiceRooms = new Map();
 const liveStreams = new Map(); // hostSocketId -> { hostSocketId, hostName, hostAvatar, title, viewers: Set<string> }
 const roomSeenBy = new Map(); // room -> Set<username>
+const musicState = {
+  current: {
+    id: 'preset-lofi-1',
+    title: 'Midnight Chill (Lo-Fi)',
+    artist: 'Post Chat Click Radio',
+    url: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+    addedBy: 'Hệ thống',
+  },
+  queue: [],
+  playing: false,
+  updatedAt: Date.now(),
+};
 
 function broadcastLiveStreams() {
   const list = Array.from(liveStreams.values()).map((s) => ({
@@ -1763,6 +1775,10 @@ io.on('connection', (socket) => {
 
   socket.on('join-room', ({ room }) => {
     socket.join(`chat:${room}`);
+    const now = Date.now();
+    if (store.messages[room]) {
+      store.messages[room] = store.messages[room].filter((m) => !m.expiresAt || m.expiresAt > now);
+    }
     socket.emit('room-history', {
       room,
       messages: store.messages[room] || [],
@@ -1800,7 +1816,7 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location, sticker }) => {
+  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location, sticker, selfDestruct }) => {
     const hasLocation = location && String(location.label || '').trim();
     const hasSticker = sticker && String(sticker).trim();
     if ((!text || !text.trim()) && !imageUrl && !audioUrl && !hasLocation && !hasSticker) return;
@@ -1848,6 +1864,7 @@ io.on('connection', (socket) => {
             },
           }
         : {}),
+      ...(selfDestruct ? { expiresAt: Date.now() + 30000 } : {}),
       createdAt: new Date().toISOString(),
     };
     store.messages[room].push(msg);
@@ -1858,6 +1875,32 @@ io.on('connection', (socket) => {
     io.to(`chat:${room}`).emit('room-seen-update', { room, seenBy: [senderName] });
     io.to(`chat:${room}`).emit('new-message', msg);
     socket.broadcast.emit('chat-notify', { room, sender: msg.sender });
+
+    if (cleanText.includes('@')) {
+      for (const u of onlineUsers.values()) {
+        if (u.username !== senderName && cleanText.toLowerCase().includes(`@${u.username.toLowerCase()}`)) {
+          emitAppNotification(u.username, {
+            type: 'chat',
+            title: 'Bạn được nhắc tên (@mention)',
+            message: `${senderName}: "${cleanText.slice(0, 50)}"`,
+            tab: 'chat',
+          });
+        }
+      }
+    }
+
+    if (selfDestruct) {
+      setTimeout(() => {
+        const list = store.messages[room];
+        if (!list) return;
+        const idx = list.findIndex((m) => m.id === msg.id);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+          saveData(store);
+          io.to(`chat:${room}`).emit('message-deleted', { room, messageId: msg.id });
+        }
+      }, 30000);
+    }
 
     // Mini-games & /ai slash commands in Chat
     const pushBotMsg = (botText) => {
@@ -1969,6 +2012,40 @@ io.on('connection', (socket) => {
 
   socket.on('youtube-react', ({ type, sender }) => {
     io.emit('youtube-react', { id: `yr-${Date.now()}-${Math.random()}`, type, sender });
+  });
+
+  // Community Music Room Sync
+  socket.on('music-get', () => {
+    socket.emit('music-state', musicState);
+  });
+
+  socket.on('music-add', ({ title, url, addedBy }) => {
+    if (!url || !String(url).trim()) return;
+    const track = {
+      id: `trk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: String(title || 'Bài hát cộng đồng').trim(),
+      artist: String(addedBy || 'Thành viên').trim(),
+      url: String(url).trim(),
+      addedBy: String(addedBy || 'Thành viên').trim(),
+    };
+    musicState.queue.push(track);
+    io.emit('music-state', musicState);
+  });
+
+  socket.on('music-play', ({ track, playing }) => {
+    if (track) musicState.current = track;
+    if (typeof playing === 'boolean') musicState.playing = playing;
+    musicState.updatedAt = Date.now();
+    io.emit('music-state', musicState);
+  });
+
+  socket.on('music-next', () => {
+    if (musicState.queue.length > 0) {
+      musicState.current = musicState.queue.shift();
+      musicState.playing = true;
+      musicState.updatedAt = Date.now();
+    }
+    io.emit('music-state', musicState);
   });
 
   // Live Stream (1-to-many WebRTC + live chat + floating hearts + gifting + PIN)

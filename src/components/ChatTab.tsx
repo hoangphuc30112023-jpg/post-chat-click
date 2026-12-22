@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, Check, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import { AtSign, BarChart3, Check, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -81,6 +81,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   const [notesMap, setNotesMap] = useState<Record<string, { text: string; expiresAt: number }>>({});
   const [noteInput, setNoteInput] = useState('');
   const [showStickers, setShowStickers] = useState(false);
+  const [selfDestruct, setSelfDestruct] = useState(false);
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [input, setInput] = useState('');
   const [typingUser, setTypingUser] = useState('');
@@ -224,8 +225,21 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
 
   const sendMessage = () => {
     if (!input.trim()) return;
-    socket.emit('send-message', { room: activeRoom, sender: username, text: input });
+    socket.emit('send-message', { room: activeRoom, sender: username, text: input, selfDestruct });
     setInput('');
+    if (selfDestruct) setSelfDestruct(false);
+  };
+
+  const mentionCandidates = (() => {
+    const match = input.match(/@([^\s@]*)$/);
+    if (!match) return [];
+    const q = match[1].toLowerCase();
+    const names = Array.from(new Set([...onlineUsers.map((u) => u.username), ...friends])).filter((n) => n !== username);
+    return names.filter((n) => n.toLowerCase().includes(q)).slice(0, 5);
+  })();
+
+  const insertMention = (targetName: string) => {
+    setInput((prev) => prev.replace(/@([^\s@]*)$/, `@${targetName} `));
   };
 
   const sendLocation = async () => {
@@ -554,7 +568,23 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
             <span style={{ fontWeight: 700 }}>{activeTitle}</span>
             {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc', marginLeft: 8 }}>{typingUser} đang nhập...</span>}
           </div>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          {mentionCandidates.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px', background: 'var(--bg-input)', borderRadius: 8, border: '1px solid var(--border)' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', alignSelf: 'center' }}>Nhắc tên:</span>
+            {mentionCandidates.map((name) => (
+              <button
+                key={name}
+                className="ghost-btn"
+                style={{ padding: '3px 8px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 6 }}
+                onClick={() => insertMention(name)}
+              >
+                @{name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}>
               <Search size={13} color="var(--text-secondary)" />
               <input
@@ -633,7 +663,33 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                     )}
                   </span>
                 </div>
-                {m.text && <div>{m.text}</div>}
+                {m.expiresAt && (
+                  <div style={{ fontSize: 10.5, color: '#fbbf24', display: 'inline-flex', alignItems: 'center', gap: 4, marginBottom: 2 }}>
+                    <Timer size={11} /> Tự hủy sau 30s
+                  </div>
+                )}
+                {m.text && (
+                  <div>
+                    {m.text.split(/(@[A-Za-z0-9_\u00C0-\u024F ]+)/g).map((part, idx) =>
+                      part.startsWith('@') ? (
+                        <span
+                          key={idx}
+                          style={{
+                            background: part.slice(1).trim().toLowerCase() === username.toLowerCase() ? 'rgba(250,204,21,0.28)' : 'rgba(139,92,246,0.25)',
+                            color: part.slice(1).trim().toLowerCase() === username.toLowerCase() ? '#fde047' : '#c4b5fd',
+                            padding: '1px 4px',
+                            borderRadius: 4,
+                            fontWeight: 700,
+                          }}
+                        >
+                          {part}
+                        </span>
+                      ) : (
+                        <span key={idx}>{part}</span>
+                      )
+                    )}
+                  </div>
+                )}
                 {stickerObj && (() => {
                   const StIcon = stickerObj.Icon;
                   return (
@@ -755,6 +811,22 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           <button className={`btn ${showStickers ? '' : 'btn-secondary'}`} style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => setShowStickers((v) => !v)} title="Gửi Sticker">
             <Smile size={14} /> Sticker
           </button>
+          <button
+            className={`btn ${selfDestruct ? 'btn-danger' : 'btn-secondary'}`}
+            style={{ padding: '4px 8px', fontSize: 12 }}
+            onClick={() => setSelfDestruct((v) => !v)}
+            title="Tin nhắn tự xóa sau 30 giây"
+          >
+            <Timer size={14} /> {selfDestruct ? 'Tự hủy 30s: Bật' : 'Tự hủy 30s'}
+          </button>
+          <button
+            className="btn btn-secondary"
+            style={{ padding: '4px 8px', fontSize: 12 }}
+            onClick={() => setInput((prev) => (prev.endsWith('@') ? prev : `${prev}@`))}
+            title="Nhắc tên bạn bè"
+          >
+            <AtSign size={13} /> Tag
+          </button>
           {QUICK_EMOJIS.map((em) => (
             <button key={em} className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 13 }} onClick={() => setInput((prev) => prev + em)}>
               {em}
@@ -777,6 +849,22 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
             </button>
           ))}
         </div>
+
+        {mentionCandidates.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px', background: 'var(--bg-input)', borderRadius: 8, border: '1px solid var(--border)' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', alignSelf: 'center' }}>Nhắc tên:</span>
+            {mentionCandidates.map((name) => (
+              <button
+                key={name}
+                className="ghost-btn"
+                style={{ padding: '3px 8px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 6 }}
+                onClick={() => insertMention(name)}
+              >
+                @{name}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
