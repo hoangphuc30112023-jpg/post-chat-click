@@ -2070,6 +2070,14 @@ io.on('connection', (socket) => {
     io.to(`chat:${room}`).emit('message-updated', msg);
   });
 
+  socket.on('voice-get', () => {
+    const summary = {};
+    for (const [roomId, members] of voiceRooms.entries()) {
+      summary[roomId] = Array.from(members.values());
+    }
+    socket.emit('voice-rooms-state', summary);
+  });
+
   socket.on('voice-join', ({ roomId, username }) => {
     if (!voiceRooms.has(roomId)) voiceRooms.set(roomId, new Map());
     const members = voiceRooms.get(roomId);
@@ -2199,6 +2207,18 @@ io.on('connection', (socket) => {
   });
 
   // Live Stream (1-to-many WebRTC + live chat + floating hearts + gifting + PIN)
+  socket.on('live-get', () => {
+    const list = Array.from(liveStreams.values()).map((s) => ({
+      hostSocketId: s.hostSocketId,
+      hostName: s.hostName,
+      hostAvatar: s.hostAvatar,
+      title: s.title,
+      viewerCount: s.viewers.size,
+      hasPin: Boolean(s.pin),
+    }));
+    socket.emit('live-list', list);
+  });
+
   socket.on('live-start', ({ title, hostName, hostAvatar, pin }) => {
     liveStreams.set(socket.id, {
       hostSocketId: socket.id,

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain, globalShortcut, powerSaveBlocker, session } = require('electron');
 const path = require('path');
 const { spawn, exec } = require('child_process');
 
@@ -37,6 +37,11 @@ function startPsWorker() {
     if (text.includes('READY')) {
       psReady = true;
     }
+  });
+  psWorker.on('error', (err) => {
+    console.error('[psWorker] spawn error:', err.message);
+    psWorker = null;
+    psReady = false;
   });
   psWorker.on('exit', () => {
     psWorker = null;
@@ -110,6 +115,10 @@ function createWindow() {
     },
   });
 
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
   const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
 
@@ -121,14 +130,23 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    desktopCapturer
+      .getSources({ types: ['screen', 'window'] })
+      .then((sources) => {
+        callback(sources[0] ? { video: sources[0] } : {});
+      })
+      .catch(() => callback({}));
+  });
+
   startPsWorker();
   createWindow();
 
   globalShortcut.register('F8', () => {
     if (autoClickRunning) {
       stopAutoClick();
-    } else {
-      mainWindow?.webContents.send('autoclick:state', { hotkeyTriggered: true, running: autoClickRunning, clickCount });
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('autoclick:state', { hotkeyTriggered: true, running: autoClickRunning, clickCount });
     }
   });
 });
@@ -138,23 +156,32 @@ ipcMain.handle('autoclick:stop', () => stopAutoClick());
 ipcMain.handle('autoclick:get-pos', () => {
   return new Promise((resolve) => {
     if (!psWorker) startPsWorker();
+    const worker = psWorker;
+    if (!worker || !worker.stdout) {
+      resolve({ x: 0, y: 0 });
+      return;
+    }
+    let settled = false;
+    const finish = (pos) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      worker.stdout?.removeListener('data', onData);
+      resolve(pos);
+    };
     const onData = (chunk) => {
       const lines = chunk.toString().split(/\r?\n/);
       for (const line of lines) {
         if (line.startsWith('POS ')) {
           const [, x, y] = line.split(' ');
-          psWorker.stdout.removeListener('data', onData);
-          resolve({ x: Number(x), y: Number(y) });
+          finish({ x: Number(x) || 0, y: Number(y) || 0 });
           return;
         }
       }
     };
-    psWorker.stdout.on('data', onData);
+    const timer = setTimeout(() => finish({ x: 0, y: 0 }), 1500);
+    worker.stdout.on('data', onData);
     sendPs('POS');
-    setTimeout(() => {
-      psWorker?.stdout.removeListener('data', onData);
-      resolve({ x: 0, y: 0 });
-    }, 1500);
   });
 });
 
@@ -210,7 +237,14 @@ ipcMain.handle('afk:apps', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   stopAutoClick();
-  if (afkTimer) clearInterval(afkTimer);
+  if (afkTimer) {
+    clearInterval(afkTimer);
+    afkTimer = null;
+  }
+  if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
+    powerSaveBlocker.stop(powerSaveId);
+    powerSaveId = null;
+  }
   if (psWorker) sendPs('EXIT');
 });
 

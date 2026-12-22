@@ -154,7 +154,7 @@ export function AuthGate({
       <div className="card" style={{ width: '100%', maxWidth: 430, display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 8 }}>
           <img
-            src="/logo.png"
+            src="./logo.png"
             alt="Post Chat Click"
             style={{ width: 72, height: 72, borderRadius: 18, objectFit: 'cover', boxShadow: '0 8px 28px rgba(99, 102, 241, 0.45)' }}
           />

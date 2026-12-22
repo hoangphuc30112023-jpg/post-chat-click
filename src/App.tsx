@@ -424,7 +424,7 @@ export default function App() {
           }}
         >
           <img
-            src="/logo.png"
+            src="./logo.png"
             alt="Post Chat Click"
             style={{ width: 112, height: 112, borderRadius: 24, objectFit: 'cover' }}
           />
@@ -436,7 +436,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <img
-            src="/logo.png"
+            src="./logo.png"
             alt="Post Chat Click"
             style={{ width: 36, height: 36, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
           />
@@ -840,7 +840,7 @@ export default function App() {
           <iframe
             width="100%"
             height="190"
-            src={`https://www.youtube.com/embed/${youtubeId}?rel=0&playsinline=1&enablejsapi=1&mute=0&origin=${encodeURIComponent(window.location.origin)}&autoplay=1`}
+            src={`https://www.youtube.com/embed/${youtubeId}?rel=0&playsinline=1&enablejsapi=1&mute=0${window.location.protocol.startsWith('http') ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}&autoplay=1`}
             title="Mini YouTube"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen

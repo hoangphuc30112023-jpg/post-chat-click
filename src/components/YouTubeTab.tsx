@@ -567,7 +567,7 @@ export function YouTubeTab({
                 key={videoId}
                 width="100%"
                 height="100%"
-                src={`https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1&mute=0&origin=${encodeURIComponent(window.location.origin)}${userClicked ? '&autoplay=1' : ''}`}
+                src={`https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1&mute=0${window.location.protocol.startsWith('http') ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}${userClicked ? '&autoplay=1' : ''}`}
                 title="YouTube Player"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen

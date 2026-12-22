@@ -52,7 +52,7 @@ export function stopRingtone() {
 export function showBrowserNotification(title: string, body: string) {
   try {
     if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
-      new Notification(title, { body, icon: '/logo.png' });
+      new Notification(title, { body, icon: './logo.png' });
     }
   } catch {
     // ignore

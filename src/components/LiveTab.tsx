@@ -64,8 +64,10 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
   };
 
   const cleanupLive = () => {
-    if (isHosting) socket.emit('live-stop');
-    if (watchingHostId) socket.emit('live-leave', { hostSocketId: watchingHostId });
+    if (activeHostIdRef.current) {
+      if (activeHostIdRef.current === socket.id) socket.emit('live-stop');
+      else socket.emit('live-leave', { hostSocketId: activeHostIdRef.current });
+    }
 
     Object.values(hostPeersRef.current).forEach((pc) => pc.close());
     hostPeersRef.current = {};
@@ -102,47 +104,55 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
     const onList = (list: LiveStreamInfo[]) => setStreams(list);
     const onViewerJoined = async ({ viewerSocketId }: { viewerSocketId: string }) => {
       if (!localStreamRef.current) return;
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-      localStreamRef.current.getTracks().forEach((t) => pc.addTrack(t, localStreamRef.current!));
-      pc.onicecandidate = (e) => {
-        if (e.candidate) socket.emit('live-signal', { to: viewerSocketId, signal: { type: 'candidate', candidate: e.candidate } });
-      };
-      hostPeersRef.current[viewerSocketId] = pc;
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      socket.emit('live-signal', { to: viewerSocketId, signal: pc.localDescription });
+      try {
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        localStreamRef.current.getTracks().forEach((t) => pc.addTrack(t, localStreamRef.current!));
+        pc.onicecandidate = (e) => {
+          if (e.candidate) socket.emit('live-signal', { to: viewerSocketId, signal: { type: 'candidate', candidate: e.candidate } });
+        };
+        hostPeersRef.current[viewerSocketId] = pc;
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit('live-signal', { to: viewerSocketId, signal: pc.localDescription });
+      } catch {
+        // ignore viewer signaling failure
+      }
     };
 
     const onSignal = async ({ from, signal }: { from: string; signal: any }) => {
-      // Host receiving answer/candidate from viewer
-      if (hostPeersRef.current[from]) {
-        const pc = hostPeersRef.current[from];
-        if (signal.type === 'answer') await pc.setRemoteDescription(new RTCSessionDescription(signal));
-        else if (signal.type === 'candidate' && signal.candidate) await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
-        return;
-      }
+      try {
+        // Host receiving answer/candidate from viewer
+        if (hostPeersRef.current[from]) {
+          const pc = hostPeersRef.current[from];
+          if (signal.type === 'answer') await pc.setRemoteDescription(new RTCSessionDescription(signal));
+          else if (signal.type === 'candidate' && signal.candidate) await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+          return;
+        }
 
-      // Viewer receiving offer/candidate from host
-      let pc = viewerPcRef.current;
-      if (!pc) {
-        pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-        pc.onicecandidate = (e) => {
-          if (e.candidate) socket.emit('live-signal', { to: from, signal: { type: 'candidate', candidate: e.candidate } });
-        };
-        pc.ontrack = (e) => {
-          if (videoRef.current && e.streams[0]) {
-            videoRef.current.srcObject = e.streams[0];
-          }
-        };
-        viewerPcRef.current = pc;
-      }
-      if (signal.type === 'offer') {
-        await pc.setRemoteDescription(new RTCSessionDescription(signal));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('live-signal', { to: from, signal: pc.localDescription });
-      } else if (signal.type === 'candidate' && signal.candidate) {
-        await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        // Viewer receiving offer/candidate from host
+        let pc = viewerPcRef.current;
+        if (!pc) {
+          pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+          pc.onicecandidate = (e) => {
+            if (e.candidate) socket.emit('live-signal', { to: from, signal: { type: 'candidate', candidate: e.candidate } });
+          };
+          pc.ontrack = (e) => {
+            if (videoRef.current && e.streams[0]) {
+              videoRef.current.srcObject = e.streams[0];
+            }
+          };
+          viewerPcRef.current = pc;
+        }
+        if (signal.type === 'offer') {
+          await pc.setRemoteDescription(new RTCSessionDescription(signal));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('live-signal', { to: from, signal: pc.localDescription });
+        } else if (signal.type === 'candidate' && signal.candidate) {
+          await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        }
+      } catch {
+        // ignore stale or out-of-order WebRTC signaling
       }
     };
 
@@ -206,6 +216,7 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
     socket.on('live-gift', onLiveGift);
     socket.on('live-points-updated', onPointsUpdated);
     socket.on('live-gift-error', onGiftError);
+    socket.emit('live-get');
 
     return () => {
       socket.off('live-list', onList);

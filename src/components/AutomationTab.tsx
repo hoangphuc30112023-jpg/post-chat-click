@@ -71,6 +71,14 @@ export function AutomationTab() {
   });
   const [newProfileName, setNewProfileName] = useState('');
   const stopTimerRef = useRef<number | null>(null);
+  const pickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
+      if (pickTimerRef.current) window.clearTimeout(pickTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!window.omniNative) return;
@@ -138,12 +146,18 @@ export function AutomationTab() {
   };
 
   const pickCursorPosition = () => {
-    if (!window.omniNative) return;
+    if (!window.omniNative || pickingPos) return;
     setPickingPos(true);
-    setTimeout(async () => {
-      const pos = await window.omniNative!.getCursorPos();
-      setConfig((prev) => ({ ...prev, useCoords: true, x: pos.x, y: pos.y }));
-      setPickingPos(false);
+    pickTimerRef.current = window.setTimeout(async () => {
+      pickTimerRef.current = null;
+      try {
+        const pos = await window.omniNative!.getCursorPos();
+        setConfig((prev) => ({ ...prev, useCoords: true, x: pos.x, y: pos.y }));
+      } catch {
+        // ignore IPC failure
+      } finally {
+        setPickingPos(false);
+      }
     }, 3000);
   };
 

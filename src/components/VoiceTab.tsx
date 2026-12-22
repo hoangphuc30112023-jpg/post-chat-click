@@ -37,6 +37,7 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
   const peersRef = useRef<Record<string, RTCPeerConnection>>({});
   const activeRoomRef = useRef<string | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
 
   useEffect(() => {
     navigator.mediaDevices
@@ -47,7 +48,9 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
 
   const startMicMeter = (stream: MediaStream) => {
     try {
+      audioCtxRef.current?.close().catch(() => {});
       const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
@@ -100,7 +103,12 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
   };
 
   const leaveVoice = () => {
-    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    if (animFrameRef.current) {
+      cancelAnimationFrame(animFrameRef.current);
+      animFrameRef.current = null;
+    }
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
     setMicLevel(0);
     if (activeRoomRef.current) socket.emit('voice-leave', { roomId: activeRoomRef.current });
     Object.values(peersRef.current).forEach((pc) => pc.close());
@@ -209,17 +217,21 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
       });
     };
     const onSignal = async ({ from, signal }: { from: string; signal: any }) => {
-      let pc = peersRef.current[from];
-      if (!pc) pc = createPeerConnection(from, false);
-      if (signal.type === 'offer') {
-        await pc.setRemoteDescription(new RTCSessionDescription(signal));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('voice-signal', { to: from, signal: pc.localDescription });
-      } else if (signal.type === 'answer') {
-        await pc.setRemoteDescription(new RTCSessionDescription(signal));
-      } else if (signal.type === 'candidate' && signal.candidate) {
-        await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+      try {
+        let pc = peersRef.current[from];
+        if (!pc) pc = createPeerConnection(from, false);
+        if (signal.type === 'offer') {
+          await pc.setRemoteDescription(new RTCSessionDescription(signal));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('voice-signal', { to: from, signal: pc.localDescription });
+        } else if (signal.type === 'answer') {
+          await pc.setRemoteDescription(new RTCSessionDescription(signal));
+        } else if (signal.type === 'candidate' && signal.candidate) {
+          await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        }
+      } catch {
+        // ignore stale or out-of-order WebRTC signaling
       }
     };
     const onIncomingCall = (data: { fromSocketId: string; fromUsername: string; roomId: string; mode: 'audio' | 'video' }) => {
@@ -238,6 +250,7 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
     socket.on('voice-signal', onSignal);
     socket.on('incoming-call', onIncomingCall);
     socket.on('call-answered', onCallAnswered);
+    socket.emit('voice-get');
 
     return () => {
       socket.off('voice-rooms-state', onRoomsState);
@@ -247,6 +260,7 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
       socket.off('voice-signal', onSignal);
       socket.off('incoming-call', onIncomingCall);
       socket.off('call-answered', onCallAnswered);
+      stopRingtone();
       leaveVoice();
     };
   }, [socket]);
