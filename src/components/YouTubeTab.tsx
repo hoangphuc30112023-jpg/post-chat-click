@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Flame, Heart, ListMusic, MessageCircle, PictureInPicture2, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Youtube } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Flame, Heart, ListMusic, MessageCircle, PictureInPicture2, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, YouTubeSearchItem } from '../types';
 
@@ -44,6 +44,18 @@ export function YouTubeTab({
   const [ytMessages, setYtMessages] = useState<ChatMessage[]>([]);
   const [ytInput, setYtInput] = useState('');
   const [floatingReacts, setFloatingReacts] = useState<{ id: string; type: string; left: number }[]>([]);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const unMuteYouTube = () => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    const cmds = [
+      { event: 'command', func: 'unMute', args: [] },
+      { event: 'command', func: 'setVolume', args: [100] },
+      { event: 'command', func: 'playVideo', args: [] },
+    ];
+    cmds.forEach((c) => win.postMessage(JSON.stringify(c), '*'));
+  };
 
   const fetchVideos = async (q: string) => {
     setLoading(true);
@@ -170,13 +182,17 @@ export function YouTubeTab({
           <div className="card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <div style={{ aspectRatio: '16 / 9', width: '100%', position: 'relative' }}>
               <iframe
+                ref={iframeRef}
                 key={videoId}
                 width="100%"
                 height="100%"
-                src={`https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1${userClicked ? '&autoplay=1' : ''}`}
+                src={`https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1&mute=0&origin=${encodeURIComponent(window.location.origin)}${userClicked ? '&autoplay=1' : ''}`}
                 title="YouTube Player"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
+                onLoad={() => {
+                  if (userClicked) unMuteYouTube();
+                }}
                 style={{ border: 'none' }}
               />
               {floatingReacts.map((r) => (
@@ -195,6 +211,9 @@ export function YouTubeTab({
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={unMuteYouTube} title="Bật âm thanh YouTube">
+                  <Volume2 size={14} /> Bật tiếng
+                </button>
                 <button className="ghost-btn" onClick={() => socket.emit('youtube-react', { type: 'heart', sender: username })} title="Thả tim bay">
                   <Heart size={16} color="#ef4444" />
                 </button>
