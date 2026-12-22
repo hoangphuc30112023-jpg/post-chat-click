@@ -8,9 +8,12 @@ import {
   Newspaper,
   PhoneCall,
   Radio,
+  RefreshCw,
   Search,
   Trophy,
   User,
+  Wifi,
+  WifiOff,
   X,
   Youtube,
 } from 'lucide-react';
@@ -92,6 +95,8 @@ export default function App() {
   const [miniPlayer, setMiniPlayer] = useState(false);
 
   const [connected, setConnected] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [pingMs, setPingMs] = useState<number | null>(null);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [unreadChat, setUnreadChat] = useState(0);
   const [unreadFeed, setUnreadFeed] = useState(0);
@@ -224,6 +229,34 @@ export default function App() {
       socket.close();
     };
   }, [socket]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (!socket.connected) socket.connect();
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    const measurePing = async () => {
+      if (!navigator.onLine) return;
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`${apiSettings.serverUrl}/api/rooms`, { cache: 'no-store' });
+        if (res.ok) setPingMs(Math.round(performance.now() - t0));
+      } catch {
+        setPingMs(null);
+      }
+    };
+    measurePing();
+    const pingTimer = window.setInterval(measurePing, 25000);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.clearInterval(pingTimer);
+    };
+  }, [apiSettings.serverUrl, socket]);
 
   useEffect(() => {
     const onConnect = () => {
@@ -639,6 +672,11 @@ export default function App() {
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 6 }} className="desktop-only">
               <span style={{ width: 7, height: 7, borderRadius: '50%', background: connected ? '#22c55e' : '#ef4444' }} />
               {onlineUsers.length} {TRANSLATIONS[lang].common.online}
+              {pingMs !== null && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: pingMs < 200 ? '#4ade80' : '#fbbf24', marginLeft: 4 }}>
+                  <Wifi size={12} /> {pingMs}ms
+                </span>
+              )}
             </span>
             <button className="btn btn-secondary mobile-only" style={{ padding: '5px 8px' }} onClick={() => setActiveTab('account')}>
               <User size={14} />
@@ -847,6 +885,39 @@ export default function App() {
         onClose={() => setProfileTarget(null)}
         onOpenChat={() => setActiveTab('chat')}
       />
+
+      {!isOnline && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(9, 11, 18, 0.88)',
+            backdropFilter: 'blur(8px)',
+            zIndex: 200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+        >
+          <div className="card" style={{ maxWidth: 380, width: '100%', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: 24, background: 'var(--bg-card-solid)' }}>
+            <WifiOff size={40} color="#ef4444" />
+            <div style={{ fontWeight: 700, fontSize: 17 }}>Không có kết nối Internet</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Post Chat Click cần kết nối mạng (Wi-Fi hoặc 4G/5G) để nhắn tin, đăng bài, xem YouTube và Live Stream.
+            </div>
+            <button
+              className="btn"
+              onClick={() => {
+                setIsOnline(navigator.onLine);
+                if (navigator.onLine && !socket.connected) socket.connect();
+              }}
+            >
+              <RefreshCw size={14} /> Thử kết nối lại
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
