@@ -377,6 +377,13 @@ body {
   gap: 16px;
 }
 
+.live-stage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
 .chat-layout {
   display: grid;
   grid-template-columns: 245px 1fr;
@@ -468,6 +475,10 @@ body {
     grid-template-columns: 1fr;
     height: auto;
     min-height: calc(100vh - 140px);
+  }
+
+  .live-stage-grid {
+    grid-template-columns: 1fr;
   }
 
   .mobile-nav {

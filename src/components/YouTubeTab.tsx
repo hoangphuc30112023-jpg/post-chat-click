@@ -178,7 +178,7 @@ export function YouTubeTab({
 
       {/* Player + Watch Party Side Panel */}
       {!miniPlayer && (
-        <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(260px, 1fr)', alignItems: 'stretch' }}>
+        <div className="live-stage-grid">
           <div className="card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <div style={{ aspectRatio: '16 / 9', width: '100%', position: 'relative' }}>
               <iframe

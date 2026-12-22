@@ -330,11 +330,11 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
 
       {/* Active Live Stage (Host or Viewer) */}
       {(isHosting || watchingHostId) && (
-        <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(260px, 1fr)' }}>
+        <div className="live-stage-grid">
           <div className="card" style={{ padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <div style={{ position: 'relative', background: '#000', aspectRatio: '16 / 9' }}>
               <video ref={videoRef} autoPlay playsInline muted={isHosting} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-              <div style={{ position: 'absolute', top: 10, left: 10, display: 'flex', gap: 8 }}>
+              <div style={{ position: 'absolute', top: 10, left: 10, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <span className="badge" style={{ background: '#dc2626', color: '#fff' }}>LIVE</span>
                 <span className="badge" style={{ background: 'rgba(0,0,0,0.65)', color: '#fff' }}>
                   <Eye size={12} /> {currentStreamInfo?.viewerCount || 0} đang xem
@@ -345,6 +345,13 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
                   </span>
                 )}
               </div>
+              <button
+                className="btn btn-danger"
+                onClick={cleanupLive}
+                style={{ position: 'absolute', top: 10, right: 10, padding: '5px 10px', fontSize: 12, zIndex: 10 }}
+              >
+                <Square size={12} /> {isHosting ? 'Kết thúc' : 'Rời'}
+              </button>
               {giftBanner && (
                 <div
                   style={{
@@ -383,7 +390,7 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
                     Streamer: {currentStreamInfo?.hostName || username} · Xu của bạn: {userPoints} xu
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <button className="ghost-btn" onClick={() => sendLiveReact('heart')}><Heart size={16} color="#ef4444" /></button>
                   <button className="ghost-btn" onClick={() => sendLiveReact('fire')}><Flame size={16} color="#f97316" /></button>
                   <button className="ghost-btn" onClick={() => sendLiveReact('star')}><Sparkles size={16} color="#eab308" /></button>
