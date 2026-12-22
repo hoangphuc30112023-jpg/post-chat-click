@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Flame, Heart, ListMusic, MessageCircle, Music, PictureInPicture2, Play, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
+import { Film, Flame, Heart, ListMusic, MessageCircle, Music, PictureInPicture2, Play, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, YouTubeSearchItem } from '../types';
 import { playNotificationChime } from '../utils/sound';
@@ -45,8 +45,17 @@ export function YouTubeTab({
   const [ytMessages, setYtMessages] = useState<ChatMessage[]>([]);
   const [ytInput, setYtInput] = useState('');
   const [floatingReacts, setFloatingReacts] = useState<{ id: string; type: string; left: number }[]>([]);
-  const [mediaMode, setMediaMode] = useState<'youtube' | 'music'>('youtube');
+  const [mediaMode, setMediaMode] = useState<'youtube' | 'music' | 'video'>('youtube');
   const [musicState, setMusicState] = useState<{ current: any; queue: any[]; playing: boolean }>({ current: null, queue: [], playing: false });
+  const [videoRoom, setVideoRoom] = useState<{ url: string; title: string; playing: boolean; currentTime: number; updatedBy?: string }>({
+    url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+    title: 'Big Buck Bunny (Demo MP4)',
+    playing: false,
+    currentTime: 0,
+  });
+  const [videoUrlInput, setVideoUrlInput] = useState('');
+  const [videoTitleInput, setVideoTitleInput] = useState('');
+  const videoTogetherRef = useRef<HTMLVideoElement>(null);
   const [trackTitle, setTrackTitle] = useState('');
   const [trackUrl, setTrackUrl] = useState('');
   const musicAudioRef = useRef<HTMLAudioElement>(null);
@@ -186,6 +195,21 @@ export function YouTubeTab({
     socket.on('music-state', onMusicState);
     socket.on('music-react', onReact);
     socket.emit('music-get');
+    const onVideoState = (st: any) => {
+      if (!st) return;
+      setVideoRoom(st);
+      if (videoTogetherRef.current && typeof st.currentTime === 'number') {
+        const elapsed = st.playing && st.updatedAt ? (Date.now() - st.updatedAt) / 1000 : 0;
+        const targetTime = st.currentTime + Math.max(0, elapsed);
+        if (Math.abs(videoTogetherRef.current.currentTime - targetTime) > 2.5) {
+          videoTogetherRef.current.currentTime = targetTime;
+        }
+        if (st.playing) videoTogetherRef.current.play().catch(() => {});
+        else videoTogetherRef.current.pause();
+      }
+    };
+    socket.on('video-state', onVideoState);
+    socket.emit('video-get');
     return () => {
       socket.off('room-history', onHistory);
       socket.off('new-message', onNewMsg);
@@ -193,6 +217,7 @@ export function YouTubeTab({
       socket.off('youtube-react', onReact);
       socket.off('music-state', onMusicState);
       socket.off('music-react', onReact);
+      socket.off('video-state', onVideoState);
     };
   }, [socket, onChangeVideoId]);
 
@@ -227,9 +252,115 @@ export function YouTubeTab({
         <button className={`btn ${mediaMode === 'music' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('music')}>
           <Music size={15} /> Phòng Nghe Nhạc Chung
         </button>
+        <button className={`btn ${mediaMode === 'video' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('video')}>
+          <Film size={15} /> Xem Phim MP4 Chung
+        </button>
       </div>
 
-      {mediaMode === 'music' ? (
+      {mediaMode === 'video' ? (
+        <div className="live-stage-grid">
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Film size={18} color="#38bdf8" /> {videoRoom.title}
+            </div>
+            <video
+              ref={videoTogetherRef}
+              key={videoRoom.url}
+              src={videoRoom.url}
+              controls
+              playsInline
+              style={{ width: '100%', borderRadius: 12, background: '#000', maxHeight: 420 }}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                className="btn"
+                onClick={() =>
+                  socket.emit('video-sync', {
+                    url: videoRoom.url,
+                    title: videoRoom.title,
+                    playing: true,
+                    currentTime: videoTogetherRef.current?.currentTime || 0,
+                    updatedBy: username,
+                  })
+                }
+              >
+                <Play size={14} /> Đồng bộ phát cả phòng
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() =>
+                  socket.emit('video-sync', {
+                    playing: false,
+                    currentTime: videoTogetherRef.current?.currentTime || 0,
+                    updatedBy: username,
+                  })
+                }
+              >
+                Tạm dừng chung
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 140 }}
+                placeholder="Tên phim / video..."
+                value={videoTitleInput}
+                onChange={(e) => setVideoTitleInput(e.target.value)}
+              />
+              <input
+                className="input"
+                style={{ flex: 2, minWidth: 200 }}
+                placeholder="Dán link .mp4 trực tiếp..."
+                value={videoUrlInput}
+                onChange={(e) => setVideoUrlInput(e.target.value)}
+              />
+              <button
+                className="btn"
+                onClick={() => {
+                  if (!videoUrlInput.trim()) return;
+                  socket.emit('video-sync', {
+                    url: videoUrlInput.trim(),
+                    title: videoTitleInput.trim() || 'Video MP4 Chung',
+                    playing: true,
+                    currentTime: 0,
+                    updatedBy: username,
+                  });
+                  setVideoUrlInput('');
+                  setVideoTitleInput('');
+                }}
+              >
+                Phát ngay
+              </button>
+            </div>
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+              Chat Xem Phim Chung
+            </div>
+            <div style={{ flex: 1, minHeight: 160, maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {ytMessages.slice(-25).map((m) => (
+                <div key={m.id} style={{ fontSize: 12.5, background: 'var(--bg-input)', padding: '6px 9px', borderRadius: 8 }}>
+                  <strong>{m.sender}: </strong>{m.text}
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input"
+                style={{ padding: '7px 10px', fontSize: 12.5 }}
+                placeholder="Bình luận phim..."
+                value={ytInput}
+                onChange={(e) => setYtInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && sendYtChat()}
+              />
+              <button className="btn" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
+                <Send size={13} />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : mediaMode === 'music' ? (
         <div className="live-stage-grid">
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, position: 'relative', overflow: 'hidden' }}>
             {floatingReacts.map((r) => (

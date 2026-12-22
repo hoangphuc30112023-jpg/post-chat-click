@@ -62,6 +62,7 @@ const defaultData = {
   cosmetics: {},
   quests: {},
   notes: {},
+  mascots: {},
   stories: [],
   posts: [
     {
@@ -125,6 +126,7 @@ function loadData() {
         cosmetics: parsed.cosmetics || {},
         quests: parsed.quests || {},
         notes: parsed.notes || {},
+        mascots: parsed.mascots || {},
         stories: parsed.stories || [],
         posts: parsed.posts || defaultData.posts,
         messages: parsed.messages || defaultData.messages,
@@ -745,6 +747,24 @@ app.post('/api/posts/:id/report', (req, res) => {
 });
 
 // Admin Panel APIs (Admin only)
+// Unified Report API (User / Message / Live / Post)
+app.post('/api/reports', (req, res) => {
+  const { targetType = 'user', targetId = '', targetName = '', content = '', reporter = 'Ẩn danh', reason = 'Nội dung không phù hợp' } = req.body || {};
+  if (!store.reports) store.reports = [];
+  store.reports.push({
+    id: `rep-${Date.now()}`,
+    targetType,
+    postId: targetId || targetName,
+    postAuthor: targetName || 'Người dùng',
+    postContent: content || `[${targetType}] ${targetName}`,
+    reporter: reporter || 'Ẩn danh',
+    reason,
+    createdAt: new Date().toISOString(),
+  });
+  saveData(store);
+  res.json({ ok: true, message: 'Đã gửi báo cáo tới quản trị viên!' });
+});
+
 app.get('/api/admin/reports', (req, res) => {
   const user = getAuthUser(req);
   if (!isAdminUser(user)) return res.status(403).json({ error: 'Chỉ Admin mới có quyền truy cập.' });
@@ -752,8 +772,8 @@ app.get('/api/admin/reports', (req, res) => {
     const post = store.posts.find((p) => p.id === r.postId);
     return {
       ...r,
-      postAuthor: post?.author || '(Đã xóa)',
-      postContent: post?.content || '(Bài viết không còn tồn tại)',
+      postAuthor: r.postAuthor || post?.author || '(Đã xóa)',
+      postContent: r.postContent || post?.content || '(Bài viết không còn tồn tại)',
     };
   });
   res.json({
@@ -945,7 +965,30 @@ app.get('/api/users/profile', (req, res) => {
     badge: computeBadge(g.points || 0),
     followers,
     cosmetics: cos,
+    mascot: (store.mascots && store.mascots[target]) || null,
   });
+});
+
+app.get('/api/mascots', (_req, res) => {
+  res.json(store.mascots || {});
+});
+
+app.post('/api/mascots', (req, res) => {
+  const username = (req.body?.username || '').toString().trim();
+  const pet = (req.body?.pet || 'cat').toString().trim();
+  const mood = (req.body?.mood || 'happy').toString().trim();
+  if (!username) return res.status(400).json({ error: 'Thiếu username.' });
+  if (!store.mascots) store.mascots = {};
+  store.mascots[username] = { pet, mood };
+  for (const [sid, u] of onlineUsers.entries()) {
+    if (u.username === username) {
+      onlineUsers.set(sid, { ...u, mascot: { pet, mood } });
+    }
+  }
+  saveData(store);
+  io.emit('mascots-updated', store.mascots);
+  broadcastOnlineUsers();
+  res.json(store.mascots[username]);
 });
 
 app.post('/api/shop/buy', (req, res) => {
@@ -1333,6 +1376,60 @@ app.delete('/api/stories/:id', (req, res) => {
   saveData(store);
   io.emit('stories-updated');
   res.json({ ok: true });
+});
+
+app.post('/api/stories/:id/like', (req, res) => {
+  const username = (req.body?.username || 'Khách').toString().trim();
+  const st = (store.stories || []).find((s) => s.id === req.params.id);
+  if (!st) return res.status(404).json({ error: 'Story không còn tồn tại.' });
+  if (!Array.isArray(st.likedBy)) st.likedBy = [];
+  if (st.likedBy.includes(username)) {
+    st.likedBy = st.likedBy.filter((u) => u !== username);
+  } else {
+    st.likedBy.push(username);
+    if (st.author && st.author !== username) {
+      emitAppNotification(st.author, {
+        type: 'like',
+        title: 'Thả tim Tin 24h',
+        message: `${username} đã thả tim vào Tin 24h của bạn.`,
+        tab: 'feed',
+      });
+    }
+  }
+  st.likes = st.likedBy.length;
+  saveData(store);
+  io.emit('stories-updated');
+  res.json(st);
+});
+
+app.post('/api/stories/:id/reply', (req, res) => {
+  const sender = (req.body?.sender || 'Khách').toString().trim();
+  const text = (req.body?.text || '').toString().trim();
+  const st = (store.stories || []).find((s) => s.id === req.params.id);
+  if (!st) return res.status(404).json({ error: 'Story không còn tồn tại.' });
+  if (!text) return res.status(400).json({ error: 'Nội dung trả lời không được trống.' });
+  const dmRoom = 'dm:' + [sender, st.author].sort().join(':');
+  if (!store.messages[dmRoom]) store.messages[dmRoom] = [];
+  const msg = {
+    id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    room: dmRoom,
+    sender,
+    text,
+    replyTo: { id: st.id, sender: st.author, text: `Tin 24h: ${st.text || '[Hình ảnh]'}` },
+    createdAt: new Date().toISOString(),
+  };
+  store.messages[dmRoom].push(msg);
+  saveData(store);
+  io.to(`chat:${dmRoom}`).emit('new-message', msg);
+  if (st.author && st.author !== sender) {
+    emitAppNotification(st.author, {
+      type: 'chat',
+      title: 'Trả lời Tin 24h',
+      message: `${sender} trả lời tin 24h: "${text.slice(0, 40)}"`,
+      tab: 'chat',
+    });
+  }
+  res.json({ ok: true, msg });
 });
 
 app.post('/api/posts/:id/comment', (req, res) => {
@@ -1735,6 +1832,14 @@ const musicState = {
   currentTime: 0,
   updatedAt: Date.now(),
 };
+const videoTogetherState = {
+  url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
+  title: 'Big Buck Bunny (Demo MP4)',
+  playing: false,
+  currentTime: 0,
+  updatedAt: Date.now(),
+  updatedBy: 'Hệ thống',
+};
 
 function broadcastLiveStreams() {
   const list = Array.from(liveStreams.values()).map((s) => ({
@@ -1762,11 +1867,13 @@ function broadcastVoiceRooms() {
 
 io.on('connection', (socket) => {
   socket.on('register-user', ({ username, avatar, status, linkedAccounts }) => {
+    const cleanName = username || `User-${socket.id.slice(0, 4)}`;
     onlineUsers.set(socket.id, {
       socketId: socket.id,
-      username: username || `User-${socket.id.slice(0, 4)}`,
+      username: cleanName,
       avatar: avatar || '',
       status: status || '',
+      mascot: (store.mascots && store.mascots[cleanName]) || null,
       linkedAccounts: linkedAccounts || {},
     });
     broadcastOnlineUsers();
@@ -2072,6 +2179,23 @@ io.on('connection', (socket) => {
 
   socket.on('music-react', ({ type, sender }) => {
     io.emit('music-react', { id: `mr-${Date.now()}-${Math.random()}`, type, sender });
+  });
+
+  // Watch Together MP4 Sync
+  socket.on('video-get', () => {
+    socket.emit('video-state', videoTogetherState);
+  });
+
+  socket.on('video-sync', ({ url, title, playing, currentTime, updatedBy }) => {
+    if (url && String(url).trim()) videoTogetherState.url = String(url).trim();
+    if (title && String(title).trim()) videoTogetherState.title = String(title).trim();
+    if (typeof playing === 'boolean') videoTogetherState.playing = playing;
+    if (typeof currentTime === 'number' && !Number.isNaN(currentTime)) {
+      videoTogetherState.currentTime = Math.max(0, currentTime);
+    }
+    videoTogetherState.updatedAt = Date.now();
+    if (updatedBy) videoTogetherState.updatedBy = String(updatedBy);
+    io.emit('video-state', videoTogetherState);
   });
 
   // Live Stream (1-to-many WebRTC + live chat + floating hearts + gifting + PIN)

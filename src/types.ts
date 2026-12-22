@@ -74,6 +74,13 @@ export interface Story {
   bgColor?: string;
   createdAt: string;
   expiresAt: string;
+  likes?: number;
+  likedBy?: string[];
+}
+
+export interface MascotState {
+  pet: 'cat' | 'fox' | 'dragon' | 'bunny';
+  mood: 'happy' | 'hyped' | 'chill' | 'sleepy' | 'spicy';
 }
 
 export interface OnlineUser {
@@ -81,6 +88,7 @@ export interface OnlineUser {
   username: string;
   avatar: string;
   status?: string;
+  mascot?: MascotState;
   linkedAccounts?: LinkedAccounts;
 }
 

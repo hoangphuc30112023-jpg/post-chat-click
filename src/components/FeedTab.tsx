@@ -140,6 +140,8 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [storyMedia, setStoryMedia] = useState('');
   const [storyBg, setStoryBg] = useState('#1d4ed8');
   const [viewingStory, setViewingStory] = useState<Story | null>(null);
+  const [storyReply, setStoryReply] = useState('');
+  const [storyNotice, setStoryNotice] = useState('');
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -566,6 +568,69 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             >
               {viewingStory.mediaUrl && <img src={viewingStory.mediaUrl} alt="story" style={{ maxWidth: '100%', maxHeight: 340, borderRadius: 10 }} />}
               {viewingStory.text && <div style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>{viewingStory.text}</div>}
+            </div>
+            <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px solid var(--border)' }}>
+              {storyNotice && <div className="badge badge-green" style={{ fontSize: 11.5 }}>{storyNotice}</div>}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button
+                  className={`btn ${(viewingStory.likedBy || []).includes(username) ? 'btn-danger' : 'btn-secondary'}`}
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  onClick={async () => {
+                    const res = await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}/like`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ username }),
+                    });
+                    if (res.ok) {
+                      const updated: Story = await res.json();
+                      setViewingStory(updated);
+                      loadStories();
+                    }
+                  }}
+                >
+                  <Heart size={14} /> {viewingStory.likes || 0}
+                </button>
+                <input
+                  className="input"
+                  style={{ flex: 1, padding: '6px 10px', fontSize: 12.5 }}
+                  placeholder={`Trả lời tin của ${viewingStory.author}...`}
+                  value={storyReply}
+                  onChange={(e) => setStoryReply(e.target.value)}
+                  onKeyDown={async (e) => {
+                    if (e.key === 'Enter' && storyReply.trim()) {
+                      const res = await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}/reply`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ sender: username, text: storyReply }),
+                      });
+                      if (res.ok) {
+                        setStoryReply('');
+                        setStoryNotice(`Đã gửi trả lời tới ${viewingStory.author}!`);
+                        setTimeout(() => setStoryNotice(''), 2500);
+                      }
+                    }
+                  }}
+                />
+                <button
+                  className="btn"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  onClick={async () => {
+                    if (!storyReply.trim()) return;
+                    const res = await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}/reply`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ sender: username, text: storyReply }),
+                    });
+                    if (res.ok) {
+                      setStoryReply('');
+                      setStoryNotice(`Đã gửi trả lời tới ${viewingStory.author}!`);
+                      setTimeout(() => setStoryNotice(''), 2500);
+                    }
+                  }}
+                >
+                  Gửi
+                </button>
+              </div>
             </div>
           </div>
         </div>

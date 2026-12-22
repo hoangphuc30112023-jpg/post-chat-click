@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crown, Eye, Flame, Flower2, Gift, Heart, Lock, MonitorUp, Radio, Rocket, Send, Sparkles, Square, Video } from 'lucide-react';
+import { Crown, Eye, Flag, Flame, Flower2, Gift, Heart, Lock, MonitorUp, Radio, Rocket, Send, Sparkles, Square, Video } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { AvatarView } from './AvatarView';
 
@@ -394,6 +394,32 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
                   <button className="ghost-btn" onClick={() => sendLiveReact('heart')}><Heart size={16} color="#ef4444" /></button>
                   <button className="ghost-btn" onClick={() => sendLiveReact('fire')}><Flame size={16} color="#f97316" /></button>
                   <button className="ghost-btn" onClick={() => sendLiveReact('star')}><Sparkles size={16} color="#eab308" /></button>
+                  {!isHosting && (
+                    <button
+                      className="ghost-btn"
+                      title="Báo cáo phòng Live"
+                      onClick={async () => {
+                        const reason = window.prompt('Lý do báo cáo phòng Live này:', 'Nội dung vi phạm');
+                        if (!reason) return;
+                        const base = serverUrl.replace(/\/$/, '');
+                        const res = await fetch(`${base}/api/reports`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            targetType: 'live',
+                            targetId: currentHostId || '',
+                            targetName: currentStreamInfo?.hostName || 'Streamer',
+                            content: currentStreamInfo?.title || 'Phòng Live',
+                            reporter: username,
+                            reason,
+                          }),
+                        });
+                        if (res.ok) setErrorMsg('Đã gửi báo cáo phòng Live tới quản trị viên!');
+                      }}
+                    >
+                      <Flag size={15} color="#ef4444" />
+                    </button>
+                  )}
                   <button className="btn btn-danger" onClick={cleanupLive}>
                     <Square size={14} /> {isHosting ? 'Kết thúc Live' : 'Rời phòng Live'}
                   </button>

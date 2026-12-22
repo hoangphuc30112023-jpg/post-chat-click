@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Award, Coins, Flame, MessageCircle, QrCode, UserPlus, Users, X } from 'lucide-react';
+import { Award, Coins, Flag, Flame, MessageCircle, QrCode, UserPlus, Users, X } from 'lucide-react';
 import { AvatarView } from './AvatarView';
+import { MoodMascot } from './MoodMascot';
 import { QrCodeModal } from './QrCodeModal';
-import type { UserCosmetics } from '../types';
+import type { MascotState, UserCosmetics } from '../types';
 
 interface PublicProfile {
   username: string;
@@ -15,6 +16,7 @@ interface PublicProfile {
   badge: string;
   followers: number;
   cosmetics: UserCosmetics;
+  mascot?: MascotState | null;
 }
 
 interface Props {
@@ -122,6 +124,7 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: 16.5, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span>{profile.username}</span>
+                  {profile.mascot && <MoodMascot mascot={profile.mascot} size={24} showLabel />}
                   {profile.cosmetics?.activeBadge && BADGE_LABELS[profile.cosmetics.activeBadge] && (
                     <span className="badge" style={{ background: '#7c3aed', color: '#fff', fontSize: 10 }}>
                       <Award size={10} /> {BADGE_LABELS[profile.cosmetics.activeBadge]}
@@ -183,6 +186,27 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
                   }}
                 >
                   <MessageCircle size={14} /> Nhắn tin
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    const reason = window.prompt(`Lý do báo cáo ${profile.username}:`, 'Hành vi không phù hợp');
+                    if (!reason) return;
+                    const res = await fetch(`${serverUrl}/api/reports`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        targetType: 'user',
+                        targetName: profile.username,
+                        reporter: currentUser,
+                        reason,
+                      }),
+                    });
+                    if (res.ok) setNotice('Đã gửi báo cáo tới quản trị viên!');
+                  }}
+                  title="Báo cáo người dùng"
+                >
+                  <Flag size={14} color="#ef4444" />
                 </button>
               </div>
             )}

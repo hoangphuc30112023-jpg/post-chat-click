@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, BarChart3, Check, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import { AtSign, BarChart3, Check, Flag, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
+import { MoodMascot } from './MoodMascot';
 import { getCurrentLocationTag } from '../utils/location';
 
 interface Props {
@@ -543,6 +544,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
               <div key={u.socketId} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button className="nav-btn" style={{ flex: 1, padding: '6px 8px' }} onClick={() => openDm(u.username)}>
                   <AvatarView avatar={u.avatar} name={u.username} size={22} />
+                  {u.mascot && <MoodMascot mascot={u.mascot} size={18} />}
                   <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
                     <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.username}</div>
                     {(notesMap[u.username]?.text || u.status) && (
@@ -673,6 +675,30 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                     >
                       <Pin size={11} />
                     </button>
+                    {!isMe && (
+                      <button
+                        onClick={async () => {
+                          const reason = window.prompt(`Báo cáo tin nhắn của ${m.sender}:`, 'Spam / Ngôn từ không phù hợp');
+                          if (!reason) return;
+                          await fetch(`${serverUrl}/api/reports`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              targetType: 'message',
+                              targetId: m.id,
+                              targetName: m.sender,
+                              content: m.text || '[Đính kèm]',
+                              reporter: username,
+                              reason,
+                            }),
+                          });
+                        }}
+                        style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
+                        title="Báo cáo tin nhắn"
+                      >
+                        <Flag size={11} />
+                      </button>
+                    )}
                     {isMe && (
                       <button
                         onClick={() => socket.emit('delete-message', { room: activeRoom, messageId: m.id, username })}

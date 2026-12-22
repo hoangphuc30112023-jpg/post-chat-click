@@ -18,10 +18,11 @@ import {
   Webhook,
 } from 'lucide-react';
 import type { Lang } from '../i18n';
-import type { UserProfile } from '../types';
+import type { MascotState, UserProfile } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView, ANIMATED_AVATAR_PRESETS } from './AvatarView';
 import { GoogleIcon } from './GoogleIcon';
+import { MASCOT_MOODS, MASCOT_PETS, MoodMascot } from './MoodMascot';
 import { QrCodeModal } from './QrCodeModal';
 
 interface Props {
@@ -224,6 +225,7 @@ export function AccountSettingsTab({
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [showQr, setShowQr] = useState(false);
+  const [mascot, setMascot] = useState<MascotState>({ pet: 'cat', mood: 'happy' });
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -533,6 +535,53 @@ export function AccountSettingsTab({
                 <button className="btn btn-secondary" onClick={saveBio}>Lưu Bio</button>
               </div>
             )}
+
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontWeight: 700, fontSize: 13.5 }}>Linh thú biểu thị cảm xúc</span>
+                <MoodMascot mascot={mascot} size={34} showLabel />
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {MASCOT_PETS.map((p) => (
+                  <button
+                    key={p.id}
+                    className={`ghost-btn ${mascot.pet === p.id ? 'active' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 8 }}
+                    onClick={async () => {
+                      const next = { ...mascot, pet: p.id };
+                      setMascot(next);
+                      await fetch(`${draft.serverUrl}/api/mascots`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
+                      });
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {MASCOT_MOODS.map((m) => (
+                  <button
+                    key={m.id}
+                    className={`ghost-btn ${mascot.mood === m.id ? 'active' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 8 }}
+                    onClick={async () => {
+                      const next = { ...mascot, mood: m.id };
+                      setMascot(next);
+                      await fetch(`${draft.serverUrl}/api/mascots`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
+                      });
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {!user ? (
