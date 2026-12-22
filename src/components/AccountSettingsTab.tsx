@@ -226,6 +226,17 @@ export function AccountSettingsTab({
   const [cameraOpen, setCameraOpen] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [mascot, setMascot] = useState<MascotState>({ pet: 'cat', mood: 'happy' });
+
+  useEffect(() => {
+    const activeName = user ? user.username : draft.guestName;
+    if (!activeName) return;
+    fetch(`${draft.serverUrl}/api/mascots`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data[activeName]) setMascot(data[activeName]);
+      })
+      .catch(() => {});
+  }, [user?.username, draft.guestName, draft.serverUrl]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
