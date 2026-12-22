@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Award, Check, Coins, Crown, Flame, Gift, RotateCw, ShoppingBag, Sparkles, Trophy } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { AvatarView } from './AvatarView';
@@ -54,6 +54,13 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
   const [topStreamers, setTopStreamers] = useState<LeaderboardEntry[]>([]);
   const [notice, setNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const spinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
+    };
+  }, []);
 
   const base = serverUrl.replace(/\/$/, '');
 
@@ -166,7 +173,8 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
       const segAngle = 360 / 8;
       const targetAngle = 360 - (data.segmentIndex * segAngle + segAngle / 2);
       setWheelDeg((prev) => prev + 1440 + ((targetAngle - (prev % 360) + 360) % 360));
-      setTimeout(() => {
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = window.setTimeout(() => {
         setSpinning(false);
         setPoints(data.points);
         setFreeSpinAvailable(Boolean(data.freeSpinAvailable));
