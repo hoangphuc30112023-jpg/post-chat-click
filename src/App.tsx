@@ -802,7 +802,7 @@ export default function App() {
           <iframe
             width="100%"
             height="190"
-            src={`https://www.youtube.com/embed/${youtubeId}?rel=0&playsinline=1&enablejsapi=1`}
+            src={`https://www.youtube.com/embed/${youtubeId}?rel=0&playsinline=1&enablejsapi=1&mute=0&origin=${encodeURIComponent(window.location.origin)}&autoplay=1`}
             title="Mini YouTube"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen
