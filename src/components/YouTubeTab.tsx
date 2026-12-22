@@ -45,17 +45,75 @@ export function YouTubeTab({
   const [ytInput, setYtInput] = useState('');
   const [floatingReacts, setFloatingReacts] = useState<{ id: string; type: string; left: number }[]>([]);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const ytPlayerRef = useRef<any>(null);
 
   const unMuteYouTube = () => {
+    try {
+      ytPlayerRef.current?.unMute?.();
+      ytPlayerRef.current?.setVolume?.(100);
+      ytPlayerRef.current?.playVideo?.();
+    } catch {}
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     const cmds = [
+      { event: 'listening', id: 1 },
       { event: 'command', func: 'unMute', args: [] },
       { event: 'command', func: 'setVolume', args: [100] },
       { event: 'command', func: 'playVideo', args: [] },
     ];
     cmds.forEach((c) => win.postMessage(JSON.stringify(c), '*'));
   };
+
+  useEffect(() => {
+    const w = window as any;
+    const bindPlayer = () => {
+      if (!iframeRef.current || !w.YT?.Player) return;
+      try {
+        ytPlayerRef.current?.destroy?.();
+      } catch {}
+      ytPlayerRef.current = new w.YT.Player(iframeRef.current, {
+        events: {
+          onReady: (e: any) => {
+            try {
+              e.target.unMute();
+              e.target.setVolume(100);
+              if (userClicked) e.target.playVideo();
+            } catch {}
+          },
+          onStateChange: (e: any) => {
+            if (e.data === 1) {
+              try {
+                e.target.unMute();
+                e.target.setVolume(100);
+              } catch {}
+            }
+          },
+        },
+      });
+    };
+
+    if (w.YT?.Player) {
+      bindPlayer();
+    } else {
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(tag);
+      }
+      const prevReady = w.onYouTubeIframeAPIReady;
+      w.onYouTubeIframeAPIReady = () => {
+        prevReady?.();
+        bindPlayer();
+      };
+    }
+
+    return () => {
+      try {
+        ytPlayerRef.current?.destroy?.();
+        ytPlayerRef.current = null;
+      } catch {}
+    };
+  }, [videoId, miniPlayer]);
 
   const fetchVideos = async (q: string) => {
     setLoading(true);
