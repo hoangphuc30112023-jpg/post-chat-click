@@ -26,9 +26,13 @@ interface Props {
   apiSettings: ApiSettings;
   lang: Lang;
   theme: 'dark' | 'light';
+  accentColor: string;
+  animatedBg: boolean;
   userStatus: string;
   onChangeLang: (lang: Lang) => void;
   onChangeTheme: (theme: 'dark' | 'light') => void;
+  onChangeAccent: (color: string) => void;
+  onToggleAnimatedBg: (enabled: boolean) => void;
   onChangeStatus: (status: string) => void;
   token: string;
   user: UserProfile | null;
@@ -73,9 +77,13 @@ export function AccountSettingsTab({
   apiSettings,
   lang,
   theme,
+  accentColor,
+  animatedBg,
   userStatus,
   onChangeLang,
   onChangeTheme,
+  onChangeAccent,
+  onToggleAnimatedBg,
   onChangeStatus,
   token,
   user,
@@ -724,6 +732,40 @@ export function AccountSettingsTab({
                 <option value="dark">Tối (Dark Mode)</option>
                 <option value="light">Sáng (Light Mode)</option>
               </select>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-input)', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13 }}>Màu chủ đạo &amp; Nền hạt động</span>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              {[
+                { name: 'Xanh dương', hex: '#2d88ff' },
+                { name: 'Tím Neon', hex: '#8b5cf6' },
+                { name: 'Hồng Cyber', hex: '#ec4899' },
+                { name: 'Ngọc lục bảo', hex: '#10b981' },
+                { name: 'Vàng cam', hex: '#f59e0b' },
+              ].map((c) => (
+                <button
+                  key={c.hex}
+                  title={c.name}
+                  onClick={() => onChangeAccent(c.hex)}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: '50%',
+                    background: c.hex,
+                    border: accentColor === c.hex ? '2.5px solid #fff' : '1.5px solid rgba(255,255,255,0.2)',
+                    cursor: 'pointer',
+                  }}
+                />
+              ))}
+              <button
+                className={`btn ${animatedBg ? 'btn-success' : 'btn-secondary'}`}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                onClick={() => onToggleAnimatedBg(!animatedBg)}
+              >
+                {animatedBg ? 'Nền động: Bật' : 'Nền động: Tắt'}
+              </button>
             </div>
           </div>
 

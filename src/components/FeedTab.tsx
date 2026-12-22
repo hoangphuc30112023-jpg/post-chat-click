@@ -850,7 +850,15 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 onClick={() => setSelectedAuthor(post.author)}
                 title="Bấm để xem tất cả bài của tác giả này"
               >
-                <AvatarView avatar={post.avatar} name={post.author} size={38} />
+                <span
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    window.dispatchEvent(new CustomEvent('omni-open-profile', { detail: post.author }));
+                  }}
+                  title={`Xem hồ sơ ${post.author}`}
+                >
+                  <AvatarView avatar={post.avatar} name={post.author} size={38} />
+                </span>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <span style={{ fontWeight: 700 }}>{post.author}</span>

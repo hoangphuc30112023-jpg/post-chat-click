@@ -865,13 +865,82 @@ function emitAppNotification(targetUser, payload) {
 
 app.get('/api/shop/state', (req, res) => {
   const username = (req.query.username || '').toString().trim();
-  const g = (store.gamification && store.gamification[username]) || { points: 0, streak: 0 };
+  const today = new Date().toISOString().slice(0, 10);
+  const g = (store.gamification && store.gamification[username]) || { points: 0, streak: 0, lastFreeSpin: '' };
   const cosmetics = getUserCosmetics(username);
   res.json({
     items: SHOP_ITEMS,
     points: g.points || 0,
+    freeSpinAvailable: g.lastFreeSpin !== today,
     cosmetics,
     allCosmetics: store.cosmetics || {},
+  });
+});
+
+const WHEEL_SEGMENTS = [0, 10, 5, 25, 0, 50, 15, 100];
+
+app.post('/api/shop/wheel', (req, res) => {
+  const username = (req.body?.username || '').toString().trim();
+  if (!username) return res.status(400).json({ error: 'Thiếu tên người dùng.' });
+  if (!store.gamification) store.gamification = {};
+  const today = new Date().toISOString().slice(0, 10);
+  const g = store.gamification[username] || { points: 0, streak: 0, lastCheckIn: '', lastFreeSpin: '' };
+  const isFree = g.lastFreeSpin !== today;
+  const spinCost = isFree ? 0 : 5;
+  if (!isFree && (g.points || 0) < spinCost) {
+    return res.status(400).json({ error: 'Hết lượt quay miễn phí hôm nay! Cần 5 xu để quay thêm.' });
+  }
+
+  // Weighted random across 8 segments
+  const weights = [20, 22, 22, 15, 10, 6, 4, 1];
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  let r = Math.random() * totalW;
+  let idx = 0;
+  for (let i = 0; i < weights.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      idx = i;
+      break;
+    }
+  }
+
+  const reward = WHEEL_SEGMENTS[idx];
+  g.points = (g.points || 0) - spinCost + reward;
+  if (isFree) g.lastFreeSpin = today;
+  store.gamification[username] = g;
+  saveData(store);
+  res.json({
+    ok: true,
+    segmentIndex: idx,
+    reward,
+    usedFree: isFree,
+    points: g.points,
+    freeSpinAvailable: false,
+  });
+});
+
+app.get('/api/users/profile', (req, res) => {
+  const target = (req.query.username || '').toString().trim();
+  if (!target) return res.status(400).json({ error: 'Thiếu username.' });
+  const userObj = store.users.find((u) => u.username === target);
+  const onlineObj = Array.from(onlineUsers.values()).find((u) => u.username === target);
+  const g = (store.gamification && store.gamification[target]) || { points: 0, streak: 0 };
+  const cos = getUserCosmetics(target);
+  let followers = 0;
+  for (const list of Object.values(store.follows || {})) {
+    if (Array.isArray(list) && list.includes(target)) followers++;
+  }
+  res.json({
+    username: target,
+    avatar: userObj?.avatar || onlineObj?.avatar || '',
+    bio: userObj?.bio || '',
+    online: Boolean(onlineObj),
+    status: onlineObj?.status || '',
+    points: g.points || 0,
+    streak: g.streak || 0,
+    badge: computeBadge(g.points || 0),
+    followers,
+    cosmetics: cos,
   });
 });
 

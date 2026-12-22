@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, Check, Coins, Crown, Flame, Gift, ShoppingBag, Sparkles, Trophy } from 'lucide-react';
+import { Award, Check, Coins, Crown, Flame, Gift, RotateCw, ShoppingBag, Sparkles, Trophy } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { AvatarView } from './AvatarView';
 import type { UserCosmetics } from '../types';
@@ -39,10 +39,16 @@ const BADGE_LABELS: Record<string, string> = {
   'badge-legend': 'Huyền Thoại',
 };
 
+const WHEEL_LABELS = ['0 xu', '+10 xu', '+5 xu', '+25 xu', '0 xu', '+50 xu', '+15 xu', '+100 xu'];
+const WHEEL_COLORS = ['#334155', '#6366f1', '#0ea5e9', '#a855f7', '#475569', '#ec4899', '#10b981', '#eab308'];
+
 export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosmeticsChanged }: Props) {
-  const [subTab, setSubTab] = useState<'shop' | 'leaderboard'>('shop');
+  const [subTab, setSubTab] = useState<'shop' | 'wheel' | 'leaderboard'>('shop');
   const [items, setItems] = useState<ShopItem[]>([]);
   const [points, setPoints] = useState(0);
+  const [freeSpinAvailable, setFreeSpinAvailable] = useState(false);
+  const [spinning, setSpinning] = useState(false);
+  const [wheelDeg, setWheelDeg] = useState(0);
   const [cosmetics, setCosmetics] = useState<UserCosmetics>({ owned: [], activeFrame: '', activeBadge: '' });
   const [topPoints, setTopPoints] = useState<LeaderboardEntry[]>([]);
   const [topStreamers, setTopStreamers] = useState<LeaderboardEntry[]>([]);
@@ -58,6 +64,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
       const data = await res.json();
       setItems(data.items || []);
       setPoints(data.points || 0);
+      setFreeSpinAvailable(Boolean(data.freeSpinAvailable));
       if (data.cosmetics) {
         setCosmetics(data.cosmetics);
         onCosmeticsChanged?.(data.cosmetics);
@@ -140,6 +147,45 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     }
   };
 
+  const spinWheel = async () => {
+    if (spinning) return;
+    setErrorMsg('');
+    setNotice('');
+    try {
+      const res = await fetch(`${base}/api/shop/wheel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể quay thưởng.');
+        return;
+      }
+      setSpinning(true);
+      const segAngle = 360 / 8;
+      const targetAngle = 360 - (data.segmentIndex * segAngle + segAngle / 2);
+      setWheelDeg((prev) => prev + 1440 + ((targetAngle - (prev % 360) + 360) % 360));
+      setTimeout(() => {
+        setSpinning(false);
+        setPoints(data.points);
+        setFreeSpinAvailable(Boolean(data.freeSpinAvailable));
+        setNotice(
+          data.reward > 0
+            ? `Chúc mừng! Bạn trúng +${data.reward} xu từ Vòng Quay May Mắn!`
+            : 'Chúc bạn may mắn lần sau (0 xu)!'
+        );
+        loadLeaderboard();
+      }, 3300);
+    } catch {
+      setErrorMsg('Lỗi kết nối máy chủ.');
+    }
+  };
+
+  const openUserProfile = (name: string) => {
+    window.dispatchEvent(new CustomEvent('omni-open-profile', { detail: name }));
+  };
+
   return (
     <div style={{ maxWidth: 1020, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Header Card */}
@@ -156,7 +202,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
               )}
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              Đổi Xu lấy Khung Avatar phát sáng &amp; Danh hiệu VIP
+              Đổi Xu lấy Khung Avatar, Quay thưởng &amp; Xếp hạng
             </div>
           </div>
         </div>
@@ -164,11 +210,11 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
           <span className="badge" style={{ background: 'rgba(234,179,8,0.18)', color: '#facc15', padding: '7px 12px', fontSize: 13, fontWeight: 700 }}>
             <Coins size={15} /> {points} xu
           </span>
-          <button
-            className={`btn ${subTab === 'shop' ? '' : 'btn-secondary'}`}
-            onClick={() => setSubTab('shop')}
-          >
+          <button className={`btn ${subTab === 'shop' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('shop')}>
             <ShoppingBag size={15} /> Xu Shop
+          </button>
+          <button className={`btn ${subTab === 'wheel' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('wheel')}>
+            <RotateCw size={15} /> Vòng Quay
           </button>
           <button
             className={`btn ${subTab === 'leaderboard' ? '' : 'btn-secondary'}`}
@@ -252,6 +298,76 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
         </div>
       )}
 
+      {subTab === 'wheel' && (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18, padding: 24 }}>
+          <div style={{ fontWeight: 700, fontSize: 17, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Sparkles size={18} color="#facc15" /> Vòng Quay May Mắn
+          </div>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', textAlign: 'center' }}>
+            {freeSpinAvailable
+              ? 'Bạn có 1 lượt quay MIỄN PHÍ hôm nay! Trúng tới +100 xu.'
+              : 'Đã dùng lượt miễn phí hôm nay. Bạn có thể quay tiếp với 5 xu/lượt.'}
+          </div>
+
+          <div style={{ position: 'relative', width: 250, height: 250 }}>
+            <div
+              style={{
+                position: 'absolute',
+                top: -12,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                width: 0,
+                height: 0,
+                borderLeft: '10px solid transparent',
+                borderRight: '10px solid transparent',
+                borderTop: '18px solid #facc15',
+                zIndex: 5,
+              }}
+            />
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                borderRadius: '50%',
+                border: '5px solid rgba(255,255,255,0.22)',
+                boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
+                background: `conic-gradient(${WHEEL_COLORS.map((c, i) => `${c} ${i * 45}deg ${(i + 1) * 45}deg`).join(', ')})`,
+                transform: `rotate(${wheelDeg}deg)`,
+                transition: 'transform 3.2s cubic-bezier(0.15, 0.85, 0.2, 1)',
+                position: 'relative',
+              }}
+            >
+              {WHEEL_LABELS.map((lbl, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    position: 'absolute',
+                    top: '50%',
+                    left: '50%',
+                    transform: `rotate(${idx * 45 + 22.5}deg) translateY(-84px)`,
+                    transformOrigin: '0 0',
+                    marginLeft: -22,
+                    width: 44,
+                    textAlign: 'center',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: '#fff',
+                    textShadow: '0 1px 3px rgba(0,0,0,0.8)',
+                  }}
+                >
+                  {lbl}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <button className="btn" style={{ padding: '10px 24px', fontSize: 14 }} onClick={spinWheel} disabled={spinning}>
+            <RotateCw size={16} />
+            {spinning ? 'Đang quay...' : freeSpinAvailable ? 'Quay Miễn Phí Ngay' : 'Quay Tiếp (5 xu)'}
+          </button>
+        </div>
+      )}
+
       {subTab === 'leaderboard' && (
         <div className="grid-2">
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -264,6 +380,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
             {topPoints.map((u, idx) => (
               <div
                 key={u.username}
+                onClick={() => openUserProfile(u.username)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -272,6 +389,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
                   borderRadius: 10,
                   background: 'var(--bg-input)',
                   border: idx === 0 ? '1px solid rgba(234,179,8,0.5)' : '1px solid var(--border)',
+                  cursor: 'pointer',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
@@ -310,6 +428,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
             {topStreamers.map((u, idx) => (
               <div
                 key={u.username}
+                onClick={() => openUserProfile(u.username)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -318,6 +437,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
                   borderRadius: 10,
                   background: 'var(--bg-input)',
                   border: idx === 0 ? '1px solid rgba(236,72,153,0.5)' : '1px solid var(--border)',
+                  cursor: 'pointer',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>

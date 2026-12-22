@@ -29,6 +29,7 @@ import { LiveTab } from './components/LiveTab';
 import { ShopLeaderboardTab } from './components/ShopLeaderboardTab';
 import { AnimatedBg } from './components/AnimatedBg';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { UserProfileModal } from './components/UserProfileModal';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
 import { playNotificationChime, showBrowserNotification } from './utils/sound';
@@ -76,6 +77,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('omni_theme') as 'dark' | 'light') || 'dark');
+  const [accentColor, setAccentColor] = useState(() => localStorage.getItem('omni_accent') || '#2d88ff');
+  const [animatedBg, setAnimatedBg] = useState(() => localStorage.getItem('omni_anim_bg') !== '0');
+  const [profileTarget, setProfileTarget] = useState<string | null>(null);
   const [userStatus, setUserStatus] = useState(() => localStorage.getItem('omni_status') || 'Đang rảnh');
   const [apiSettings, setApiSettings] = useState<ApiSettings>(loadApiSettings);
 
@@ -116,6 +120,16 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', next);
   };
 
+  const changeAccent = (hex: string) => {
+    setAccentColor(hex);
+    localStorage.setItem('omni_accent', hex);
+  };
+
+  const toggleAnimatedBg = (enabled: boolean) => {
+    setAnimatedBg(enabled);
+    localStorage.setItem('omni_anim_bg', enabled ? '1' : '0');
+  };
+
   const changeUserStatus = (next: string) => {
     setUserStatus(next);
     localStorage.setItem('omni_status', next);
@@ -124,6 +138,20 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--accent', accentColor);
+    document.documentElement.style.setProperty('--accent-hover', accentColor);
+  }, [accentColor]);
+
+  useEffect(() => {
+    const onOpenProfile = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail) setProfileTarget(detail);
+    };
+    window.addEventListener('omni-open-profile', onOpenProfile);
+    return () => window.removeEventListener('omni-open-profile', onOpenProfile);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -363,7 +391,7 @@ export default function App() {
         </div>
       )}
 
-      <AnimatedBg theme={theme} />
+      {animatedBg && <AnimatedBg theme={theme} />}
       <aside className="sidebar">
         <div className="brand">
           <img
@@ -679,9 +707,13 @@ export default function App() {
               apiSettings={apiSettings}
               lang={lang}
               theme={theme}
+              accentColor={accentColor}
+              animatedBg={animatedBg}
               userStatus={userStatus}
               onChangeLang={changeLang}
               onChangeTheme={changeTheme}
+              onChangeAccent={changeAccent}
+              onToggleAnimatedBg={toggleAnimatedBg}
               onChangeStatus={changeUserStatus}
               token={token}
               user={userProfile}
@@ -794,6 +826,13 @@ export default function App() {
           onClose={() => setShowApiHub(false)}
         />
       )}
+      <UserProfileModal
+        serverUrl={apiSettings.serverUrl}
+        currentUser={username}
+        targetUser={profileTarget}
+        onClose={() => setProfileTarget(null)}
+        onOpenChat={() => setActiveTab('chat')}
+      />
     </div>
   );
 }
