@@ -32,7 +32,8 @@ export function AnimatedBg({ theme = 'dark' }: { theme?: 'dark' | 'light' }) {
     };
     window.addEventListener('resize', onResize);
 
-    const count = Math.min(55, Math.max(28, Math.floor((w * h) / 26000)));
+    const isMobile = w < 768;
+    const count = isMobile ? Math.min(26, Math.max(16, Math.floor((w * h) / 28000))) : Math.min(55, Math.max(28, Math.floor((w * h) / 26000)));
     const particles: Particle[] = Array.from({ length: count }, (_, i) => ({
       x: Math.random() * w,
       y: Math.random() * h,
@@ -44,6 +45,10 @@ export function AnimatedBg({ theme = 'dark' }: { theme?: 'dark' | 'light' }) {
     }));
 
     const draw = () => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
       ctx.clearRect(0, 0, w, h);
       const lineBase = theme === 'light' ? 'rgba(99, 102, 241, ' : 'rgba(139, 92, 246, ';
 
@@ -82,10 +87,17 @@ export function AnimatedBg({ theme = 'dark' }: { theme?: 'dark' | 'light' }) {
       rafId = requestAnimationFrame(draw);
     };
 
+    const onVisibility = () => {
+      if (!document.hidden && !rafId) {
+        rafId = requestAnimationFrame(draw);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     rafId = requestAnimationFrame(draw);
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [theme]);
 

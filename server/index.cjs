@@ -46,6 +46,13 @@ function checkRateLimit(ip, maxReq = 25, windowMs = 60_000) {
   return true;
 }
 
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of rateBuckets.entries()) {
+    if (now > v.resetAt) rateBuckets.delete(k);
+  }
+}, 10 * 60_000).unref();
+
 const defaultData = {
   secret: crypto.randomBytes(32).toString('hex'),
   users: [],
@@ -247,6 +254,13 @@ function getAuthUser(req) {
 
 const app = express();
 app.use(cors());
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(express.json({ limit: '15mb' }));
 app.use(express.static(path.join(__dirname, '..', 'dist')));
 
@@ -479,6 +493,9 @@ app.get('/api/leaderboard', (_req, res) => {
 });
 
 app.post('/api/auth/register', (req, res) => {
+  if (!checkRateLimit(`auth:${req.ip}`, 20, 60_000)) {
+    return res.status(429).json({ error: 'Thao tác quá nhanh, vui lòng thử lại sau 1 phút.' });
+  }
   const { username, email, password, avatar } = req.body || {};
   if (!username?.trim() || !password || password.length < 4) {
     return res.status(400).json({ error: 'Tên tài khoản và mật khẩu (>= 4 ký tự) là bắt buộc.' });
@@ -506,6 +523,9 @@ app.post('/api/auth/register', (req, res) => {
 });
 
 app.post('/api/auth/login', (req, res) => {
+  if (!checkRateLimit(`auth:${req.ip}`, 25, 60_000)) {
+    return res.status(429).json({ error: 'Thử đăng nhập quá nhiều lần, vui lòng đợi 1 phút.' });
+  }
   const { identifier, password } = req.body || {};
   const idLower = (identifier || '').trim().toLowerCase();
   const user = store.users.find(
@@ -602,6 +622,9 @@ app.post('/api/bookmarks/toggle', (req, res) => {
 // Phone OTP Login (dev/demo OTP included when SMS gateway isn't configured)
 const phoneOtps = new Map();
 app.post('/api/auth/phone/send-otp', (req, res) => {
+  if (!checkRateLimit(`otp:${req.ip}`, 10, 60_000)) {
+    return res.status(429).json({ error: 'Gửi OTP quá nhiều lần, vui lòng đợi 1 phút.' });
+  }
   const phone = (req.body?.phone || '').replace(/\s+/g, '').trim();
   if (!phone || phone.length < 8) {
     return res.status(400).json({ error: 'Số điện thoại không hợp lệ.' });
@@ -904,6 +927,9 @@ app.get('/api/shop/state', (req, res) => {
 const WHEEL_SEGMENTS = [0, 10, 5, 25, 0, 50, 15, 100];
 
 app.post('/api/shop/wheel', (req, res) => {
+  if (!checkRateLimit(`wheel:${req.ip}`, 30, 60_000)) {
+    return res.status(429).json({ error: 'Quay quá nhanh, vui lòng đợi giây lát.' });
+  }
   const username = (req.body?.username || '').toString().trim();
   if (!username) return res.status(400).json({ error: 'Thiếu tên người dùng.' });
   if (!store.gamification) store.gamification = {};

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   Bell,
@@ -19,17 +19,17 @@ import {
 } from 'lucide-react';
 import type { AppNotification, OnlineUser, TabId, UserCosmetics, UserProfile } from './types';
 import { ChatTab } from './components/ChatTab';
-import { FeedTab } from './components/FeedTab';
-import { YouTubeTab } from './components/YouTubeTab';
-import { VoiceTab } from './components/VoiceTab';
-import { AiChatTab } from './components/AiChatTab';
-import { AutomationTab } from './components/AutomationTab';
+const FeedTab = lazy(() => import('./components/FeedTab').then((m) => ({ default: m.FeedTab })));
+const YouTubeTab = lazy(() => import('./components/YouTubeTab').then((m) => ({ default: m.YouTubeTab })));
+const VoiceTab = lazy(() => import('./components/VoiceTab').then((m) => ({ default: m.VoiceTab })));
+const AiChatTab = lazy(() => import('./components/AiChatTab').then((m) => ({ default: m.AiChatTab })));
+const AutomationTab = lazy(() => import('./components/AutomationTab').then((m) => ({ default: m.AutomationTab })));
 import { AccountModal } from './components/AccountModal';
 import { ApiHubModal, type ApiSettings } from './components/ApiHubModal';
 import { AvatarView } from './components/AvatarView';
-import { AccountSettingsTab } from './components/AccountSettingsTab';
-import { LiveTab } from './components/LiveTab';
-import { ShopLeaderboardTab } from './components/ShopLeaderboardTab';
+const AccountSettingsTab = lazy(() => import('./components/AccountSettingsTab').then((m) => ({ default: m.AccountSettingsTab })));
+const LiveTab = lazy(() => import('./components/LiveTab').then((m) => ({ default: m.LiveTab })));
+const ShopLeaderboardTab = lazy(() => import('./components/ShopLeaderboardTab').then((m) => ({ default: m.ShopLeaderboardTab })));
 import { AnimatedBg } from './components/AnimatedBg';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { UserProfileModal } from './components/UserProfileModal';
@@ -487,9 +487,9 @@ export default function App() {
 
       <main className="main-area">
         <header className="topbar">
-          <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <span className="mobile-only"><AvatarView avatar={avatar} name={username} size={26} frameId={myCosmetics.activeFrame} /></span>
-            {TRANSLATIONS[lang].nav[activeTab]}
+            <span className="topbar-title">{TRANSLATIONS[lang].nav[activeTab]}</span>
           </div>
 
           {/* Global Search */}
@@ -704,6 +704,7 @@ export default function App() {
             </div>
           )}
           <ErrorBoundary resetKey={activeTab}>
+          <Suspense fallback={<div className="card" style={{ textAlign: 'center', padding: 24, color: 'var(--text-secondary)' }}>Đang tải...</div>}>
           {activeTab === 'chat' && (
             <ChatTab
               socket={socket}
@@ -788,6 +789,7 @@ export default function App() {
               onSaveSettings={saveApiSettings}
             />
           )}
+          </Suspense>
           </ErrorBoundary>
         </div>
       </main>
