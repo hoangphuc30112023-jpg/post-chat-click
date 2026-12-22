@@ -500,6 +500,28 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
               Lưu
             </button>
           </div>
+          {notesMap[username]?.text && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, background: 'rgba(139,92,246,0.16)', border: '1px solid rgba(139,92,246,0.35)', borderRadius: 8, padding: '5px 8px', marginBottom: 8, fontSize: 11.5 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <strong>Ghi chú của bạn:</strong> {notesMap[username].text}
+              </span>
+              <button
+                className="ghost-btn"
+                style={{ padding: 2 }}
+                title="Xóa ghi chú"
+                onClick={async () => {
+                  setNoteInput('');
+                  await fetch(`${serverUrl}/api/notes`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, text: '' }),
+                  });
+                }}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {onlineUsers.filter((u) => u.username !== username).map((u) => (
               <div key={u.socketId} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -571,7 +593,18 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           )}
           {messages
             .filter((m) => !blockedUsers.includes(m.sender))
-            .filter((m) => !msgSearch.trim() || (m.text || '').toLowerCase().includes(msgSearch.trim().toLowerCase()) || m.sender.toLowerCase().includes(msgSearch.trim().toLowerCase()))
+            .filter((m) => {
+              const q = msgSearch.trim().toLowerCase();
+              if (!q) return true;
+              const stLabel = m.sticker ? STICKERS.find((s) => s.id === m.sticker)?.label || '' : '';
+              const locLabel = m.location?.label || '';
+              return (
+                (m.text || '').toLowerCase().includes(q) ||
+                m.sender.toLowerCase().includes(q) ||
+                stLabel.toLowerCase().includes(q) ||
+                locLabel.toLowerCase().includes(q)
+              );
+            })
             .map((m) => {
             const isMe = m.sender === username;
             const stickerObj = m.sticker ? STICKERS.find((s) => s.id === m.sticker) : undefined;
