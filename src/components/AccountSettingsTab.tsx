@@ -9,6 +9,7 @@ import {
   Link2,
   LogOut,
   Phone,
+  QrCode,
   Save,
   Settings,
   Shield,
@@ -21,6 +22,7 @@ import type { UserProfile } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView, ANIMATED_AVATAR_PRESETS } from './AvatarView';
 import { GoogleIcon } from './GoogleIcon';
+import { QrCodeModal } from './QrCodeModal';
 
 interface Props {
   apiSettings: ApiSettings;
@@ -221,6 +223,7 @@ export function AccountSettingsTab({
   };
 
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [showQr, setShowQr] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -442,6 +445,9 @@ export function AccountSettingsTab({
                   </button>
                   <button className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
                     <ImagePlus size={14} /> Chọn ảnh / GIF từ ĐT
+                  </button>
+                  <button className="btn btn-secondary" onClick={() => setShowQr(true)}>
+                    <QrCode size={14} /> Mã QR kết bạn
                   </button>
                   <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFilePick} />
                   <input ref={cameraCaptureRef} type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={handleFilePick} />
@@ -840,6 +846,12 @@ export function AccountSettingsTab({
             <Save size={15} /> Lưu tất cả Cài đặt & API
           </button>
         </div>
+      )}
+      {showQr && (
+        <QrCodeModal
+          username={user ? user.username : draft.guestName}
+          onClose={() => setShowQr(false)}
+        />
       )}
     </div>
   );

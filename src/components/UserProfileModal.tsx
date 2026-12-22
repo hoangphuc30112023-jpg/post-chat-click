@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Award, Coins, Flame, MessageCircle, UserPlus, Users, X } from 'lucide-react';
+import { Award, Coins, Flame, MessageCircle, QrCode, UserPlus, Users, X } from 'lucide-react';
 import { AvatarView } from './AvatarView';
+import { QrCodeModal } from './QrCodeModal';
 import type { UserCosmetics } from '../types';
 
 interface PublicProfile {
@@ -34,6 +35,7 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
+  const [showQr, setShowQr] = useState(false);
 
   useEffect(() => {
     if (!targetUser) return;
@@ -99,9 +101,14 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ fontSize: 15 }}>Hồ sơ người dùng</strong>
-          <button className="ghost-btn" style={{ padding: 4 }} onClick={onClose}>
-            <X size={16} />
-          </button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button className="ghost-btn" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => setShowQr(true)} title="Mã QR kết bạn">
+              <QrCode size={14} /> Mã QR
+            </button>
+            <button className="ghost-btn" style={{ padding: 4 }} onClick={onClose}>
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {loading || !profile ? (
@@ -182,6 +189,7 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
           </>
         )}
       </div>
+      {showQr && profile && <QrCodeModal username={profile.username} onClose={() => setShowQr(false)} />}
     </div>
   );
 }

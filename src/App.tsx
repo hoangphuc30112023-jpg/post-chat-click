@@ -145,6 +145,14 @@ export default function App() {
   }, [accentColor]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const friendTarget = params.get('addFriend');
+    if (friendTarget && friendTarget.trim()) {
+      setProfileTarget(friendTarget.trim());
+      params.delete('addFriend');
+      const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '') + window.location.hash;
+      window.history.replaceState({}, '', nextUrl);
+    }
     const onOpenProfile = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
       if (detail) setProfileTarget(detail);
