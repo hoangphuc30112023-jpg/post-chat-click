@@ -170,9 +170,21 @@ export function YouTubeTab({
     socket.on('youtube-sync', onSync);
     socket.on('youtube-react', onReact);
     const onMusicState = (st: any) => {
-      if (st) setMusicState(st);
+      if (!st) return;
+      setMusicState(st);
+      if (musicAudioRef.current && typeof st.currentTime === 'number') {
+        const elapsed = st.playing && st.updatedAt ? (Date.now() - st.updatedAt) / 1000 : 0;
+        const targetTime = st.currentTime + Math.max(0, elapsed);
+        if (Math.abs(musicAudioRef.current.currentTime - targetTime) > 2.5) {
+          musicAudioRef.current.currentTime = targetTime;
+        }
+        if (st.playing) {
+          musicAudioRef.current.play().catch(() => {});
+        }
+      }
     };
     socket.on('music-state', onMusicState);
+    socket.on('music-react', onReact);
     socket.emit('music-get');
     return () => {
       socket.off('room-history', onHistory);
@@ -180,6 +192,7 @@ export function YouTubeTab({
       socket.off('youtube-sync', onSync);
       socket.off('youtube-react', onReact);
       socket.off('music-state', onMusicState);
+      socket.off('music-react', onReact);
     };
   }, [socket, onChangeVideoId]);
 
@@ -218,7 +231,14 @@ export function YouTubeTab({
 
       {mediaMode === 'music' ? (
         <div className="live-stage-grid">
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, position: 'relative', overflow: 'hidden' }}>
+            {floatingReacts.map((r) => (
+              <div key={r.id} className="floating-react" style={{ left: `${r.left}%`, bottom: 60 }}>
+                {r.type === 'heart' && <Heart size={28} fill="#ef4444" color="#ef4444" />}
+                {r.type === 'fire' && <Flame size={28} fill="#f97316" color="#f97316" />}
+                {r.type === 'star' && <Sparkles size={28} fill="#eab308" color="#eab308" />}
+              </div>
+            ))}
             <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
               <Music size={18} color="#a855f7" /> Đang phát cho cả phòng
             </div>
@@ -237,12 +257,30 @@ export function YouTubeTab({
                   onEnded={() => socket.emit('music-next')}
                   style={{ width: '100%' }}
                 />
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button className="btn" onClick={() => socket.emit('music-play', { track: musicState.current, playing: true })}>
-                    <Play size={14} /> Đồng bộ phát cả phòng
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      socket.emit('music-play', {
+                        track: musicState.current,
+                        playing: true,
+                        currentTime: musicAudioRef.current?.currentTime || 0,
+                      })
+                    }
+                  >
+                    <Play size={14} /> Đồng bộ giây phát cả phòng
                   </button>
                   <button className="btn btn-secondary" onClick={() => socket.emit('music-next')} disabled={musicState.queue.length === 0}>
                     <SkipForward size={14} /> Bài tiếp ({musicState.queue.length})
+                  </button>
+                  <button className="ghost-btn" onClick={() => socket.emit('music-react', { type: 'heart', sender: username })} title="Thả tim bay">
+                    <Heart size={16} color="#ef4444" />
+                  </button>
+                  <button className="ghost-btn" onClick={() => socket.emit('music-react', { type: 'fire', sender: username })} title="Thả lửa">
+                    <Flame size={16} color="#f97316" />
+                  </button>
+                  <button className="ghost-btn" onClick={() => socket.emit('music-react', { type: 'star', sender: username })} title="Pháo hoa">
+                    <Sparkles size={16} color="#eab308" />
                   </button>
                 </div>
               </div>
@@ -298,7 +336,7 @@ export function YouTubeTab({
             </div>
           </div>
 
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontWeight: 700, fontSize: 14, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
               Hàng đợi Nhạc Chung ({musicState.queue.length})
             </div>
@@ -317,6 +355,30 @@ export function YouTubeTab({
                 </div>
               ))
             )}
+
+            <div style={{ fontWeight: 700, fontSize: 14, borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <MessageCircle size={15} /> Chat Phòng Nhạc
+            </div>
+            <div style={{ flex: 1, minHeight: 130, maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {ytMessages.slice(-20).map((m) => (
+                <div key={m.id} style={{ fontSize: 12.5, background: 'var(--bg-input)', padding: '6px 9px', borderRadius: 8 }}>
+                  <strong>{m.sender}: </strong>{m.text}
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input"
+                style={{ padding: '7px 10px', fontSize: 12.5 }}
+                placeholder="Nhắn vào phòng nhạc..."
+                value={ytInput}
+                onChange={(e) => setYtInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && sendYtChat()}
+              />
+              <button className="btn" style={{ padding: '7px 10px' }} onClick={sendYtChat}>
+                <Send size={13} />
+              </button>
+            </div>
           </div>
         </div>
       ) : (

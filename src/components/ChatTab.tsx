@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, BarChart3, Check, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import { AtSign, BarChart3, Check, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -82,6 +82,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   const [noteInput, setNoteInput] = useState('');
   const [showStickers, setShowStickers] = useState(false);
   const [selfDestruct, setSelfDestruct] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<{ id: string; sender: string; text: string } | null>(null);
   const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
   const [input, setInput] = useState('');
   const [typingUser, setTypingUser] = useState('');
@@ -225,9 +226,10 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
 
   const sendMessage = () => {
     if (!input.trim()) return;
-    socket.emit('send-message', { room: activeRoom, sender: username, text: input, selfDestruct });
+    socket.emit('send-message', { room: activeRoom, sender: username, text: input, selfDestruct, replyTo: replyingTo });
     setInput('');
     if (selfDestruct) setSelfDestruct(false);
+    if (replyingTo) setReplyingTo(null);
   };
 
   const mentionCandidates = (() => {
@@ -584,6 +586,18 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           </div>
         )}
 
+        {replyingTo && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-input)', borderLeft: '3px solid var(--accent)', borderRadius: 8, padding: '6px 10px', fontSize: 12 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <Reply size={12} style={{ display: 'inline', marginRight: 5 }} />
+              Đang trả lời <strong>{replyingTo.sender}</strong>: {replyingTo.text}
+            </span>
+            <button className="ghost-btn" style={{ padding: 2 }} onClick={() => setReplyingTo(null)}>
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}>
               <Search size={13} color="var(--text-secondary)" />
@@ -646,6 +660,13 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                   </span>
                   <span style={{ display: 'inline-flex', gap: 4 }}>
                     <button
+                      onClick={() => setReplyingTo({ id: m.id, sender: m.sender, text: m.text || (m.sticker ? '[Sticker]' : '[Đính kèm]') })}
+                      style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
+                      title="Trả lời"
+                    >
+                      <Reply size={11} />
+                    </button>
+                    <button
                       onClick={() => socket.emit('pin-message', { room: activeRoom, message: m })}
                       style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
                       title="Ghim tin nhắn"
@@ -663,6 +684,21 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                     )}
                   </span>
                 </div>
+                {m.replyTo && (
+                  <div
+                    style={{
+                      borderLeft: '2.5px solid rgba(255,255,255,0.45)',
+                      background: 'rgba(0,0,0,0.2)',
+                      padding: '4px 8px',
+                      borderRadius: 6,
+                      fontSize: 11.5,
+                      marginBottom: 4,
+                      opacity: 0.9,
+                    }}
+                  >
+                    <strong>{m.replyTo.sender}:</strong> {m.replyTo.text}
+                  </div>
+                )}
                 {m.expiresAt && (
                   <div style={{ fontSize: 10.5, color: '#fbbf24', display: 'inline-flex', alignItems: 'center', gap: 4, marginBottom: 2 }}>
                     <Timer size={11} /> Tự hủy sau 30s
@@ -767,6 +803,37 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                 {m.audioUrl && (
                   <audio src={m.audioUrl} controls style={{ maxWidth: 220, height: 34, marginTop: 4 }} />
                 )}
+                <div style={{ display: 'flex', gap: 4, marginTop: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {[
+                    { key: 'like', Icon: ThumbsUp, color: '#38bdf8' },
+                    { key: 'heart', Icon: Heart, color: '#f43f5e' },
+                    { key: 'fire', Icon: Flame, color: '#f97316' },
+                  ].map(({ key, Icon, color }) => {
+                    const count = m.reactions ? Object.values(m.reactions).filter((r) => r === key).length : 0;
+                    const active = m.reactions?.[username] === key;
+                    return (
+                      <button
+                        key={key}
+                        onClick={() => socket.emit('react-message', { room: activeRoom, messageId: m.id, username, reaction: key })}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          fontSize: 11,
+                          padding: '2px 6px',
+                          borderRadius: 99,
+                          border: active ? `1px solid ${color}` : '1px solid rgba(255,255,255,0.14)',
+                          background: active ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.16)',
+                          color: '#fff',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Icon size={11} color={color} />
+                        {count > 0 && <span>{count}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             );
           })}
@@ -863,6 +930,18 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                 @{name}
               </button>
             ))}
+          </div>
+        )}
+
+        {replyingTo && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-input)', borderLeft: '3px solid var(--accent)', borderRadius: 8, padding: '6px 10px', fontSize: 12 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <Reply size={12} style={{ display: 'inline', marginRight: 5 }} />
+              Đang trả lời <strong>{replyingTo.sender}</strong>: {replyingTo.text}
+            </span>
+            <button className="ghost-btn" style={{ padding: 2 }} onClick={() => setReplyingTo(null)}>
+              <X size={13} />
+            </button>
           </div>
         )}
 
