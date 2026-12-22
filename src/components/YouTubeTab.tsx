@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Flame, Heart, ListMusic, MessageCircle, PictureInPicture2, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, YouTubeSearchItem } from '../types';
+import { playNotificationChime } from '../utils/sound';
 
 interface Props {
   socket: Socket;
@@ -77,9 +78,6 @@ export function YouTubeTab({
     const w = window as any;
     const bindPlayer = () => {
       if (!iframeRef.current || !w.YT?.Player) return;
-      try {
-        ytPlayerRef.current?.destroy?.();
-      } catch {}
       ytPlayerRef.current = new w.YT.Player(iframeRef.current, {
         events: {
           onReady: (e: any) => {
@@ -117,10 +115,7 @@ export function YouTubeTab({
     }
 
     return () => {
-      try {
-        ytPlayerRef.current?.destroy?.();
-        ytPlayerRef.current = null;
-      } catch {}
+      ytPlayerRef.current = null;
     };
   }, [videoId, miniPlayer]);
 
@@ -280,6 +275,17 @@ export function YouTubeTab({
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={unMuteYouTube} title="Bật âm thanh YouTube">
                   <Volume2 size={14} /> Bật tiếng
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  style={{ padding: '5px 9px', fontSize: 12 }}
+                  onClick={() => {
+                    playNotificationChime();
+                    setStatus('Đã phát tiếng chuông thử! Nếu không nghe thấy tiếng chuông, trình duyệt/tab hoặc loa máy bạn đang bị tắt tiếng.');
+                  }}
+                  title="Kiểm tra loa của trình duyệt"
+                >
+                  Test loa
                 </button>
                 <button className="ghost-btn" onClick={() => socket.emit('youtube-react', { type: 'heart', sender: username })} title="Thả tim bay">
                   <Heart size={16} color="#ef4444" />
