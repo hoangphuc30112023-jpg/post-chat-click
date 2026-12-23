@@ -30,6 +30,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      const isChunkError = /dynamically imported module|Loading chunk|Importing a module script/i.test(this.state.message);
       return (
         <div
           className="card"
@@ -45,15 +46,25 @@ export class ErrorBoundary extends Component<Props, State> {
           }}
         >
           <AlertTriangle size={32} color="#f59e0b" />
-          <div style={{ fontWeight: 700, fontSize: 16 }}>Mục này vừa gặp sự cố nhỏ</div>
+          <div style={{ fontWeight: 700, fontSize: 16 }}>
+            {isChunkError ? 'Ứng dụng vừa có bản cập nhật mới' : 'Mục này vừa gặp sự cố nhỏ'}
+          </div>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            Bạn có thể bấm thử lại hoặc chuyển sang tab khác mà không mất dữ liệu.
+            {isChunkError
+              ? 'Vui lòng tải lại trang để đồng bộ phiên bản mới nhất.'
+              : 'Bạn có thể bấm thử lại hoặc chuyển sang tab khác mà không mất dữ liệu.'}
           </div>
           <button
             className="btn"
-            onClick={() => this.setState({ hasError: false, message: '' })}
+            onClick={() => {
+              if (isChunkError) {
+                window.location.reload();
+              } else {
+                this.setState({ hasError: false, message: '' });
+              }
+            }}
           >
-            <RotateCcw size={14} /> Thử lại ngay
+            <RotateCcw size={14} /> {isChunkError ? 'Tải lại trang' : 'Thử lại ngay'}
           </button>
         </div>
       );

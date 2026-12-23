@@ -413,7 +413,15 @@ app.use((_req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '15mb' }));
-app.use(express.static(path.join(__dirname, '..', 'dist')));
+app.use(
+  express.static(path.join(__dirname, '..', 'dist'), {
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+    },
+  })
+);
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });

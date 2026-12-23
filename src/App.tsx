@@ -28,17 +28,34 @@ import {
 } from 'lucide-react';
 import type { AppNotification, OnlineUser, TabId, UserCosmetics, UserProfile } from './types';
 import { ChatTab } from './components/ChatTab';
-const FeedTab = lazy(() => import('./components/FeedTab').then((m) => ({ default: m.FeedTab })));
-const YouTubeTab = lazy(() => import('./components/YouTubeTab').then((m) => ({ default: m.YouTubeTab })));
-const VoiceTab = lazy(() => import('./components/VoiceTab').then((m) => ({ default: m.VoiceTab })));
-const GamesTab = lazy(() => import('./components/GamesTab').then((m) => ({ default: m.GamesTab })));
-const AiChatTab = lazy(() => import('./components/AiChatTab').then((m) => ({ default: m.AiChatTab })));
-const AutomationTab = lazy(() => import('./components/AutomationTab').then((m) => ({ default: m.AutomationTab })));
+
+function lazyWithRetry<T extends React.ComponentType<any>>(importer: () => Promise<{ default: T }>) {
+  return lazy(async () => {
+    try {
+      const mod = await importer();
+      sessionStorage.removeItem('omni_chunk_reload');
+      return mod;
+    } catch (err) {
+      if (!sessionStorage.getItem('omni_chunk_reload')) {
+        sessionStorage.setItem('omni_chunk_reload', '1');
+        window.location.reload();
+      }
+      throw err;
+    }
+  });
+}
+
+const FeedTab = lazyWithRetry(() => import('./components/FeedTab').then((m) => ({ default: m.FeedTab })));
+const YouTubeTab = lazyWithRetry(() => import('./components/YouTubeTab').then((m) => ({ default: m.YouTubeTab })));
+const VoiceTab = lazyWithRetry(() => import('./components/VoiceTab').then((m) => ({ default: m.VoiceTab })));
+const GamesTab = lazyWithRetry(() => import('./components/GamesTab').then((m) => ({ default: m.GamesTab })));
+const AiChatTab = lazyWithRetry(() => import('./components/AiChatTab').then((m) => ({ default: m.AiChatTab })));
+const AutomationTab = lazyWithRetry(() => import('./components/AutomationTab').then((m) => ({ default: m.AutomationTab })));
 import { ApiHubModal, type ApiSettings } from './components/ApiHubModal';
 import { AvatarView } from './components/AvatarView';
-const AccountSettingsTab = lazy(() => import('./components/AccountSettingsTab').then((m) => ({ default: m.AccountSettingsTab })));
-const LiveTab = lazy(() => import('./components/LiveTab').then((m) => ({ default: m.LiveTab })));
-const ShopLeaderboardTab = lazy(() => import('./components/ShopLeaderboardTab').then((m) => ({ default: m.ShopLeaderboardTab })));
+const AccountSettingsTab = lazyWithRetry(() => import('./components/AccountSettingsTab').then((m) => ({ default: m.AccountSettingsTab })));
+const LiveTab = lazyWithRetry(() => import('./components/LiveTab').then((m) => ({ default: m.LiveTab })));
+const ShopLeaderboardTab = lazyWithRetry(() => import('./components/ShopLeaderboardTab').then((m) => ({ default: m.ShopLeaderboardTab })));
 import { AnimatedBg } from './components/AnimatedBg';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { UserProfileModal } from './components/UserProfileModal';
