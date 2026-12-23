@@ -101,7 +101,7 @@ function createDefaultData() {
           id: 'm-2',
           room: 'game',
           sender: 'Hệ thống',
-          text: 'Kênh #game — chia sẻ cấu hình Auto Click & treo game tại đây.',
+          text: 'Kênh #game — chia sẻ cấu hình Auto Click & treo ứng dụng tại đây.',
           createdAt: nowIso,
         },
       ],

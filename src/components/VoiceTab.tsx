@@ -1243,7 +1243,7 @@ function FocusPomodoroCard({ username, serverUrl }: { username: string; serverUr
       <div>
         <div style={{ fontWeight: 700, fontSize: 15 }}>⏱️ Phòng Tập trung / Hẹn giờ Chung (Pomodoro)</div>
         <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-          Học tập, làm việc hoặc treo game 15–25 phút để nhận +5 đến +8 Xu &amp; XP Battle Pass.
+          Học tập, làm việc hoặc treo ứng dụng 15–25 phút để nhận +5 đến +8 Xu &amp; XP Battle Pass.
         </div>
         {focusMsg && <div style={{ fontSize: 12.5, color: '#4ade80', marginTop: 4 }}>{focusMsg}</div>}
       </div>

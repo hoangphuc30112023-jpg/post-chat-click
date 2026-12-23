@@ -31,7 +31,7 @@ const DEFAULT_PROFILES: AutomationProfile[] = [
     afkAction: 'jiggle',
   },
   {
-    name: '🛡️ Treo Game An Toàn (1500ms)',
+    name: '🛡️ Treo Ứng Dụng An Toàn (1500ms)',
     config: { intervalMs: 1500, button: 'left', useCoords: false, x: 500, y: 500 },
     afkIntervalSec: 45,
     afkAction: 'F15',
@@ -368,7 +368,7 @@ export function AutomationTab() {
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Gamepad2 size={18} color="#6ee7b7" /> {isAndroid ? 'Giữ sáng màn hình Android' : 'Treo Game & Chống AFK'}
+              <Gamepad2 size={18} color="#6ee7b7" /> {isAndroid ? 'Giữ sáng màn hình Android' : 'Treo Ứng Dụng & Chống AFK'}
             </div>
             <span className={`badge ${afkRunning ? 'badge-green' : ''}`}>{afkRunning ? 'Đang bật' : 'Chưa bật'}</span>
           </div>
@@ -377,7 +377,7 @@ export function AutomationTab() {
             <ShieldCheck size={16} color="#6ee7b7" />
             {isAndroid
               ? 'Giữ màn hình Android không tự khóa khi theo dõi chat / live stream.'
-              : 'Chặn Windows ngủ / tắt màn hình khi đang treo game.'}
+              : 'Chặn Windows ngủ / tắt màn hình khi đang treo ứng dụng.'}
           </div>
 
           {!isAndroid && (
@@ -404,10 +404,10 @@ export function AutomationTab() {
             {afkRunning
               ? isAndroid
                 ? 'Tắt giữ sáng màn hình'
-                : 'Tắt chế độ Treo Game'
+                : 'Tắt chế độ Treo Ứng Dụng'
               : isAndroid
                 ? 'Bật giữ sáng màn hình'
-                : 'Bật chế độ Treo Game'}
+                : 'Bật chế độ Treo Ứng Dụng'}
           </button>
         </div>
       </div>

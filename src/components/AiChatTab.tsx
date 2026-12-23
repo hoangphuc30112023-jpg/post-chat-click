@@ -57,12 +57,12 @@ const PROVIDER_MODELS: Record<string, { label: string; models: string[] }> = {
 
 const PERSONAS = [
   { id: 'general', label: '🤖 Trợ lý chung', prompt: 'Bạn là trợ lý AI thông minh, thân thiện trong ứng dụng Post Chat Click. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.' },
-  { id: 'gamer', label: '🎮 Huấn luyện viên Game', prompt: 'Bạn là chuyên gia chơi game, hiểu biết về tối ưu hóa, mẹo leo rank, và treo game an toàn. Trả lời bằng tiếng Việt.' },
+  { id: 'gamer', label: '🎮 Huấn luyện viên Game', prompt: 'Bạn là chuyên gia chơi game, hiểu biết về tối ưu hóa, mẹo leo rank, và treo ứng dụng an toàn. Trả lời bằng tiếng Việt.' },
   { id: 'creator', label: '✍️ Sáng tạo nội dung', prompt: 'Bạn là chuyên gia viết status, kịch bản YouTube và nội dung mạng xã hội thu hút. Trả lời bằng tiếng Việt.' },
 ];
 
 const QUICK_PROMPTS = [
-  'Gợi ý cấu hình Auto Click an toàn khi treo game',
+  'Gợi ý cấu hình Auto Click an toàn khi treo ứng dụng',
   'Viết 1 status hay để đăng lên bảng tin',
   'Tóm tắt ý tưởng app Post Chat Click bằng 3 gạch đầu dòng',
 ];
