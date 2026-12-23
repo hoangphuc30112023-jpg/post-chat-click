@@ -1556,7 +1556,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           </button>
           <input
             className="input"
-            style={{ flex: '1 1 120px', minWidth: 0 }}
+            style={{ flex: '1 1 80px', minWidth: 0 }}
             placeholder={recording ? `Đang ghi âm ${Math.floor(recordSecs / 60)}:${String(recordSecs % 60).padStart(2, '0')}... Bấm nút đỏ để gửi` : 'Nhập tin nhắn...'}
             value={input}
             onChange={(e) => {
