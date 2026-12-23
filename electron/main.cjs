@@ -371,12 +371,19 @@ ipcMain.handle('afk:start', (_e, config = {}) => {
   }
   const intervalSec = Math.max(5, Number(config.intervalSec) || 30);
   const action = config.action || 'jiggle';
+  const targetProcess = String(config.targetProcess || '').replace(/[^a-zA-Z0-9_.-]/g, '');
 
   afkTimer = setInterval(() => {
+    if (targetProcess) {
+      exec(
+        `powershell -NoProfile -Command "$p = Get-Process -Name '${targetProcess}' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { $ws = New-Object -ComObject WScript.Shell; $null = $ws.AppActivate($p.Id) }"`,
+        () => {}
+      );
+    }
     if (!psReady) return;
     if (action === 'jiggle') {
       sendPs('JIGGLE');
-    } else {
+    } else if (action !== 'none') {
       const vk = KEY_MAP[action] || KEY_MAP.SPACE;
       sendPs(`KEY ${vk}`);
     }

@@ -64,6 +64,13 @@ export function AutomationTab() {
   const [afkRunning, setAfkRunning] = useState(false);
   const [afkIntervalSec, setAfkIntervalSec] = useState(30);
   const [afkAction, setAfkAction] = useState('jiggle');
+  const [targetApp, setTargetApp] = useState('');
+  const [appKeepSeconds, setAppKeepSeconds] = useState(0);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [keepAlivePings, setKeepAlivePings] = useState(0);
+  const wakeLockRef = useRef<any>(null);
+  const appKeepTimerRef = useRef<number | null>(null);
+  const appPingTimerRef = useRef<number | null>(null);
   const [apps, setApps] = useState<RunningApp[]>([]);
 
   const [profiles, setProfiles] = useState<AutomationProfile[]>(() => {
@@ -110,6 +117,18 @@ export function AutomationTab() {
       .catch(() => {});
   }, [isAndroid]);
 
+  useEffect(() => {
+    return () => {
+      if (appKeepTimerRef.current) window.clearInterval(appKeepTimerRef.current);
+      if (appPingTimerRef.current) window.clearInterval(appPingTimerRef.current);
+      try {
+        wakeLockRef.current?.release?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
   const toggleAutoClick = async () => {
     if (!isElectron || !window.omniNative) return;
     if (stopTimerRef.current) {
@@ -149,25 +168,76 @@ export function AutomationTab() {
   const toggleAfk = async () => {
     setAndroidError('');
     setAndroidNotice('');
-    if (isAndroid) {
-      const next = !afkRunning;
+    const next = !afkRunning;
+
+    if (!next) {
+      if (appKeepTimerRef.current) {
+        window.clearInterval(appKeepTimerRef.current);
+        appKeepTimerRef.current = null;
+      }
+      if (appPingTimerRef.current) {
+        window.clearInterval(appPingTimerRef.current);
+        appPingTimerRef.current = null;
+      }
       try {
-        const res = await OmniNative.keepScreenOn({ enabled: next });
-        setAfkRunning(Boolean(res?.keepScreenOn ?? next));
-        setAndroidNotice(next ? 'Đã bật giữ sáng màn hình Android.' : 'Đã tắt giữ sáng màn hình Android.');
+        await wakeLockRef.current?.release?.();
+      } catch {
+        // ignore
+      }
+      wakeLockRef.current = null;
+      setWakeLockActive(false);
+      if (isAndroid) {
+        try {
+          await OmniNative.keepScreenOn({ enabled: false });
+          setAndroidNotice('Đã tắt chế độ Treo Ứng Dụng.');
+        } catch (err: any) {
+          setAndroidError(err?.message || 'Không thể tắt giữ sáng màn hình.');
+        }
+      } else if (window.omniNative) {
+        await window.omniNative.stopAfk();
+      }
+      setAfkRunning(false);
+      return;
+    }
+
+    // Start App Keep-Alive mode (Web + Android + Electron)
+    setAppKeepSeconds(0);
+    setKeepAlivePings(0);
+    appKeepTimerRef.current = window.setInterval(() => {
+      setAppKeepSeconds((s) => s + 1);
+    }, 1000);
+    const pingMs = Math.max(10, afkIntervalSec) * 1000;
+    appPingTimerRef.current = window.setInterval(() => {
+      fetch('/api/health', { cache: 'no-store' })
+        .then(() => setKeepAlivePings((c) => c + 1))
+        .catch(() => {});
+    }, pingMs);
+
+    if (typeof navigator !== 'undefined' && (navigator as any).wakeLock?.request) {
+      try {
+        wakeLockRef.current = await (navigator as any).wakeLock.request('screen');
+        setWakeLockActive(true);
+      } catch {
+        setWakeLockActive(false);
+      }
+    }
+
+    if (isAndroid) {
+      try {
+        const res = await OmniNative.keepScreenOn({ enabled: true });
+        setAfkRunning(Boolean(res?.keepScreenOn ?? true));
+        setAndroidNotice('Đã bật Treo Ứng Dụng & giữ sáng màn hình Android.');
       } catch (err: any) {
-        setAndroidError(err?.message || 'Không thể thay đổi trạng thái giữ sáng màn hình.');
+        setAndroidError(err?.message || 'Không thể bật giữ sáng màn hình.');
+        setAfkRunning(true);
       }
       return;
     }
-    if (!window.omniNative) return;
-    if (afkRunning) {
-      await window.omniNative.stopAfk();
-      setAfkRunning(false);
-    } else {
-      await window.omniNative.startAfk({ intervalSec: afkIntervalSec, action: afkAction });
-      setAfkRunning(true);
+
+    if (window.omniNative) {
+      await window.omniNative.startAfk({ intervalSec: afkIntervalSec, action: afkAction, targetProcess: targetApp } as any);
     }
+    setAfkRunning(true);
   };
 
   const testAndroidNotification = async () => {
@@ -368,46 +438,65 @@ export function AutomationTab() {
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Gamepad2 size={18} color="#6ee7b7" /> {isAndroid ? 'Giữ sáng màn hình Android' : 'Treo Ứng Dụng & Chống AFK'}
+              <Gamepad2 size={18} color="#6ee7b7" /> Treo Ứng Dụng &amp; Giữ Kết Nối
             </div>
-            <span className={`badge ${afkRunning ? 'badge-green' : ''}`}>{afkRunning ? 'Đang bật' : 'Chưa bật'}</span>
+            <span className={`badge ${afkRunning ? 'badge-green' : ''}`}>
+              {afkRunning
+                ? `Đang treo ${String(Math.floor(appKeepSeconds / 3600)).padStart(2, '0')}:${String(Math.floor((appKeepSeconds % 3600) / 60)).padStart(2, '0')}:${String(appKeepSeconds % 60).padStart(2, '0')}`
+                : 'Chưa bật'}
+            </span>
           </div>
 
           <div style={{ fontSize: 13, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
             <ShieldCheck size={16} color="#6ee7b7" />
             {isAndroid
-              ? 'Giữ màn hình Android không tự khóa khi theo dõi chat / live stream.'
-              : 'Chặn Windows ngủ / tắt màn hình khi đang treo ứng dụng.'}
+              ? 'Giữ màn hình Android luôn sáng và tự động ping giữ kết nối server.'
+              : isElectron
+                ? 'Chặn Windows ngủ, giữ sáng và tự động giữ tiêu điểm ứng dụng đã chọn.'
+                : 'Giữ màn hình trình duyệt không tắt (Screen Wake Lock) và ping giữ phiên ứng dụng liên tục.'}
           </div>
 
-          {!isAndroid && (
+          {afkRunning && (
+            <div style={{ fontSize: 12, color: '#93c5fd', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <span>Wake Lock: <strong>{wakeLockActive ? 'Đang bật' : 'Hỗ trợ giữ phiên'}</strong></span>
+              <span>Keep-Alive Ping: <strong>{keepAlivePings}</strong> lần</span>
+              {targetApp && <span>Ứng dụng: <strong>{targetApp}</strong></span>}
+            </div>
+          )}
+
+          <div>
+            <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Chu kỳ giữ kết nối / Ping (giây)</label>
+            <input type="number" className="input" min={10} value={afkIntervalSec} onChange={(e) => setAfkIntervalSec(Number(e.target.value))} />
+          </div>
+
+          {isElectron && (
             <>
               <div>
-                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Chu kỳ giữ kết nối (giây)</label>
-                <input type="number" className="input" min={5} value={afkIntervalSec} onChange={(e) => setAfkIntervalSec(Number(e.target.value))} />
+                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Ứng dụng Windows muốn treo / giữ tiêu điểm (tùy chọn)</label>
+                <select className="select" value={targetApp} onChange={(e) => setTargetApp(e.target.value)}>
+                  <option value="">-- Chỉ giữ máy thức (không chuyển cửa sổ) --</option>
+                  {apps.map((app) => (
+                    <option key={app.Id} value={app.ProcessName}>
+                      {app.ProcessName} — {app.MainWindowTitle?.slice(0, 40)}
+                    </option>
+                  ))}
+                </select>
               </div>
-
               <div>
-                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Hành động Anti-AFK</label>
+                <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Hành động giữ ứng dụng hoạt động</label>
                 <select className="select" value={afkAction} onChange={(e) => setAfkAction(e.target.value)}>
+                  <option value="none">Chỉ giữ sáng &amp; tập trung cửa sổ</option>
                   <option value="jiggle">Nhích nhẹ chuột 1px (An toàn nhất)</option>
-                  <option value="SPACE">Nhấn phím SPACE</option>
-                  <option value="W">Nhấn phím W</option>
                   <option value="F15">Nhấn phím ảo F15 (Không ảnh hưởng gõ chữ)</option>
+                  <option value="SPACE">Nhấn phím SPACE</option>
                 </select>
               </div>
             </>
           )}
 
-          <button className={`btn ${afkRunning ? 'btn-danger' : 'btn-success'}`} disabled={!isElectron && !isAndroid} onClick={toggleAfk}>
+          <button className={`btn ${afkRunning ? 'btn-danger' : 'btn-success'}`} onClick={toggleAfk}>
             {afkRunning ? <Square size={15} /> : <Play size={15} />}
-            {afkRunning
-              ? isAndroid
-                ? 'Tắt giữ sáng màn hình'
-                : 'Tắt chế độ Treo Ứng Dụng'
-              : isAndroid
-                ? 'Bật giữ sáng màn hình'
-                : 'Bật chế độ Treo Ứng Dụng'}
+            {afkRunning ? 'Tắt chế độ Treo Ứng Dụng' : 'Bật chế độ Treo Ứng Dụng'}
           </button>
         </div>
       </div>
