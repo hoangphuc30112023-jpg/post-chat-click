@@ -4,33 +4,21 @@ const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const dns = require('dns');
+const net = require('net');
 const { Server } = require('socket.io');
-const { Pool } = require('pg');
+const {
+  ENV_FILE,
+  loadEnvFile,
+  loadData,
+  saveData,
+  flushSaveSync,
+  initPgStore,
+} = require('./store.cjs');
 
-const PORT = process.env.PORT || 3001;
-const DATA_FILE = path.join(__dirname, 'data.json');
-const ENV_FILE = path.join(__dirname, '..', '.env');
-
-// Load .env automatically so end-users don't need to enter API keys
-function loadEnvFile() {
-  try {
-    if (!fs.existsSync(ENV_FILE)) return;
-    const lines = fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/);
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
-      const idx = trimmed.indexOf('=');
-      const key = trimmed.slice(0, idx).trim();
-      const val = trimmed.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
-      if (key && val && !process.env[key]) {
-        process.env[key] = val;
-      }
-    }
-  } catch (err) {
-    console.error('Failed to load .env:', err.message);
-  }
-}
 loadEnvFile();
+
+const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 3001;
 
 // Simple per-IP rate limiter to protect server-side API keys
 const rateBuckets = new Map();
@@ -53,143 +41,60 @@ setInterval(() => {
   }
 }, 10 * 60_000).unref();
 
-const defaultData = {
-  secret: crypto.randomBytes(32).toString('hex'),
-  users: [],
-  rooms: ['chung', 'game', 'youtube'],
-  friends: {},
-  friendRequests: [],
-  groups: [],
-  follows: {},
-  bookmarks: {},
-  blocks: {},
-  reports: [],
-  pinnedMessages: {},
-  gamification: {},
-  cosmetics: {},
-  quests: {},
-  notes: {},
-  mascots: {},
-  stories: [],
-  posts: [
-    {
-      id: 'post-1',
-      author: 'OmniHub Bot',
-      avatar: '🤖',
-      badges: ['Google Verified'],
-      content: 'Chào mừng bạn đến với OmniHub v2! Đã nâng cấp: Tạo tài khoản & liên kết Google/Discord/Game ID, tìm kiếm YouTube qua Google API, Mini-player nổi, Voice có chia sẻ màn hình và Profile Auto Click.',
-      createdAt: new Date().toISOString(),
-      likes: 3,
-      likedBy: [],
-      comments: [
-        {
-          id: 'c-1',
-          author: 'Admin',
-          text: 'Hãy bấm vào nút "Tài khoản & Liên kết" ở góc dưới bên trái để đăng ký và liên kết Google nhé!',
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    },
-  ],
-  messages: {
-    chung: [
-      {
-        id: 'm-1',
-        room: 'chung',
-        sender: 'Hệ thống',
-        text: 'Kênh #chung đã sẵn sàng. Bạn có thể tạo thêm phòng chat mới ở cột bên trái!',
-        createdAt: new Date().toISOString(),
-      },
-    ],
-    game: [
-      {
-        id: 'm-2',
-        room: 'game',
-        sender: 'Hệ thống',
-        text: 'Kênh #game — chia sẻ cấu hình Auto Click & treo game tại đây.',
-        createdAt: new Date().toISOString(),
-      },
-    ],
-  },
-};
-
-function loadData() {
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-      return {
-        secret: parsed.secret || defaultData.secret,
-        users: parsed.users || [],
-        rooms: parsed.rooms || defaultData.rooms,
-        friends: parsed.friends || {},
-        friendRequests: parsed.friendRequests || [],
-        groups: parsed.groups || [],
-        follows: parsed.follows || {},
-        bookmarks: parsed.bookmarks || {},
-        blocks: parsed.blocks || {},
-        reports: parsed.reports || [],
-        pinnedMessages: parsed.pinnedMessages || {},
-        gamification: parsed.gamification || {},
-        cosmetics: parsed.cosmetics || {},
-        quests: parsed.quests || {},
-        notes: parsed.notes || {},
-        mascots: parsed.mascots || {},
-        stories: parsed.stories || [],
-        posts: parsed.posts || defaultData.posts,
-        messages: parsed.messages || defaultData.messages,
-      };
-    }
-  } catch (err) {
-    console.error('Failed to load data.json:', err.message);
-  }
-  return JSON.parse(JSON.stringify(defaultData));
-}
-
-let pgPool = null;
-if (process.env.DATABASE_URL) {
-  pgPool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_URL.includes('localhost') ? false : { rejectUnauthorized: false },
-  });
-}
-
-function saveData(data) {
-  try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
-  } catch (err) {
-    console.error('Failed to save data.json:', err.message);
-  }
-  if (pgPool) {
-    pgPool
-      .query(
-        'INSERT INTO omnihub_store (id, data, updated_at) VALUES ($1, $2, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()',
-        ['main', JSON.stringify(data)]
-      )
-      .catch((err) => console.error('PG save error:', err.message));
-  }
-}
-
 const store = loadData();
 
-async function initPgStore() {
-  if (!pgPool) return;
-  try {
-    await pgPool.query(
-      'CREATE TABLE IF NOT EXISTS omnihub_store (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMP DEFAULT NOW())'
-    );
-    const res = await pgPool.query('SELECT data FROM omnihub_store WHERE id = $1', ['main']);
-    if (res.rows[0]?.data) {
-      Object.assign(store, res.rows[0].data);
-      console.log('[DB] Loaded persistent state from PostgreSQL');
-    } else {
-      saveData(store);
-      console.log('[DB] Initialized PostgreSQL store');
+function pruneExpiredContent() {
+  const now = Date.now();
+  let changed = false;
+  if (Array.isArray(store.stories)) {
+    const before = store.stories.length;
+    store.stories = store.stories.filter((s) => new Date(s.expiresAt).getTime() > now);
+    if (store.stories.length !== before) changed = true;
+  }
+  if (store.notes && typeof store.notes === 'object') {
+    for (const [user, note] of Object.entries(store.notes)) {
+      if (!note || !note.text || note.expiresAt <= now) {
+        delete store.notes[user];
+        changed = true;
+      }
     }
-  } catch (err) {
-    console.error('[DB] PostgreSQL init error:', err.message);
+  }
+  if (typeof phoneOtps !== 'undefined' && phoneOtps instanceof Map) {
+    for (const [phone, rec] of phoneOtps.entries()) {
+      if (!rec || now > rec.expiresAt) {
+        phoneOtps.delete(phone);
+      }
+    }
+  }
+  if (typeof roomSeenBy !== 'undefined' && roomSeenBy instanceof Map) {
+    while (roomSeenBy.size > 500) {
+      const oldestKey = roomSeenBy.keys().next().value;
+      if (oldestKey === undefined) break;
+      roomSeenBy.delete(oldestKey);
+    }
+  }
+  if (changed) saveData(store);
+}
+
+setInterval(pruneExpiredContent, 5 * 60_000).unref();
+
+function capRoomMessages(room) {
+  if (Array.isArray(store.messages[room]) && store.messages[room].length > 200) {
+    store.messages[room] = store.messages[room].slice(-200);
   }
 }
-initPgStore();
+
+function capPosts() {
+  if (Array.isArray(store.posts) && store.posts.length > 300) {
+    store.posts = store.posts.slice(0, 300);
+  }
+}
+
+function capReports() {
+  if (Array.isArray(store.reports) && store.reports.length > 200) {
+    store.reports = store.reports.slice(-200);
+  }
+}
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -223,9 +128,15 @@ function verifyToken(token) {
 
 function isAdminUser(u) {
   if (!u) return false;
+  if (u.role === 'admin') return true;
   const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   if (adminEmail) {
-    return (u.email || '').toLowerCase() === adminEmail || (u.linkedAccounts?.google?.email || '').toLowerCase() === adminEmail;
+    const primaryMatch =
+      u.authOrigin !== 'demo-oauth' && (u.email || '').toLowerCase() === adminEmail;
+    const googleMatch =
+      u.linkedAccounts?.google?.verified === true &&
+      (u.linkedAccounts?.google?.email || '').toLowerCase() === adminEmail;
+    return primaryMatch || googleMatch;
   }
   return store.users.length > 0 && store.users[0].id === u.id;
 }
@@ -238,10 +149,47 @@ function sanitizeUser(u) {
     email: u.email,
     avatar: u.avatar,
     bio: u.bio || '',
+    hasPassword: u.hasPassword !== false,
     isAdmin: isAdminUser(u),
     createdAt: u.createdAt,
     linkedAccounts: u.linkedAccounts || {},
   };
+}
+
+function sanitizePublicUser(u) {
+  if (!u) return null;
+  const linked = u.linkedAccounts || {};
+  return {
+    id: u.id,
+    username: u.username,
+    avatar: u.avatar,
+    bio: u.bio || '',
+    isAdmin: isAdminUser(u),
+    createdAt: u.createdAt,
+    linkedAccounts: {
+      ...(linked.youtube ? { youtube: linked.youtube } : {}),
+      ...(linked.discord ? { discord: linked.discord } : {}),
+      ...(linked.gameId ? { gameId: linked.gameId } : {}),
+      ...(linked.google ? { google: { name: linked.google.name || '', linkedAt: linked.google.linkedAt } } : {}),
+      ...(linked.facebook ? { facebook: { name: linked.facebook.name || '', linkedAt: linked.facebook.linkedAt } } : {}),
+    },
+  };
+}
+
+function ensureUniqueUsername(base) {
+  const raw = String(base || 'User').trim() || 'User';
+  const taken = new Set(store.users.map((u) => String(u.username || '').toLowerCase()));
+  if (!taken.has(raw.toLowerCase())) return raw;
+  let idx = 2;
+  while (taken.has(`${raw}_${idx}`.toLowerCase())) {
+    idx += 1;
+  }
+  return `${raw}_${idx}`;
+}
+
+function isLoopbackIp(ip) {
+  const clean = String(ip || '').trim();
+  return clean === '127.0.0.1' || clean === '::1' || clean === '::ffff:127.0.0.1';
 }
 
 function getAuthUser(req) {
@@ -250,6 +198,209 @@ function getAuthUser(req) {
   const decoded = verifyToken(token);
   if (!decoded) return null;
   return store.users.find((u) => u.id === decoded.userId) || null;
+}
+
+function resolveCanonicalUsername(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return '';
+  const found = (store.users || []).find(
+    (u) => String(u.username || '').toLowerCase() === clean.toLowerCase()
+  );
+  return found ? found.username : clean;
+}
+
+function isRegisteredUsername(name) {
+  const clean = String(name || '').trim().toLowerCase();
+  if (!clean) return false;
+  return (store.users || []).some((u) => String(u.username || '').toLowerCase() === clean);
+}
+
+/**
+ * Guard against registered-username spoofing while preserving guest mode.
+ * Returns { ok: true, isGuest, user, canonicalUsername } or { ok: false, status, error }.
+ */
+function requireOwnerOrGuest(req, targetUsername) {
+  const canonical = resolveCanonicalUsername(targetUsername);
+  if (!canonical) {
+    return { ok: false, status: 400, error: 'Thiếu tên người dùng.' };
+  }
+  const registered = store.users.find(
+    (u) => String(u.username || '').toLowerCase() === canonical.toLowerCase()
+  );
+  if (!registered) {
+    return { ok: true, isGuest: true, user: null, canonicalUsername: canonical };
+  }
+  const authUser = getAuthUser(req);
+  if (!authUser) {
+    return { ok: false, status: 401, error: 'Tài khoản đã đăng ký — vui lòng đăng nhập để thực hiện.' };
+  }
+  if (String(authUser.username || '').toLowerCase() !== canonical.toLowerCase() && !isAdminUser(authUser)) {
+    return { ok: false, status: 403, error: 'Không có quyền thực hiện thao tác thay mặt tài khoản này.' };
+  }
+  return { ok: true, isGuest: false, user: authUser, canonicalUsername: canonical };
+}
+
+function requireSocketOwnerOrGuest(socket, targetUsername) {
+  const raw = String(targetUsername || '').trim();
+  const sockUser = String(socket?.data?.username || '').trim();
+  const effective = raw || sockUser;
+  if (!effective) {
+    return { ok: false, error: 'Authentication required for user action' };
+  }
+  const canonical = resolveCanonicalUsername(effective);
+  const registered = (store.users || []).find(
+    (u) => String(u.username || '').toLowerCase() === canonical.toLowerCase()
+  );
+  if (registered) {
+    const authUser = socket?.data?.authUser;
+    if (!authUser) {
+      return { ok: false, error: 'Authentication required for registered user' };
+    }
+    if (
+      String(authUser.username || '').toLowerCase() !== canonical.toLowerCase() &&
+      !isAdminUser(authUser)
+    ) {
+      return { ok: false, error: 'Not authorized for this registered user' };
+    }
+    return { ok: true, isGuest: false, user: authUser, canonicalUsername: canonical };
+  }
+  if (!sockUser) {
+    return { ok: false, error: 'Socket user registration required' };
+  }
+  if (sockUser.toLowerCase() !== canonical.toLowerCase()) {
+    return { ok: false, error: 'Username does not match registered socket identity' };
+  }
+  return { ok: true, isGuest: true, user: null, canonicalUsername: canonical };
+}
+
+function canDeleteOwnedResource(req, authorName) {
+  const authUser = getAuthUser(req);
+  if (authUser && isAdminUser(authUser)) return { ok: true };
+  const cleanAuthor = String(authorName || '').trim();
+  if (!cleanAuthor) return { ok: false, status: 403, error: 'Không có quyền xóa.' };
+  const registered = store.users.find(
+    (u) => String(u.username || '').toLowerCase() === cleanAuthor.toLowerCase()
+  );
+  if (registered) {
+    if (!authUser) {
+      return { ok: false, status: 401, error: 'Vui lòng đăng nhập để xóa nội dung của tài khoản này.' };
+    }
+    if (String(authUser.username || '').toLowerCase() !== cleanAuthor.toLowerCase()) {
+      return { ok: false, status: 403, error: 'Chỉ tác giả hoặc Admin mới có quyền xóa.' };
+    }
+    return { ok: true };
+  }
+  if (authUser && String(authUser.username || '').toLowerCase() === cleanAuthor.toLowerCase()) {
+    return { ok: true };
+  }
+  const claimedAuthor = String(req.body?.author || req.query?.author || '').trim();
+  if (claimedAuthor && claimedAuthor.toLowerCase() === cleanAuthor.toLowerCase()) {
+    return { ok: true };
+  }
+  return { ok: false, status: 403, error: 'Chỉ tác giả hoặc Admin mới có quyền xóa.' };
+}
+
+function isSafeHttpOrDataUrl(
+  url,
+  { allowData = true, dataPrefixes = ['data:image/', 'data:video/', 'data:audio/'], maxDataLength = 15 * 1024 * 1024 } = {}
+) {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:')) {
+    if (!allowData || trimmed.length > maxDataLength) return false;
+    return dataPrefixes.some((p) => trimmed.startsWith(p));
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedDiscordWebhook(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'discord.com' && host !== 'discordapp.com') return false;
+    return parsed.pathname.startsWith('/api/webhooks/');
+  } catch {
+    return false;
+  }
+}
+
+function isPrivateOrRestrictedIp(ip) {
+  const clean = String(ip || '').toLowerCase();
+  if (!clean) return true;
+  if (clean.startsWith('::ffff:')) {
+    return isPrivateOrRestrictedIp(clean.slice(7));
+  }
+  const ver = net.isIP(clean);
+  if (ver === 4) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  if (ver === 6) {
+    if (clean === '::' || clean === '::1') return true;
+    if (clean.startsWith('fc') || clean.startsWith('fd')) return true; // ULA
+    if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) return true; // link-local
+    if (clean.startsWith('ff')) return true; // multicast
+    return false;
+  }
+  return true;
+}
+
+async function validateAiBaseUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    return { ok: false, error: 'AI Base URL không hợp lệ.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'AI Base URL không được chứa thông tin xác thực trong URL.' };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (parsed.protocol === 'http:' && (host === 'localhost' || host === '127.0.0.1') && parsed.port === '11434') {
+    return { ok: true, url: parsed.toString() };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: 'AI Base URL tùy chỉnh chỉ chấp nhận HTTPS (hoặc localhost:11434 cho Ollama).' };
+  }
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return { ok: false, error: 'AI Base URL không được trỏ tới địa chỉ nội bộ.' };
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrRestrictedIp(host)) {
+      return { ok: false, error: 'AI Base URL không được trỏ tới IP nội bộ hoặc metadata.' };
+    }
+    return { ok: true, url: parsed.toString() };
+  }
+  try {
+    const records = await dns.promises.lookup(host, { all: true });
+    if (!records.length || records.some((r) => isPrivateOrRestrictedIp(r.address))) {
+      return { ok: false, error: 'Tên miền AI Base URL phân giải vào địa chỉ nội bộ không hợp lệ.' };
+    }
+  } catch {
+    return { ok: false, error: 'Không thể phân giải tên miền AI Base URL.' };
+  }
+  return { ok: true, url: parsed.toString() };
 }
 
 const app = express();
@@ -275,14 +426,45 @@ function maskKey(k) {
 
 app.get('/api/config/public', (_req, res) => {
   const gKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ];
+  if (process.env.TURN_URL) {
+    iceServers.push({
+      urls: process.env.TURN_URL,
+      ...(process.env.TURN_USERNAME ? { username: process.env.TURN_USERNAME } : {}),
+      ...(process.env.TURN_CREDENTIAL ? { credential: process.env.TURN_CREDENTIAL } : {}),
+    });
+  }
   res.json({
     aiReady: Boolean(gKey || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
     youtubeReady: Boolean(gKey),
     googleOAuthReady: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
     facebookOAuthReady: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
     rateLimitPerMin: 25,
+    iceServers,
   });
 });
+
+function isSafeAvatarValue(avatar) {
+  if (typeof avatar !== 'string') return false;
+  const trimmed = avatar.trim();
+  if (!trimmed || trimmed.length > 5 * 1024 * 1024) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('data:')) {
+    return isSafeHttpOrDataUrl(trimmed, {
+      allowData: true,
+      dataPrefixes: ['data:image/'],
+      maxDataLength: 5 * 1024 * 1024,
+    });
+  }
+  if (lower.startsWith('//') || lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
+    return false;
+  }
+  return trimmed.length <= 128;
+}
 
 function getServerOrigin(req) {
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
@@ -290,7 +472,93 @@ function getServerOrigin(req) {
   return `${proto}://${host}`;
 }
 
-function upsertOAuthUser(provider, { email, name, avatar }) {
+function resolveSafeOAuthReturnUrl(rawReturnUrl, req) {
+  const raw = String(rawReturnUrl || '').trim();
+  if (!raw) return '/';
+  if (raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\')) {
+    return raw;
+  }
+  const allowedOrigins = new Set(['https://post-chat-click.onrender.com']);
+  try {
+    allowedOrigins.add(new URL(getServerOrigin(req)).origin);
+  } catch {
+    // ignore
+  }
+  if (process.env.PUBLIC_BASE_URL) {
+    try {
+      allowedOrigins.add(new URL(process.env.PUBLIC_BASE_URL).origin);
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.toString().replace(/\/+$/, '') || '/';
+    }
+    if (parsed.protocol === 'https:' && allowedOrigins.has(parsed.origin)) {
+      return parsed.toString().replace(/\/+$/, '') || '/';
+    }
+    if (allowedOrigins.has(parsed.origin)) {
+      return parsed.toString().replace(/\/+$/, '') || '/';
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return '/';
+}
+
+function signOAuthState(returnUrl) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      returnUrl,
+      nonce: crypto.randomBytes(8).toString('hex'),
+      exp: Date.now() + 10 * 60_000,
+    })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', store.secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyOAuthState(stateToken, req) {
+  const raw = String(stateToken || '').trim();
+  if (!raw || !raw.includes('.')) return '/';
+  const [payload, sig] = raw.split('.');
+  if (!payload || !sig) return '/';
+  const expected = crypto.createHmac('sha256', store.secret).update(payload).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return '/';
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
+      return '/';
+    }
+    return resolveSafeOAuthReturnUrl(parsed.returnUrl, req);
+  } catch {
+    return '/';
+  }
+}
+
+function buildOAuthRedirectUrl(safeReturnUrl, queryPair) {
+  if (!safeReturnUrl || safeReturnUrl === '/') {
+    return `/?${queryPair}`;
+  }
+  if (safeReturnUrl.startsWith('/')) {
+    const sep = safeReturnUrl.includes('?') ? '&' : '?';
+    return `${safeReturnUrl}${sep}${queryPair}`;
+  }
+  const base = safeReturnUrl.replace(/\/+$/, '');
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}/${sep === '?' ? '?' : '&'}${queryPair}`.replace('/&', '&');
+}
+
+function upsertOAuthUser(provider, { email, name, avatar, verified = false }) {
   const cleanEmail = (email || `${provider}_${Date.now()}@postchatclick.local`).trim().toLowerCase();
   const cleanName = (name || cleanEmail.split('@')[0]).trim();
   let user = store.users.find(
@@ -299,16 +567,33 @@ function upsertOAuthUser(provider, { email, name, avatar }) {
   if (!user) {
     user = {
       id: `u-${Date.now()}`,
-      username: cleanName,
+      username: ensureUniqueUsername(cleanName),
       email: cleanEmail,
       passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      hasPassword: false,
+      authOrigin: 'oauth',
       avatar: avatar || (provider === 'google' ? '🌐' : '📘'),
       createdAt: new Date().toISOString(),
       linkedAccounts: {
-        [provider]: { email: cleanEmail, name: cleanName, linkedAt: new Date().toISOString() },
+        [provider]: {
+          email: cleanEmail,
+          name: cleanName,
+          ...(verified ? { verified: true } : {}),
+          linkedAt: new Date().toISOString(),
+        },
       },
     };
     store.users.push(user);
+    saveData(store);
+  } else if (verified) {
+    user.linkedAccounts = user.linkedAccounts || {};
+    user.linkedAccounts[provider] = {
+      ...(user.linkedAccounts[provider] || {}),
+      email: cleanEmail,
+      name: cleanName,
+      verified: true,
+      linkedAt: user.linkedAccounts[provider]?.linkedAt || new Date().toISOString(),
+    };
     saveData(store);
   }
   return signToken(user.id);
@@ -319,14 +604,14 @@ app.get('/api/auth/google/start', (req, res) => {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   if (!clientId) return res.status(400).send('Chưa cấu hình GOOGLE_CLIENT_ID trên server.');
   const origin = getServerOrigin(req);
-  const returnUrl = (req.query.returnUrl || origin).toString();
+  const returnUrl = resolveSafeOAuthReturnUrl(req.query.returnUrl, req);
   const redirectUri = `${origin}/api/auth/google/callback`;
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: 'openid email profile',
-    state: Buffer.from(returnUrl).toString('base64url'),
+    state: signOAuthState(returnUrl),
     prompt: 'select_account',
   });
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -335,11 +620,8 @@ app.get('/api/auth/google/start', (req, res) => {
 app.get('/api/auth/google/callback', async (req, res) => {
   const code = (req.query.code || '').toString();
   const origin = getServerOrigin(req);
-  let returnUrl = origin;
-  try {
-    if (req.query.state) returnUrl = Buffer.from(req.query.state.toString(), 'base64url').toString('utf8');
-  } catch {}
-  if (!code) return res.redirect(`${returnUrl}/?oauth_error=missing_code`);
+  const returnUrl = verifyOAuthState(req.query.state, req);
+  if (!code) return res.redirect(buildOAuthRedirectUrl(returnUrl, 'oauth_error=missing_code'));
 
   try {
     const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
@@ -355,7 +637,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
     });
     const tokenData = await tokenResp.json();
     if (!tokenResp.ok || !tokenData.access_token) {
-      return res.redirect(`${returnUrl}/?oauth_error=google_token_failed`);
+      return res.redirect(buildOAuthRedirectUrl(returnUrl, 'oauth_error=google_token_failed'));
     }
     const userResp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
       headers: { Authorization: `Bearer ${tokenData.access_token}` },
@@ -365,10 +647,11 @@ app.get('/api/auth/google/callback', async (req, res) => {
       email: info.email,
       name: info.name,
       avatar: info.picture,
+      verified: true,
     });
-    res.redirect(`${returnUrl}/?oauth_token=${encodeURIComponent(jwtToken)}`);
+    res.redirect(buildOAuthRedirectUrl(returnUrl, `oauth_token=${encodeURIComponent(jwtToken)}`));
   } catch {
-    res.redirect(`${returnUrl}/?oauth_error=google_exception`);
+    res.redirect(buildOAuthRedirectUrl(returnUrl, 'oauth_error=google_exception'));
   }
 });
 
@@ -377,13 +660,13 @@ app.get('/api/auth/facebook/start', (req, res) => {
   const appId = process.env.FACEBOOK_APP_ID;
   if (!appId) return res.status(400).send('Chưa cấu hình FACEBOOK_APP_ID trên server.');
   const origin = getServerOrigin(req);
-  const returnUrl = (req.query.returnUrl || origin).toString();
+  const returnUrl = resolveSafeOAuthReturnUrl(req.query.returnUrl, req);
   const redirectUri = `${origin}/api/auth/facebook/callback`;
   const params = new URLSearchParams({
     client_id: appId,
     redirect_uri: redirectUri,
     scope: 'email,public_profile',
-    state: Buffer.from(returnUrl).toString('base64url'),
+    state: signOAuthState(returnUrl),
   });
   res.redirect(`https://www.facebook.com/v19.0/dialog/oauth?${params.toString()}`);
 });
@@ -391,11 +674,8 @@ app.get('/api/auth/facebook/start', (req, res) => {
 app.get('/api/auth/facebook/callback', async (req, res) => {
   const code = (req.query.code || '').toString();
   const origin = getServerOrigin(req);
-  let returnUrl = origin;
-  try {
-    if (req.query.state) returnUrl = Buffer.from(req.query.state.toString(), 'base64url').toString('utf8');
-  } catch {}
-  if (!code) return res.redirect(`${returnUrl}/?oauth_error=missing_code`);
+  const returnUrl = verifyOAuthState(req.query.state, req);
+  if (!code) return res.redirect(buildOAuthRedirectUrl(returnUrl, 'oauth_error=missing_code'));
 
   try {
     const tokenParams = new URLSearchParams({
@@ -407,7 +687,7 @@ app.get('/api/auth/facebook/callback', async (req, res) => {
     const tokenResp = await fetch(`https://graph.facebook.com/v19.0/oauth/access_token?${tokenParams.toString()}`);
     const tokenData = await tokenResp.json();
     if (!tokenResp.ok || !tokenData.access_token) {
-      return res.redirect(`${returnUrl}/?oauth_error=facebook_token_failed`);
+      return res.redirect(buildOAuthRedirectUrl(returnUrl, 'oauth_error=facebook_token_failed'));
     }
     const userResp = await fetch(
       `https://graph.facebook.com/me?fields=id,name,email,picture.type(large)&access_token=${encodeURIComponent(tokenData.access_token)}`
@@ -418,13 +698,19 @@ app.get('/api/auth/facebook/callback', async (req, res) => {
       name: info.name,
       avatar: info.picture?.data?.url,
     });
-    res.redirect(`${returnUrl}/?oauth_token=${encodeURIComponent(jwtToken)}`);
+    res.redirect(buildOAuthRedirectUrl(returnUrl, `oauth_token=${encodeURIComponent(jwtToken)}`));
   } catch {
-    res.redirect(`${returnUrl}/?oauth_error=facebook_exception`);
+    res.redirect(buildOAuthRedirectUrl(returnUrl, 'oauth_error=facebook_exception'));
   }
 });
 
 app.post('/api/config/keys', (req, res) => {
+  const authUser = getAuthUser(req);
+  const ip = req.ip || req.socket?.remoteAddress || '';
+  const allowBootstrap = store.users.length === 0 && isLoopbackIp(ip);
+  if (!isAdminUser(authUser) && !allowBootstrap) {
+    return res.status(403).json({ error: 'Chỉ Admin mới có quyền cập nhật API Keys máy chủ.' });
+  }
   const { googleApiKey, openaiApiKey, groqApiKey } = req.body || {};
   if (typeof googleApiKey === 'string' && googleApiKey.trim()) {
     process.env.GEMINI_API_KEY = googleApiKey.trim();
@@ -445,6 +731,7 @@ app.post('/api/config/keys', (req, res) => {
     '',
   ].join('\n');
   try {
+    fs.mkdirSync(path.dirname(ENV_FILE), { recursive: true });
     fs.writeFileSync(ENV_FILE, envContent, 'utf8');
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -460,13 +747,19 @@ app.post('/api/auth/change-password', (req, res) => {
   const user = getAuthUser(req);
   if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
   const { currentPassword, newPassword } = req.body || {};
-  if (!newPassword || newPassword.length < 6) {
+  if (typeof newPassword !== 'string' || newPassword.length < 6) {
     return res.status(400).json({ error: 'Mật khẩu mới phải từ 6 ký tự trở lên.' });
   }
-  if (user.passwordHash && currentPassword && !verifyPassword(currentPassword, user.passwordHash)) {
-    return res.status(401).json({ error: 'Mật khẩu hiện tại không đúng.' });
+  if (user.passwordHash && user.hasPassword !== false) {
+    if (currentPassword !== undefined && currentPassword !== null && typeof currentPassword !== 'string') {
+      return res.status(400).json({ error: 'Mật khẩu hiện tại không hợp lệ.' });
+    }
+    if (!currentPassword || !verifyPassword(currentPassword, user.passwordHash)) {
+      return res.status(401).json({ error: 'Mật khẩu hiện tại không đúng.' });
+    }
   }
   user.passwordHash = hashPassword(newPassword);
+  user.hasPassword = true;
   saveData(store);
   res.json({ ok: true, message: 'Đã đổi mật khẩu thành công!' });
 });
@@ -511,6 +804,8 @@ app.post('/api/auth/register', (req, res) => {
     username: cleanName,
     email: cleanEmail,
     passwordHash: hashPassword(password),
+    hasPassword: true,
+    authOrigin: 'password',
     avatar: avatar || '😎',
     createdAt: new Date().toISOString(),
     linkedAccounts: {},
@@ -552,6 +847,9 @@ app.post('/api/auth/link', (req, res) => {
   if (!value || (typeof value === 'string' && !value.trim())) {
     delete user.linkedAccounts[provider];
   } else {
+    if (provider === 'google') {
+      return res.status(403).json({ error: 'Liên kết Google yêu cầu xác thực OAuth.' });
+    }
     user.linkedAccounts[provider] = value;
   }
   saveData(store);
@@ -562,10 +860,10 @@ app.post('/api/auth/avatar', (req, res) => {
   const user = getAuthUser(req);
   if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để đổi ảnh đại diện.' });
   const { avatar } = req.body || {};
-  if (!avatar || typeof avatar !== 'string') {
-    return res.status(400).json({ error: 'Dữ liệu ảnh không hợp lệ.' });
+  if (!isSafeAvatarValue(avatar)) {
+    return res.status(400).json({ error: 'Dữ liệu ảnh đại diện không hợp lệ.' });
   }
-  user.avatar = avatar;
+  user.avatar = avatar.trim();
   saveData(store);
   res.json({ user: sanitizeUser(user) });
 });
@@ -579,13 +877,15 @@ app.post('/api/auth/bio', (req, res) => {
 });
 
 app.get('/api/profile/stats', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername((req.query.username || '').toString().trim());
   if (!username) return res.json({ postsCount: 0, followersCount: 0, followingCount: 0, friendsCount: 0, totalLikes: 0 });
-  const userPosts = store.posts.filter((p) => p.author === username);
+  const userPosts = store.posts.filter((p) => String(p.author || '').toLowerCase() === username.toLowerCase());
   const totalLikes = userPosts.reduce((sum, p) => sum + (p.likes || 0), 0);
   let followersCount = 0;
   for (const list of Object.values(store.follows || {})) {
-    if (list.includes(username)) followersCount += 1;
+    if (Array.isArray(list) && list.some((t) => String(t || '').toLowerCase() === username.toLowerCase())) {
+      followersCount += 1;
+    }
   }
   const followingCount = (store.follows?.[username] || []).length;
   const friendsCount = (store.friends?.[username] || []).length;
@@ -600,19 +900,22 @@ app.get('/api/profile/stats', (req, res) => {
 
 // Bookmarks APIs
 app.get('/api/bookmarks', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername((req.query.username || '').toString().trim());
   res.json((store.bookmarks && store.bookmarks[username]) || []);
 });
 
 app.post('/api/bookmarks/toggle', (req, res) => {
   const { username, postId } = req.body || {};
   if (!username || !postId) return res.status(400).json({ error: 'Thiếu thông tin.' });
+  const guard = requireOwnerOrGuest(req, username);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const actor = guard.canonicalUsername;
   if (!store.bookmarks) store.bookmarks = {};
-  const list = store.bookmarks[username] || [];
+  const list = store.bookmarks[actor] || [];
   const idx = list.indexOf(postId);
   if (idx >= 0) list.splice(idx, 1);
   else list.unshift(postId);
-  store.bookmarks[username] = list;
+  store.bookmarks[actor] = list;
   saveData(store);
   res.json({ bookmarks: list });
 });
@@ -644,9 +947,11 @@ app.post('/api/auth/phone/verify', (req, res) => {
   if (!user) {
     user = {
       id: `u-${Date.now()}`,
-      username: `User_${phone.slice(-4)}`,
+      username: ensureUniqueUsername(`User_${phone.slice(-4)}`),
       email: '',
       passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      hasPassword: false,
+      authOrigin: 'phone',
       avatar: '📱',
       createdAt: new Date().toISOString(),
       linkedAccounts: { phone },
@@ -657,7 +962,7 @@ app.post('/api/auth/phone/verify', (req, res) => {
   res.json({ token: signToken(user.id), user: sanitizeUser(user) });
 });
 
-// Social OAuth Login (Google & Facebook)
+// Social OAuth Login (Demo-scoped when no real OAuth token is verified)
 app.post('/api/auth/oauth', (req, res) => {
   const { provider, email, name } = req.body || {};
   if (!['google', 'facebook'].includes(provider)) {
@@ -665,17 +970,25 @@ app.post('/api/auth/oauth', (req, res) => {
   }
   const cleanEmail = (email || `${provider}_${Date.now()}@omnihub.local`).trim().toLowerCase();
   const cleanName = (name || cleanEmail.split('@')[0]).trim();
-  let user = store.users.find(
+  const existing = store.users.find(
     (u) =>
       u.linkedAccounts?.[provider]?.email === cleanEmail ||
       (cleanEmail && u.email === cleanEmail)
   );
+  if (existing && (existing.authOrigin !== 'demo-oauth' || existing.hasPassword === true)) {
+    return res.status(403).json({
+      error: 'Email này thuộc tài khoản đã đăng ký mật khẩu hoặc OAuth xác thực. Vui lòng đăng nhập đúng phương thức.',
+    });
+  }
+  let user = existing;
   if (!user) {
     user = {
       id: `u-${Date.now()}`,
-      username: cleanName,
+      username: ensureUniqueUsername(cleanName),
       email: cleanEmail,
       passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+      hasPassword: false,
+      authOrigin: 'demo-oauth',
       avatar: provider === 'google' ? '🌐' : '📘',
       createdAt: new Date().toISOString(),
       linkedAccounts: {
@@ -697,32 +1010,48 @@ app.post('/api/auth/google-verify', async (req, res) => {
     if (!resp.ok || !info.email) {
       return res.status(401).json({ error: 'Google Token không hợp lệ.' });
     }
+    const cleanEmail = String(info.email || '').trim().toLowerCase();
     const authUser = getAuthUser(req);
     if (authUser) {
       authUser.linkedAccounts = authUser.linkedAccounts || {};
       authUser.linkedAccounts.google = {
-        email: info.email,
-        name: info.name || info.email,
+        email: cleanEmail,
+        name: info.name || cleanEmail,
         picture: info.picture,
+        verified: true,
         linkedAt: new Date().toISOString(),
       };
       saveData(store);
       return res.json({ token: signToken(authUser.id), user: sanitizeUser(authUser) });
     }
-    let user = store.users.find((u) => u.linkedAccounts?.google?.email === info.email || u.email === info.email);
+    let user = store.users.find(
+      (u) => (u.linkedAccounts?.google?.email || '').toLowerCase() === cleanEmail || (u.email || '').toLowerCase() === cleanEmail
+    );
     if (!user) {
       user = {
         id: `u-${Date.now()}`,
-        username: info.name || info.email.split('@')[0],
-        email: info.email,
+        username: ensureUniqueUsername(info.name || cleanEmail.split('@')[0]),
+        email: cleanEmail,
         passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
+        hasPassword: false,
+        authOrigin: 'oauth',
         avatar: '🌐',
         createdAt: new Date().toISOString(),
         linkedAccounts: {
-          google: { email: info.email, name: info.name || info.email, linkedAt: new Date().toISOString() },
+          google: { email: cleanEmail, name: info.name || cleanEmail, verified: true, linkedAt: new Date().toISOString() },
         },
       };
       store.users.push(user);
+      saveData(store);
+    } else {
+      user.linkedAccounts = user.linkedAccounts || {};
+      user.linkedAccounts.google = {
+        ...(user.linkedAccounts.google || {}),
+        email: cleanEmail,
+        name: info.name || cleanEmail,
+        verified: true,
+        linkedAt: user.linkedAccounts.google?.linkedAt || new Date().toISOString(),
+      };
       saveData(store);
     }
     res.json({ token: signToken(user.id), user: sanitizeUser(user) });
@@ -763,6 +1092,7 @@ app.post('/api/posts/:id/report', (req, res) => {
     reason,
     createdAt: new Date().toISOString(),
   });
+  capReports();
   saveData(store);
   res.json({ ok: true, message: 'Đã gửi báo cáo bài viết!' });
 });
@@ -782,6 +1112,7 @@ app.post('/api/reports', (req, res) => {
     reason,
     createdAt: new Date().toISOString(),
   });
+  capReports();
   saveData(store);
   res.json({ ok: true, message: 'Đã gửi báo cáo tới quản trị viên!' });
 });
@@ -834,7 +1165,7 @@ function computeBadge(points) {
 }
 
 app.get('/api/gamification', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername(req.query.username || '');
   const today = new Date().toISOString().slice(0, 10);
   const g = (store.gamification && store.gamification[username]) || { points: 0, streak: 0, lastCheckIn: '' };
   res.json({
@@ -846,8 +1177,11 @@ app.get('/api/gamification', (req, res) => {
 });
 
 app.post('/api/gamification/checkin', (req, res) => {
-  const username = (req.body?.username || '').toString().trim();
-  if (!username) return res.status(400).json({ error: 'Thiếu tên người dùng.' });
+  const rawName = (req.body?.username || '').toString().trim();
+  if (!rawName) return res.status(400).json({ error: 'Thiếu tên người dùng.' });
+  const guard = requireOwnerOrGuest(req, rawName);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const username = guard.canonicalUsername;
   if (!store.gamification) store.gamification = {};
   const today = new Date().toISOString().slice(0, 10);
   const g = store.gamification[username] || { points: 0, streak: 0, lastCheckIn: '' };
@@ -865,6 +1199,7 @@ app.post('/api/gamification/checkin', (req, res) => {
   g.lastCheckIn = today;
   store.gamification[username] = g;
   saveData(store);
+  io.emit('points-updated', { username, points: g.points });
   res.json({
     already: false,
     points: g.points,
@@ -899,17 +1234,26 @@ function emitAppNotification(targetUser, payload) {
   };
   if (!targetUser) {
     io.emit('app-notification', notif);
-    return;
+    return notif;
   }
+  const canonicalTarget = resolveCanonicalUsername(targetUser);
+  if (!store.notifications) store.notifications = {};
+  const existing = Array.isArray(store.notifications[canonicalTarget]) ? store.notifications[canonicalTarget] : [];
+  store.notifications[canonicalTarget] = [notif, ...existing].slice(0, 50);
+  saveData(store);
   for (const [sid, u] of onlineUsers.entries()) {
-    if (u.username === targetUser) {
+    if (String(u.username || '').toLowerCase() === canonicalTarget.toLowerCase()) {
       io.to(sid).emit('app-notification', notif);
     }
   }
+  if (typeof moduleCtx !== 'undefined' && typeof moduleCtx.onAppNotification === 'function') {
+    Promise.resolve(moduleCtx.onAppNotification(canonicalTarget, notif)).catch(() => {});
+  }
+  return notif;
 }
 
 app.get('/api/shop/state', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername(req.query.username || '');
   const today = new Date().toISOString().slice(0, 10);
   const g = (store.gamification && store.gamification[username]) || { points: 0, streak: 0, lastFreeSpin: '' };
   const cosmetics = getUserCosmetics(username);
@@ -928,8 +1272,11 @@ app.post('/api/shop/wheel', (req, res) => {
   if (!checkRateLimit(`wheel:${req.ip}`, 30, 60_000)) {
     return res.status(429).json({ error: 'Quay quá nhanh, vui lòng đợi giây lát.' });
   }
-  const username = (req.body?.username || '').toString().trim();
-  if (!username) return res.status(400).json({ error: 'Thiếu tên người dùng.' });
+  const rawName = (req.body?.username || '').toString().trim();
+  if (!rawName) return res.status(400).json({ error: 'Thiếu tên người dùng.' });
+  const guard = requireOwnerOrGuest(req, rawName);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const username = guard.canonicalUsername;
   if (!store.gamification) store.gamification = {};
   const today = new Date().toISOString().slice(0, 10);
   const g = store.gamification[username] || { points: 0, streak: 0, lastCheckIn: '', lastFreeSpin: '' };
@@ -957,6 +1304,7 @@ app.post('/api/shop/wheel', (req, res) => {
   if (isFree) g.lastFreeSpin = today;
   store.gamification[username] = g;
   saveData(store);
+  io.emit('points-updated', { username, points: g.points });
   res.json({
     ok: true,
     segmentIndex: idx,
@@ -968,15 +1316,17 @@ app.post('/api/shop/wheel', (req, res) => {
 });
 
 app.get('/api/users/profile', (req, res) => {
-  const target = (req.query.username || '').toString().trim();
-  if (!target) return res.status(400).json({ error: 'Thiếu username.' });
-  const userObj = store.users.find((u) => u.username === target);
-  const onlineObj = Array.from(onlineUsers.values()).find((u) => u.username === target);
+  const rawTarget = (req.query.username || '').toString().trim();
+  if (!rawTarget) return res.status(400).json({ error: 'Thiếu username.' });
+  const target = resolveCanonicalUsername(rawTarget);
+  const targetLower = target.toLowerCase();
+  const userObj = store.users.find((u) => String(u.username || '').toLowerCase() === targetLower);
+  const onlineObj = Array.from(onlineUsers.values()).find((u) => String(u.username || '').toLowerCase() === targetLower);
   const g = (store.gamification && store.gamification[target]) || { points: 0, streak: 0 };
   const cos = getUserCosmetics(target);
   let followers = 0;
   for (const list of Object.values(store.follows || {})) {
-    if (Array.isArray(list) && list.includes(target)) followers++;
+    if (Array.isArray(list) && list.some((t) => String(t || '').toLowerCase() === targetLower)) followers++;
   }
   res.json({
     username: target,
@@ -998,10 +1348,13 @@ app.get('/api/mascots', (_req, res) => {
 });
 
 app.post('/api/mascots', (req, res) => {
-  const username = (req.body?.username || '').toString().trim();
+  const rawName = (req.body?.username || '').toString().trim();
   const pet = (req.body?.pet || 'cat').toString().trim();
   const mood = (req.body?.mood || 'happy').toString().trim();
-  if (!username) return res.status(400).json({ error: 'Thiếu username.' });
+  if (!rawName) return res.status(400).json({ error: 'Thiếu username.' });
+  const guard = requireOwnerOrGuest(req, rawName);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const username = guard.canonicalUsername;
   if (!store.mascots) store.mascots = {};
   store.mascots[username] = { pet, mood };
   for (const [sid, u] of onlineUsers.entries()) {
@@ -1016,10 +1369,13 @@ app.post('/api/mascots', (req, res) => {
 });
 
 app.post('/api/shop/buy', (req, res) => {
-  const username = (req.body?.username || '').toString().trim();
+  const rawName = (req.body?.username || '').toString().trim();
   const itemId = (req.body?.itemId || '').toString().trim();
   const item = SHOP_ITEMS.find((i) => i.id === itemId);
-  if (!username || !item) return res.status(400).json({ error: 'Thông tin mua vật phẩm không hợp lệ.' });
+  if (!rawName || !item) return res.status(400).json({ error: 'Thông tin mua vật phẩm không hợp lệ.' });
+  const guard = requireOwnerOrGuest(req, rawName);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const username = guard.canonicalUsername;
   if (!store.gamification) store.gamification = {};
   if (!store.cosmetics) store.cosmetics = {};
 
@@ -1041,14 +1397,18 @@ app.post('/api/shop/buy', (req, res) => {
   store.cosmetics[username] = cos;
   saveData(store);
   io.emit('cosmetics-updated', { username, cosmetics: cos });
+  io.emit('points-updated', { username, points: g.points });
   res.json({ ok: true, points: g.points, cosmetics: cos });
 });
 
 app.post('/api/shop/equip', (req, res) => {
-  const username = (req.body?.username || '').toString().trim();
+  const rawName = (req.body?.username || '').toString().trim();
   const itemId = (req.body?.itemId || '').toString().trim();
   const type = (req.body?.type || '').toString().trim();
-  if (!username) return res.status(400).json({ error: 'Thiếu username.' });
+  if (!rawName) return res.status(400).json({ error: 'Thiếu username.' });
+  const guard = requireOwnerOrGuest(req, rawName);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const username = guard.canonicalUsername;
   const cos = getUserCosmetics(username);
   if (itemId && !cos.owned.includes(itemId)) {
     return res.status(400).json({ error: 'Bạn chưa sở hữu vật phẩm này.' });
@@ -1106,14 +1466,14 @@ function getTodayQuestState(username) {
 }
 
 function trackQuest(username, field) {
-  const key = String(username || '').trim();
+  const key = resolveCanonicalUsername(username);
   if (!key) return;
   const q = getTodayQuestState(key);
   q[field] = (q[field] || 0) + 1;
 }
 
 app.get('/api/quests', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername(req.query.username || '');
   if (!username) return res.json({ quests: [], points: 0 });
   const q = getTodayQuestState(username);
   const g = (store.gamification && store.gamification[username]) || { points: 0 };
@@ -1131,10 +1491,13 @@ app.get('/api/quests', (req, res) => {
 });
 
 app.post('/api/quests/claim', (req, res) => {
-  const username = (req.body?.username || '').toString().trim();
+  const rawName = (req.body?.username || '').toString().trim();
   const questId = (req.body?.questId || '').toString().trim();
   const def = DAILY_QUEST_DEFS.find((d) => d.id === questId);
-  if (!username || !def) return res.status(400).json({ error: 'Nhiệm vụ không hợp lệ.' });
+  if (!rawName || !def) return res.status(400).json({ error: 'Nhiệm vụ không hợp lệ.' });
+  const guard = requireOwnerOrGuest(req, rawName);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const username = guard.canonicalUsername;
   const q = getTodayQuestState(username);
   if (q.claimed.includes(def.id)) {
     return res.status(400).json({ error: 'Bạn đã nhận thưởng nhiệm vụ này hôm nay rồi.' });
@@ -1148,6 +1511,7 @@ app.post('/api/quests/claim', (req, res) => {
   store.gamification[username] = g;
   q.claimed.push(def.id);
   saveData(store);
+  io.emit('points-updated', { username, points: g.points });
   res.json({
     ok: true,
     points: g.points,
@@ -1182,14 +1546,17 @@ app.get('/api/notes', (_req, res) => {
 });
 
 app.post('/api/notes', (req, res) => {
-  const username = (req.body?.username || '').toString().trim();
+  const rawUsername = (req.body?.username || '').toString().trim();
   const text = (req.body?.text || '').toString().trim().slice(0, 60);
-  if (!username) return res.status(400).json({ error: 'Thiếu username.' });
+  if (!rawUsername) return res.status(400).json({ error: 'Thiếu username.' });
+  const guard = requireOwnerOrGuest(req, rawUsername);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const actor = guard.canonicalUsername;
   if (!store.notes) store.notes = {};
   if (!text) {
-    delete store.notes[username];
+    delete store.notes[actor];
   } else {
-    store.notes[username] = {
+    store.notes[actor] = {
       text,
       createdAt: Date.now(),
       expiresAt: Date.now() + 24 * 60 * 60 * 1000,
@@ -1205,13 +1572,24 @@ app.post('/api/notes', (req, res) => {
 app.get('/api/search', (req, res) => {
   const q = (req.query.q || '').toString().trim().toLowerCase();
   if (!q) return res.json({ users: [], groups: [], posts: [] });
+  const authUser = getAuthUser(req);
+  const authLower = authUser ? String(authUser.username || '').toLowerCase() : '';
   const users = store.users
     .filter((u) => u.username.toLowerCase().includes(q) || (u.bio || '').toLowerCase().includes(q))
     .slice(0, 5)
-    .map(sanitizeUser);
-  const groups = (store.groups || [])
-    .filter((g) => g.name.toLowerCase().includes(q))
-    .slice(0, 5);
+    .map(sanitizePublicUser);
+  const groups = !authUser
+    ? []
+    : (store.groups || [])
+        .filter((g) => {
+          if (!String(g.name || '').toLowerCase().includes(q)) return false;
+          if (isAdminUser(authUser)) return true;
+          return (
+            (Array.isArray(g.members) && g.members.some((m) => String(m).toLowerCase() === authLower)) ||
+            String(g.createdBy || '').toLowerCase() === authLower
+          );
+        })
+        .slice(0, 5);
   const posts = store.posts
     .filter((p) => (p.content || '').toLowerCase().includes(q) || p.author.toLowerCase().includes(q))
     .slice(0, 5);
@@ -1219,31 +1597,75 @@ app.get('/api/search', (req, res) => {
 });
 
 app.get('/api/blocks', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername((req.query.username || '').toString().trim());
   res.json((store.blocks && store.blocks[username]) || []);
 });
 
 app.post('/api/blocks/toggle', (req, res) => {
   const { blocker, target } = req.body || {};
-  if (!blocker || !target || blocker === target) return res.status(400).json({ error: 'Không hợp lệ.' });
+  const rawBlocker = String(blocker || '').trim();
+  const rawTarget = String(target || '').trim();
+  if (!rawBlocker || !rawTarget) return res.status(400).json({ error: 'Không hợp lệ.' });
+  const guard = requireOwnerOrGuest(req, rawBlocker);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const actor = guard.canonicalUsername;
+  const cleanTarget = resolveCanonicalUsername(rawTarget);
+  if (!cleanTarget || actor.toLowerCase() === cleanTarget.toLowerCase()) {
+    return res.status(400).json({ error: 'Không hợp lệ.' });
+  }
   if (!store.blocks) store.blocks = {};
-  const list = store.blocks[blocker] || [];
-  const idx = list.indexOf(target);
+  const list = store.blocks[actor] || [];
+  const idx = list.findIndex((u) => String(u || '').toLowerCase() === cleanTarget.toLowerCase());
   if (idx >= 0) list.splice(idx, 1);
-  else list.push(target);
-  store.blocks[blocker] = list;
+  else list.push(cleanTarget);
+  store.blocks[actor] = list;
   saveData(store);
   res.json({ blocks: list });
 });
 
 app.post('/api/posts', (req, res) => {
-  const { author, avatar, content, imageUrl, videoUrl, audioUrl, badges, poll, location } = req.body || {};
+  const { author, avatar, content, imageUrl, videoUrl, audioUrl, poll, location } = req.body || {};
+  const rawAuthor = (author || 'Người dùng').trim();
+  const guard = requireOwnerOrGuest(req, rawAuthor);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const canonicalAuthor = guard.canonicalUsername;
+
+  const cleanImageUrl = imageUrl ? String(imageUrl).trim() : '';
+  const cleanVideoUrl = videoUrl ? String(videoUrl).trim() : '';
+  const cleanAudioUrl = audioUrl ? String(audioUrl).trim() : '';
+  const cleanAvatar = avatar ? String(avatar).trim() : '😎';
+
+  if (cleanImageUrl && !isSafeHttpOrDataUrl(cleanImageUrl, { allowData: true, dataPrefixes: ['data:image/'], maxDataLength: 10 * 1024 * 1024 })) {
+    return res.status(400).json({ error: 'URL hình ảnh không hợp lệ.' });
+  }
+  if (cleanVideoUrl && !isSafeHttpOrDataUrl(cleanVideoUrl, { allowData: true, dataPrefixes: ['data:video/'], maxDataLength: 15 * 1024 * 1024 })) {
+    return res.status(400).json({ error: 'URL video không hợp lệ.' });
+  }
+  if (cleanAudioUrl && !isSafeHttpOrDataUrl(cleanAudioUrl, { allowData: true, dataPrefixes: ['data:audio/'], maxDataLength: 10 * 1024 * 1024 })) {
+    return res.status(400).json({ error: 'URL âm thanh không hợp lệ.' });
+  }
+  if (!isSafeAvatarValue(cleanAvatar)) {
+    return res.status(400).json({ error: 'Avatar không hợp lệ.' });
+  }
+
   const hasPoll = poll && Array.isArray(poll.options) && poll.options.filter((o) => String(o || '').trim()).length >= 2;
   const hasLocation = location && String(location.label || '').trim();
-  const hasAudio = Boolean(audioUrl && String(audioUrl).trim());
-  if ((!content || !content.trim()) && (!imageUrl || !imageUrl.trim()) && (!videoUrl || !videoUrl.trim()) && !hasAudio && !hasPoll && !hasLocation) {
+  const hasAudio = Boolean(cleanAudioUrl);
+  if ((!content || !content.trim()) && !cleanImageUrl && !cleanVideoUrl && !hasAudio && !hasPoll && !hasLocation) {
     return res.status(400).json({ error: 'Vui lòng nhập nội dung, chọn ảnh, video, ghi âm, bình chọn hoặc vị trí để đăng bài.' });
   }
+
+  // Derive trusted server badges (never trust client-supplied badges)
+  const serverBadges = [];
+  if (guard.user?.linkedAccounts?.google) {
+    serverBadges.push('Google Verified');
+  }
+  const cosBadge = store.cosmetics?.[canonicalAuthor]?.activeBadge;
+  if (cosBadge) {
+    const item = SHOP_ITEMS.find((i) => i.id === cosBadge);
+    if (item) serverBadges.push(item.name);
+  }
+
   const cleanPoll = hasPoll
     ? {
         question: String(poll.question || content || 'Bình chọn').trim(),
@@ -1264,13 +1686,13 @@ app.post('/api/posts', (req, res) => {
     : undefined;
   const newPost = {
     id: `post-${Date.now()}`,
-    author: (author || 'Người dùng').trim(),
-    avatar: avatar || '😎',
-    badges: Array.isArray(badges) ? badges : [],
+    author: canonicalAuthor,
+    avatar: guard.user?.avatar || cleanAvatar,
+    badges: serverBadges,
     content: (content || '').trim(),
-    imageUrl: imageUrl ? imageUrl.trim() : '',
-    videoUrl: videoUrl ? videoUrl.trim() : '',
-    ...(hasAudio ? { audioUrl: String(audioUrl).trim() } : {}),
+    imageUrl: cleanImageUrl,
+    videoUrl: cleanVideoUrl,
+    ...(hasAudio ? { audioUrl: cleanAudioUrl } : {}),
     ...(cleanPoll ? { poll: cleanPoll } : {}),
     ...(cleanLocation ? { location: cleanLocation } : {}),
     createdAt: new Date().toISOString(),
@@ -1280,6 +1702,7 @@ app.post('/api/posts', (req, res) => {
     comments: [],
   };
   store.posts.unshift(newPost);
+  capPosts();
   trackQuest(newPost.author, 'posts');
   saveData(store);
   io.emit('new-post', newPost);
@@ -1288,13 +1711,16 @@ app.post('/api/posts', (req, res) => {
 
 app.post('/api/posts/:id/vote', (req, res) => {
   const { username, optionIndex } = req.body || {};
+  const rawVoter = String(username || 'Người dùng').trim();
+  const guard = requireOwnerOrGuest(req, rawVoter);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const voter = guard.canonicalUsername;
   const post = store.posts.find((p) => p.id === req.params.id);
   if (!post || !post.poll) return res.status(404).json({ error: 'Không tìm thấy bình chọn.' });
-  const idx = Number(optionIndex);
-  if (Number.isNaN(idx) || idx < 0 || idx >= post.poll.options.length) {
+  if (typeof optionIndex !== 'number' || !Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= post.poll.options.length) {
     return res.status(400).json({ error: 'Lựa chọn không hợp lệ.' });
   }
-  const voter = String(username || 'Người dùng').trim();
+  const idx = optionIndex;
   const alreadyVoted = post.poll.options[idx].votes.includes(voter);
   for (const opt of post.poll.options) {
     opt.votes = opt.votes.filter((v) => v !== voter);
@@ -1310,6 +1736,9 @@ app.post('/api/posts/:id/vote', (req, res) => {
 app.delete('/api/posts/:id', (req, res) => {
   const idx = store.posts.findIndex((p) => p.id === req.params.id);
   if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+  const post = store.posts[idx];
+  const delCheck = canDeleteOwnedResource(req, post.author);
+  if (!delCheck.ok) return res.status(delCheck.status).json({ error: delCheck.error });
   store.posts.splice(idx, 1);
   saveData(store);
   io.emit('post-deleted', req.params.id);
@@ -1318,9 +1747,12 @@ app.delete('/api/posts/:id', (req, res) => {
 
 app.post('/api/posts/:id/like', (req, res) => {
   const { username, reaction = '👍' } = req.body || {};
+  const rawUser = String(username || 'Người dùng').trim();
+  const guard = requireOwnerOrGuest(req, rawUser);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const user = guard.canonicalUsername;
   const post = store.posts.find((p) => p.id === req.params.id);
   if (!post) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
-  const user = username || 'Người dùng';
   if (!post.reactions) post.reactions = {};
   if (post.reactions[user] === reaction) {
     delete post.reactions[user];
@@ -1345,7 +1777,7 @@ app.post('/api/posts/:id/like', (req, res) => {
 
 // Follow / Unfollow APIs
 app.get('/api/follows', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername((req.query.username || '').toString().trim());
   const following = username ? store.follows[username] || [] : [];
   const followersCount = {};
   for (const list of Object.values(store.follows)) {
@@ -1358,14 +1790,23 @@ app.get('/api/follows', (req, res) => {
 
 app.post('/api/follows/toggle', (req, res) => {
   const { follower, target } = req.body || {};
-  if (!follower || !target || follower === target) {
+  const rawFollower = String(follower || '').trim();
+  const rawTarget = String(target || '').trim();
+  if (!rawFollower || !rawTarget) {
     return res.status(400).json({ error: 'Không thể tự theo dõi chính mình.' });
   }
-  const current = store.follows[follower] || [];
-  const idx = current.indexOf(target);
+  const guard = requireOwnerOrGuest(req, rawFollower);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const actor = guard.canonicalUsername;
+  const cleanTarget = resolveCanonicalUsername(rawTarget);
+  if (!cleanTarget || actor.toLowerCase() === cleanTarget.toLowerCase()) {
+    return res.status(400).json({ error: 'Không thể tự theo dõi chính mình.' });
+  }
+  const current = store.follows[actor] || [];
+  const idx = current.findIndex((u) => String(u || '').toLowerCase() === cleanTarget.toLowerCase());
   if (idx >= 0) current.splice(idx, 1);
-  else current.push(target);
-  store.follows[follower] = current;
+  else current.push(cleanTarget);
+  store.follows[actor] = current;
   saveData(store);
   io.emit('follows-updated');
   res.json({ ok: true, following: current });
@@ -1379,17 +1820,35 @@ app.get('/api/stories', (_req, res) => {
 });
 
 app.post('/api/stories', (req, res) => {
-  const { author, avatar, mediaUrl, text, bgColor } = req.body || {};
-  if (!mediaUrl && (!text || !text.trim())) {
-    return res.status(400).json({ error: 'Vui lòng chọn ảnh hoặc nhập nội dung Story.' });
+  const { author, avatar, mediaUrl, videoUrl, text, bgColor } = req.body || {};
+  const rawAuthor = (author || 'Người dùng').trim();
+  const guard = requireOwnerOrGuest(req, rawAuthor);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const cleanAuthor = guard.canonicalUsername;
+  const cleanMediaUrl = mediaUrl ? String(mediaUrl).trim() : '';
+  const cleanVideoUrl = videoUrl ? String(videoUrl).trim() : '';
+  if (cleanMediaUrl && !isSafeHttpOrDataUrl(cleanMediaUrl, { allowData: true, dataPrefixes: ['data:image/', 'data:video/'], maxDataLength: 15 * 1024 * 1024 })) {
+    return res.status(400).json({ error: 'URL media Story không hợp lệ.' });
+  }
+  if (cleanVideoUrl && !isSafeHttpOrDataUrl(cleanVideoUrl, { allowData: true, dataPrefixes: ['data:video/'], maxDataLength: 15 * 1024 * 1024 })) {
+    return res.status(400).json({ error: 'URL video Story không hợp lệ.' });
+  }
+  if (avatar && !isSafeAvatarValue(String(avatar))) {
+    return res.status(400).json({ error: 'Avatar không hợp lệ.' });
+  }
+  if (!cleanMediaUrl && !cleanVideoUrl && (!text || !text.trim())) {
+    return res.status(400).json({ error: 'Vui lòng chọn ảnh, video hoặc nhập nội dung Story.' });
   }
   const story = {
     id: `st-${Date.now()}`,
-    author: (author || 'Người dùng').trim(),
-    avatar: avatar || '',
-    mediaUrl: mediaUrl || '',
+    author: cleanAuthor,
+    avatar: guard.user?.avatar || avatar || '',
+    mediaUrl: cleanMediaUrl,
+    ...(cleanVideoUrl ? { videoUrl: cleanVideoUrl } : {}),
     text: (text || '').trim(),
     bgColor: bgColor || '#1e3a8a',
+    views: [],
+    reactions: {},
     createdAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
   };
@@ -1401,6 +1860,10 @@ app.post('/api/stories', (req, res) => {
 });
 
 app.delete('/api/stories/:id', (req, res) => {
+  const st = (store.stories || []).find((s) => s.id === req.params.id);
+  if (!st) return res.status(404).json({ error: 'Story không còn tồn tại.' });
+  const delCheck = canDeleteOwnedResource(req, st.author);
+  if (!delCheck.ok) return res.status(delCheck.status).json({ error: delCheck.error });
   store.stories = (store.stories || []).filter((s) => s.id !== req.params.id);
   saveData(store);
   io.emit('stories-updated');
@@ -1408,7 +1871,10 @@ app.delete('/api/stories/:id', (req, res) => {
 });
 
 app.post('/api/stories/:id/like', (req, res) => {
-  const username = (req.body?.username || 'Khách').toString().trim();
+  const rawName = (req.body?.username || 'Khách').toString().trim();
+  const guard = requireOwnerOrGuest(req, rawName);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const username = guard.canonicalUsername;
   const st = (store.stories || []).find((s) => s.id === req.params.id);
   if (!st) return res.status(404).json({ error: 'Story không còn tồn tại.' });
   if (!Array.isArray(st.likedBy)) st.likedBy = [];
@@ -1432,12 +1898,15 @@ app.post('/api/stories/:id/like', (req, res) => {
 });
 
 app.post('/api/stories/:id/reply', (req, res) => {
-  const sender = (req.body?.sender || 'Khách').toString().trim();
+  const rawSender = (req.body?.sender || 'Khách').toString().trim();
+  const guard = requireOwnerOrGuest(req, rawSender);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const sender = guard.canonicalUsername;
   const text = (req.body?.text || '').toString().trim();
   const st = (store.stories || []).find((s) => s.id === req.params.id);
   if (!st) return res.status(404).json({ error: 'Story không còn tồn tại.' });
   if (!text) return res.status(400).json({ error: 'Nội dung trả lời không được trống.' });
-  const dmRoom = 'dm:' + [sender, st.author].sort().join(':');
+  const dmRoom = 'dm:' + [sender, resolveCanonicalUsername(st.author)].sort().join(':');
   if (!store.messages[dmRoom]) store.messages[dmRoom] = [];
   const msg = {
     id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1448,6 +1917,7 @@ app.post('/api/stories/:id/reply', (req, res) => {
     createdAt: new Date().toISOString(),
   };
   store.messages[dmRoom].push(msg);
+  capRoomMessages(dmRoom);
   saveData(store);
   io.to(`chat:${dmRoom}`).emit('new-message', msg);
   if (st.author && st.author !== sender) {
@@ -1463,22 +1933,26 @@ app.post('/api/stories/:id/reply', (req, res) => {
 
 app.post('/api/posts/:id/comment', (req, res) => {
   const { author, text } = req.body || {};
+  const rawAuthor = (author || 'Người dùng').trim();
+  const guard = requireOwnerOrGuest(req, rawAuthor);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const cleanAuthor = guard.canonicalUsername;
   const post = store.posts.find((p) => p.id === req.params.id);
   if (!post) return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
   if (!text || !text.trim()) return res.status(400).json({ error: 'Bình luận không được trống.' });
   post.comments.push({
     id: `c-${Date.now()}`,
-    author: (author || 'Người dùng').trim(),
+    author: cleanAuthor,
     text: text.trim(),
     createdAt: new Date().toISOString(),
   });
   saveData(store);
   io.emit('post-updated', post);
-  if (post.author && post.author !== (author || '').trim()) {
+  if (post.author && post.author !== cleanAuthor) {
     emitAppNotification(post.author, {
       type: 'comment',
       title: 'Bình luận mới',
-      message: `${(author || 'Người dùng').trim()} đã bình luận: "${text.trim().slice(0, 40)}"`,
+      message: `${cleanAuthor} đã bình luận: "${text.trim().slice(0, 40)}"`,
       tab: 'feed',
     });
   }
@@ -1604,26 +2078,90 @@ app.get('/api/stats', (_req, res) => {
 });
 
 app.get('/api/users', (_req, res) => {
-  res.json(store.users.map(sanitizeUser));
+  res.json(store.users.map(sanitizePublicUser));
 });
 
+function checkRestRoomAccess(req, room, claimedActor = '') {
+  const roomName = String(room || '').trim();
+  if (roomName.startsWith('dm:')) {
+    const participants = roomName
+      .slice(3)
+      .split(':')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const participantsLower = participants.map((p) => p.toLowerCase());
+    const hasRegistered = participants.some((p) => isRegisteredUsername(p));
+    const authUser = getAuthUser(req);
+    if (authUser) {
+      if (isAdminUser(authUser) || participantsLower.includes(String(authUser.username || '').toLowerCase())) {
+        return { ok: true };
+      }
+      return { ok: false, status: 403, error: 'Bạn không có quyền truy cập cuộc trò chuyện riêng tư này.' };
+    }
+    if (hasRegistered) {
+      return { ok: false, status: 401, error: 'Vui lòng đăng nhập để truy cập tin nhắn riêng tư.' };
+    }
+    const actor = String(claimedActor || '').trim().toLowerCase();
+    if (!actor) {
+      return { ok: false, status: 401, error: 'Thiếu danh tính để truy cập tin nhắn riêng tư.' };
+    }
+    if (!participantsLower.includes(actor)) {
+      return { ok: false, status: 403, error: 'Bạn không thuộc cuộc trò chuyện riêng tư này.' };
+    }
+    return { ok: true };
+  }
+  if (roomName.startsWith('grp-')) {
+    const grp = (store.groups || []).find((g) => g.id === roomName);
+    if (grp && Array.isArray(grp.members) && grp.members.length > 0) {
+      const allowedLower = new Set(grp.members.map((m) => String(m).toLowerCase()));
+      if (grp.createdBy) allowedLower.add(String(grp.createdBy).toLowerCase());
+      const hasRegistered = Array.from(allowedLower).some((m) => isRegisteredUsername(m));
+      const authUser = getAuthUser(req);
+      if (authUser) {
+        if (isAdminUser(authUser) || allowedLower.has(String(authUser.username || '').toLowerCase())) {
+          return { ok: true };
+        }
+        return { ok: false, status: 403, error: 'Bạn không phải thành viên nhóm chat này.' };
+      }
+      const actor = String(claimedActor || '').trim().toLowerCase();
+      if (hasRegistered) {
+        return { ok: false, status: 401, error: 'Vui lòng đăng nhập để truy cập nhóm chat này.' };
+      }
+      if (!actor || !allowedLower.has(actor)) {
+        return { ok: false, status: 403, error: 'Bạn không phải thành viên nhóm chat này.' };
+      }
+    }
+  }
+  return { ok: true };
+}
+
 app.get('/api/messages/:room', (req, res) => {
+  const claimed = (req.query.username || req.query.sender || '').toString().trim();
+  const access = checkRestRoomAccess(req, req.params.room, claimed);
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
   res.json(store.messages[req.params.room] || []);
 });
 
 app.post('/api/messages/:room', (req, res) => {
   const room = req.params.room;
   const { sender = 'API Bot', text } = req.body || {};
+  const rawSender = String(sender || 'API Bot').trim();
+  const guard = requireOwnerOrGuest(req, rawSender);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const canonicalSender = guard.canonicalUsername;
+  const access = checkRestRoomAccess(req, room, canonicalSender);
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
   if (!text || !text.trim()) return res.status(400).json({ error: 'Thiếu nội dung tin nhắn (text).' });
   if (!store.messages[room]) store.messages[room] = [];
   const msg = {
     id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     room,
-    sender,
+    sender: canonicalSender,
     text: text.trim(),
     createdAt: new Date().toISOString(),
   };
   store.messages[room].push(msg);
+  capRoomMessages(room);
   saveData(store);
   io.to(`chat:${room}`).emit('new-message', msg);
   res.status(201).json(msg);
@@ -1631,27 +2169,39 @@ app.post('/api/messages/:room', (req, res) => {
 
 // Friends & Group Chat APIs
 app.get('/api/friends', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
+  const username = resolveCanonicalUsername((req.query.username || '').toString().trim());
   if (!username) return res.json({ friends: [], incoming: [], outgoing: [] });
+  const userLower = username.toLowerCase();
   const friends = store.friends[username] || [];
-  const incoming = store.friendRequests.filter((r) => r.to === username);
-  const outgoing = store.friendRequests.filter((r) => r.from === username);
+  const incoming = store.friendRequests.filter((r) => String(r.to || '').toLowerCase() === userLower);
+  const outgoing = store.friendRequests.filter((r) => String(r.from || '').toLowerCase() === userLower);
   res.json({ friends, incoming, outgoing });
 });
 
 app.post('/api/friends/request', (req, res) => {
   const { from, to } = req.body || {};
-  if (!from || !to || from === to) {
+  const rawFrom = String(from || '').trim();
+  const rawTo = String(to || '').trim();
+  if (!rawFrom || !rawTo) {
     return res.status(400).json({ error: 'Tên người dùng không hợp lệ.' });
   }
-  const alreadyFriends = (store.friends[from] || []).includes(to);
+  const guard = requireOwnerOrGuest(req, rawFrom);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const actor = guard.canonicalUsername;
+  const target = resolveCanonicalUsername(rawTo);
+  if (!target || actor.toLowerCase() === target.toLowerCase()) {
+    return res.status(400).json({ error: 'Tên người dùng không hợp lệ.' });
+  }
+  const alreadyFriends = (store.friends[actor] || []).some((u) => String(u || '').toLowerCase() === target.toLowerCase());
   if (alreadyFriends) return res.status(409).json({ error: 'Hai bạn đã là bạn bè.' });
   const exists = store.friendRequests.find(
-    (r) => (r.from === from && r.to === to) || (r.from === to && r.to === from)
+    (r) =>
+      (String(r.from || '').toLowerCase() === actor.toLowerCase() && String(r.to || '').toLowerCase() === target.toLowerCase()) ||
+      (String(r.from || '').toLowerCase() === target.toLowerCase() && String(r.to || '').toLowerCase() === actor.toLowerCase())
   );
   if (exists) return res.status(409).json({ error: 'Đã có lời mời kết bạn đang chờ.' });
 
-  const reqObj = { id: `fr-${Date.now()}`, from, to, createdAt: new Date().toISOString() };
+  const reqObj = { id: `fr-${Date.now()}`, from: actor, to: target, createdAt: new Date().toISOString() };
   store.friendRequests.push(reqObj);
   saveData(store);
   io.emit('friends-updated');
@@ -1662,10 +2212,15 @@ app.post('/api/friends/respond', (req, res) => {
   const { requestId, accept } = req.body || {};
   const idx = store.friendRequests.findIndex((r) => r.id === requestId);
   if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy lời mời kết bạn.' });
-  const [reqObj] = store.friendRequests.splice(idx, 1);
+  const reqObj = store.friendRequests[idx];
+  const guard = requireOwnerOrGuest(req, reqObj.to);
+  if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+  const reqFrom = resolveCanonicalUsername(reqObj.from);
+  const reqTo = guard.canonicalUsername;
+  store.friendRequests.splice(idx, 1);
   if (accept) {
-    store.friends[reqObj.from] = Array.from(new Set([...(store.friends[reqObj.from] || []), reqObj.to]));
-    store.friends[reqObj.to] = Array.from(new Set([...(store.friends[reqObj.to] || []), reqObj.from]));
+    store.friends[reqFrom] = Array.from(new Set([...(store.friends[reqFrom] || []), reqTo]));
+    store.friends[reqTo] = Array.from(new Set([...(store.friends[reqTo] || []), reqFrom]));
   }
   saveData(store);
   io.emit('friends-updated');
@@ -1673,22 +2228,64 @@ app.post('/api/friends/respond', (req, res) => {
 });
 
 app.get('/api/groups', (req, res) => {
-  const username = (req.query.username || '').toString().trim();
-  const list = username
-    ? store.groups.filter((g) => g.members.includes(username) || g.createdBy === username)
-    : store.groups;
+  const rawUsername = (req.query.username || '').toString().trim();
+  const authUser = getAuthUser(req);
+  if (rawUsername) {
+    const canonical = resolveCanonicalUsername(rawUsername);
+    if (isRegisteredUsername(canonical)) {
+      if (!authUser) {
+        return res.status(401).json({ error: 'Vui lòng đăng nhập để xem nhóm chat của tài khoản này.' });
+      }
+      if (String(authUser.username || '').toLowerCase() !== canonical.toLowerCase() && !isAdminUser(authUser)) {
+        return res.status(403).json({ error: 'Không có quyền xem nhóm chat của người dùng khác.' });
+      }
+    }
+    const targetLower = canonical.toLowerCase();
+    const list = (store.groups || []).filter(
+      (g) =>
+        (Array.isArray(g.members) && g.members.some((m) => String(m).toLowerCase() === targetLower)) ||
+        String(g.createdBy || '').toLowerCase() === targetLower
+    );
+    return res.json(list);
+  }
+  if (!authUser) {
+    return res.json([]);
+  }
+  if (isAdminUser(authUser)) {
+    return res.json(store.groups || []);
+  }
+  const authLower = String(authUser.username || '').toLowerCase();
+  const list = (store.groups || []).filter(
+    (g) =>
+      (Array.isArray(g.members) && g.members.some((m) => String(m).toLowerCase() === authLower)) ||
+      String(g.createdBy || '').toLowerCase() === authLower
+  );
   res.json(list);
 });
 
 app.post('/api/groups', (req, res) => {
   const { name, members = [], createdBy } = req.body || {};
-  if (!name || !name.trim()) return res.status(400).json({ error: 'Tên nhóm chat không được trống.' });
-  const uniqueMembers = Array.from(new Set([createdBy, ...members].filter(Boolean)));
+  if (!name || !String(name).trim()) return res.status(400).json({ error: 'Tên nhóm chat không được trống.' });
+  const authUser = getAuthUser(req);
+  const rawCreator = String(createdBy || (authUser ? authUser.username : '')).trim();
+  let canonicalCreator = 'Ẩn danh';
+  if (rawCreator) {
+    const guard = requireOwnerOrGuest(req, rawCreator);
+    if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+    canonicalCreator = guard.canonicalUsername;
+  }
+  const rawMembers = Array.isArray(members) ? members : [];
+  const canonicalMembers = rawMembers
+    .map((m) => resolveCanonicalUsername(String(m || '').trim()))
+    .filter(Boolean);
+  const uniqueMembers = Array.from(
+    new Set([canonicalCreator !== 'Ẩn danh' ? canonicalCreator : '', ...canonicalMembers].filter(Boolean))
+  );
   const group = {
     id: `grp-${Date.now()}`,
-    name: name.trim(),
+    name: String(name).trim(),
     members: uniqueMembers,
-    createdBy: createdBy || 'Ẩn danh',
+    createdBy: canonicalCreator,
     createdAt: new Date().toISOString(),
   };
   store.groups.push(group);
@@ -1710,10 +2307,14 @@ app.post('/api/groups', (req, res) => {
 app.post('/api/integrations/discord', async (req, res) => {
   const { webhookUrl, content, username = 'OmniHub Bot' } = req.body || {};
   if (!webhookUrl || !content) return res.status(400).json({ error: 'Thiếu Discord Webhook URL hoặc nội dung.' });
+  if (!isAllowedDiscordWebhook(webhookUrl)) {
+    return res.status(400).json({ error: 'Chỉ chấp nhận Discord Webhook URL hợp lệ (https://discord.com/api/webhooks/...).' });
+  }
   try {
     const resp = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
       body: JSON.stringify({ username, content }),
     });
     if (!resp.ok) {
@@ -1813,6 +2414,12 @@ app.post('/api/ai/chat', async (req, res) => {
     ollama: 'http://localhost:11434/v1/chat/completions',
   };
   const endpoint = (baseUrl || providerEndpoints[provider] || providerEndpoints.openai).trim();
+  if (baseUrl) {
+    const urlCheck = await validateAiBaseUrl(endpoint);
+    if (!urlCheck.ok) {
+      return res.status(400).json({ error: urlCheck.error });
+    }
+  }
   const key = (apiKey || '').trim();
 
   if (provider !== 'ollama' && !key) {
@@ -1825,6 +2432,7 @@ app.post('/api/ai/chat', async (req, res) => {
     const response = await fetch(endpoint, {
       method: 'POST',
       headers,
+      redirect: 'error',
       body: JSON.stringify({
         model,
         messages: [{ role: 'system', content: sysText }, ...messages],
@@ -1846,6 +2454,7 @@ const io = new Server(server, { cors: { origin: '*' } });
 
 const onlineUsers = new Map();
 const voiceRooms = new Map();
+const activeCallPeers = new Map(); // roomId -> Set<socketId>
 const liveStreams = new Map(); // hostSocketId -> { hostSocketId, hostName, hostAvatar, title, viewers: Set<string> }
 const roomSeenBy = new Map(); // room -> Set<username>
 const musicState = {
@@ -1869,6 +2478,14 @@ const videoTogetherState = {
   updatedAt: Date.now(),
   updatedBy: 'Hệ thống',
 };
+
+const LIVE_GIFTS = [
+  { id: 'rose', name: 'Hoa hồng', cost: 5 },
+  { id: 'heart', name: 'Bắn tim', cost: 10 },
+  { id: 'rocket', name: 'Tên lửa', cost: 20 },
+  { id: 'crown', name: 'Vương miện', cost: 50 },
+  { id: 'diamond', name: 'Kim cương', cost: 100 },
+];
 
 function broadcastLiveStreams() {
   const list = Array.from(liveStreams.values()).map((s) => ({
@@ -1894,72 +2511,293 @@ function broadcastVoiceRooms() {
   io.emit('voice-rooms-state', summary);
 }
 
+const moduleCtx = {
+  store,
+  saveData,
+  onlineUsers,
+  liveStreams,
+  voiceRooms,
+  activeCallPeers,
+  getAuthUser,
+  isAdminUser,
+  resolveCanonicalUsername,
+  requireOwnerOrGuest,
+  requireSocketOwnerOrGuest,
+  checkRateLimit,
+  emitAppNotification,
+  trackQuest,
+  broadcastOnlineUsers,
+  isSafeHttpOrDataUrl,
+  LIVE_GIFTS,
+  onAppNotification: null,
+};
+
+const socketAttachHooks = [];
+function mountModule(relPath, ...args) {
+  const full = path.join(__dirname, relPath);
+  if (fs.existsSync(full)) {
+    const mod = require(full);
+    if (typeof mod === 'function') {
+      const res = mod(...args);
+      if (res && typeof res.attachSocket === 'function') {
+        socketAttachHooks.push(res.attachSocket);
+      }
+    }
+  }
+}
+
+function checkSocketRoomAccess(socket, roomName) {
+  const cleanRoom = String(roomName || '').trim();
+  if (!cleanRoom) {
+    return { ok: false, error: 'Tên phòng không hợp lệ.' };
+  }
+  const actor = String(socket.data?.username || '').trim();
+  if (cleanRoom.startsWith('dm:')) {
+    const participants = cleanRoom
+      .slice(3)
+      .split(':')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const authCheck = actor ? requireSocketOwnerOrGuest(socket, actor) : { ok: false };
+    if (!actor || !authCheck.ok || !participants.includes(actor.toLowerCase())) {
+      return { ok: false, error: 'Bạn không có quyền truy cập phòng chat riêng tư này.' };
+    }
+  } else if (cleanRoom.startsWith('grp-')) {
+    const grp = (store.groups || []).find((g) => g.id === cleanRoom);
+    if (grp && Array.isArray(grp.members) && grp.members.length > 0) {
+      const allowed = new Set(grp.members.map((m) => String(m).toLowerCase()));
+      if (grp.createdBy) allowed.add(String(grp.createdBy).toLowerCase());
+      const authCheck = actor ? requireSocketOwnerOrGuest(socket, actor) : { ok: false };
+      if (!actor || !authCheck.ok || !allowed.has(actor.toLowerCase())) {
+        return { ok: false, error: 'Bạn không phải thành viên nhóm chat này.' };
+      }
+    }
+  }
+  return { ok: true };
+}
+
+function getRestrictedRoomAllowedSet(roomName) {
+  const cleanRoom = String(roomName || '').trim();
+  if (cleanRoom.startsWith('dm:')) {
+    return new Set(
+      cleanRoom
+        .slice(3)
+        .split(':')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    );
+  }
+  if (cleanRoom.startsWith('grp-')) {
+    const grp = (store.groups || []).find((g) => g.id === cleanRoom);
+    if (grp && Array.isArray(grp.members)) {
+      const allowed = new Set(grp.members.map((m) => String(m).toLowerCase()));
+      if (grp.createdBy) allowed.add(String(grp.createdBy).toLowerCase());
+      return allowed;
+    }
+    return new Set();
+  }
+  return null;
+}
+
 io.on('connection', (socket) => {
-  socket.on('register-user', ({ username, avatar, status, linkedAccounts }) => {
-    const cleanName = username || `User-${socket.id.slice(0, 4)}`;
+  socket.data = socket.data || {};
+
+  socket.on('register-user', (payload) => {
+    const data = typeof payload === 'string' ? { username: payload } : payload && typeof payload === 'object' ? payload : {};
+    const { username, avatar, status, linkedAccounts } = data;
+    const rawToken =
+      data.token ||
+      socket.handshake?.auth?.token ||
+      (String(socket.handshake?.headers?.authorization || '').startsWith('Bearer ')
+        ? String(socket.handshake.headers.authorization).slice(7)
+        : '');
+
+    let authUser = null;
+    if (rawToken) {
+      const decoded = verifyToken(String(rawToken));
+      if (decoded) {
+        authUser = store.users.find((u) => u.id === decoded.userId) || null;
+      }
+    }
+
+    const reqName = String(username || '').trim();
+    const registeredMatch = reqName
+      ? store.users.find((u) => String(u.username || '').toLowerCase() === reqName.toLowerCase())
+      : null;
+
+    if (registeredMatch) {
+      if (!authUser || (String(authUser.username || '').toLowerCase() !== registeredMatch.username.toLowerCase() && !isAdminUser(authUser))) {
+        const guestFallback = `Guest_${socket.id.slice(0, 6)}`;
+        socket.data.authUser = null;
+        socket.data.username = guestFallback;
+        onlineUsers.set(socket.id, {
+          socketId: socket.id,
+          username: guestFallback,
+          avatar: avatar || '',
+          status: status || '',
+          mascot: null,
+          linkedAccounts: {},
+        });
+        socket.emit('auth-error', { error: 'Tài khoản đã đăng ký yêu cầu token xác thực hợp lệ.' });
+        broadcastOnlineUsers();
+        broadcastVoiceRooms();
+        broadcastLiveStreams();
+        return;
+      }
+      socket.data.authUser = authUser;
+      socket.data.username = registeredMatch.username;
+    } else if (authUser && !reqName) {
+      socket.data.authUser = authUser;
+      socket.data.username = authUser.username;
+    } else {
+      socket.data.authUser = authUser || null;
+      socket.data.username = reqName || `User-${socket.id.slice(0, 4)}`;
+    }
+
+    const cleanName = socket.data.username;
     onlineUsers.set(socket.id, {
       socketId: socket.id,
       username: cleanName,
-      avatar: avatar || '',
+      avatar: avatar || (authUser ? authUser.avatar : '') || '',
       status: status || '',
       mascot: (store.mascots && store.mascots[cleanName]) || null,
-      linkedAccounts: linkedAccounts || {},
+      linkedAccounts: linkedAccounts || (authUser ? authUser.linkedAccounts : {}) || {},
     });
     broadcastOnlineUsers();
     broadcastVoiceRooms();
     broadcastLiveStreams();
+    if (!registeredMatch || socket.data.authUser) {
+      const pendingNotifs = Array.isArray(store.notifications?.[cleanName])
+        ? store.notifications[cleanName].slice(0, 50)
+        : [];
+      if (pendingNotifs.length > 0) {
+        socket.emit('notifications-sync', { notifications: pendingNotifs });
+      }
+    }
   });
 
-  socket.on('join-room', ({ room }) => {
-    socket.join(`chat:${room}`);
+  socket.on('join-room', ({ room } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    socket.join(`chat:${roomName}`);
     const now = Date.now();
-    if (store.messages[room]) {
-      store.messages[room] = store.messages[room].filter((m) => !m.expiresAt || m.expiresAt > now);
+    if (store.messages[roomName]) {
+      store.messages[roomName] = store.messages[roomName].filter((m) => !m.expiresAt || m.expiresAt > now);
     }
     socket.emit('room-history', {
-      room,
-      messages: store.messages[room] || [],
-      pinned: (store.pinnedMessages && store.pinnedMessages[room]) || null,
+      room: roomName,
+      messages: store.messages[roomName] || [],
+      pinned: (store.pinnedMessages && store.pinnedMessages[roomName]) || null,
     });
   });
 
-  socket.on('delete-message', ({ room, messageId, username }) => {
-    const list = store.messages[room] || [];
-    const idx = list.findIndex((m) => m.id === messageId && m.sender === username);
+  socket.on('delete-message', ({ room, messageId } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    const list = store.messages[roomName] || [];
+    const idx = list.findIndex((m) => m.id === messageId);
     if (idx < 0) return;
+    const targetMsg = list[idx];
+    const isAdmin = Boolean(socket.data?.authUser && (socket.data.authUser.role === 'admin' || isAdminUser(socket.data.authUser)));
+    if (!isAdmin && !requireSocketOwnerOrGuest(socket, targetMsg.sender).ok) {
+      return;
+    }
     list.splice(idx, 1);
     saveData(store);
-    io.to(`chat:${room}`).emit('message-deleted', { room, messageId });
+    io.to(`chat:${roomName}`).emit('message-deleted', { room: roomName, messageId });
   });
 
-  socket.on('pin-message', ({ room, message }) => {
+  socket.on('pin-message', ({ room, message } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    const guard = requireSocketOwnerOrGuest(socket, socket.data?.username);
+    if (!guard.ok) {
+      socket.emit('room-error', { room: roomName, error: guard.error });
+      return;
+    }
     if (!store.pinnedMessages) store.pinnedMessages = {};
-    store.pinnedMessages[room] = message || null;
+    store.pinnedMessages[roomName] = message || null;
     saveData(store);
-    io.to(`chat:${room}`).emit('room-pinned', { room, pinned: store.pinnedMessages[room] });
+    io.to(`chat:${roomName}`).emit('room-pinned', { room: roomName, pinned: store.pinnedMessages[roomName] });
   });
 
-  socket.on('chat-typing', ({ room, username }) => {
-    socket.to(`chat:${room}`).emit('chat-typing', { room, username });
+  socket.on('chat-typing', ({ room, username } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName || !checkSocketRoomAccess(socket, roomName).ok) return;
+    socket.to(`chat:${roomName}`).emit('chat-typing', { room: roomName, username });
   });
 
-  socket.on('room-seen', ({ room, username }) => {
-    if (!room || !username) return;
-    if (!roomSeenBy.has(room)) roomSeenBy.set(room, new Set());
-    roomSeenBy.get(room).add(username);
-    io.to(`chat:${room}`).emit('room-seen-update', {
-      room,
-      seenBy: Array.from(roomSeenBy.get(room)),
+  socket.on('room-seen', ({ room, username } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName || !username) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    const guard = requireSocketOwnerOrGuest(socket, username || socket.data?.username);
+    if (!guard.ok) {
+      socket.emit('room-error', { room: roomName, error: guard.error });
+      return;
+    }
+    const actor = guard.canonicalUsername;
+    if (!roomSeenBy.has(roomName)) roomSeenBy.set(roomName, new Set());
+    roomSeenBy.get(roomName).add(actor);
+    io.to(`chat:${roomName}`).emit('room-seen-update', {
+      room: roomName,
+      seenBy: Array.from(roomSeenBy.get(roomName)),
     });
   });
 
-  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location, sticker, selfDestruct, replyTo }) => {
+  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location, sticker, selfDestruct, replyTo } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    const cleanImageUrl = imageUrl ? String(imageUrl).trim() : '';
+    const cleanAudioUrl = audioUrl ? String(audioUrl).trim() : '';
+    if (cleanImageUrl && !isSafeHttpOrDataUrl(cleanImageUrl, { allowData: true, dataPrefixes: ['data:image/'], maxDataLength: 10 * 1024 * 1024 })) {
+      socket.emit('chat-error', { error: 'URL hình ảnh không hợp lệ.' });
+      return;
+    }
+    if (cleanAudioUrl && !isSafeHttpOrDataUrl(cleanAudioUrl, { allowData: true, dataPrefixes: ['data:audio/'], maxDataLength: 10 * 1024 * 1024 })) {
+      socket.emit('chat-error', { error: 'URL âm thanh không hợp lệ.' });
+      return;
+    }
+    const requestedSender = String(sender || socket.data?.username || '').trim();
+    let verifiedSender = requestedSender || 'Ẩn danh';
+    if (socket.data?.username || isRegisteredUsername(requestedSender)) {
+      const guard = requireSocketOwnerOrGuest(socket, requestedSender);
+      if (!guard.ok) {
+        socket.emit('chat-error', { error: guard.error });
+        return;
+      }
+      verifiedSender = guard.canonicalUsername;
+    }
     const hasLocation = location && String(location.label || '').trim();
     const hasSticker = sticker && String(sticker).trim();
-    if ((!text || !text.trim()) && !imageUrl && !audioUrl && !hasLocation && !hasSticker) return;
-    if (!store.messages[room]) store.messages[room] = [];
+    if ((!text || !text.trim()) && !cleanImageUrl && !cleanAudioUrl && !hasLocation && !hasSticker) return;
+    if (!store.messages[roomName]) store.messages[roomName] = [];
     const cleanText = (text || '').trim();
-    const senderName = sender || 'Ẩn danh';
+    const senderName = verifiedSender;
 
     // Handle /poll command: /poll Câu hỏi | Lựa chọn 1 | Lựa chọn 2
     if (cleanText.startsWith('/poll ')) {
@@ -1968,7 +2806,7 @@ io.on('connection', (socket) => {
       const opts = parts.slice(1).length >= 2 ? parts.slice(1) : ['Đồng ý', 'Không đồng ý'];
       const pollMsg = {
         id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        room,
+        room: roomName,
         sender: senderName,
         text: '',
         poll: {
@@ -1977,19 +2815,20 @@ io.on('connection', (socket) => {
         },
         createdAt: new Date().toISOString(),
       };
-      store.messages[room].push(pollMsg);
+      store.messages[roomName].push(pollMsg);
+      capRoomMessages(roomName);
       saveData(store);
-      io.to(`chat:${room}`).emit('new-message', pollMsg);
+      io.to(`chat:${roomName}`).emit('new-message', pollMsg);
       return;
     }
 
     const msg = {
       id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      room,
+      room: roomName,
       sender: senderName,
       text: cleanText,
-      imageUrl: imageUrl || '',
-      audioUrl: audioUrl || '',
+      imageUrl: cleanImageUrl,
+      audioUrl: cleanAudioUrl,
       ...(hasSticker ? { sticker: String(sticker).trim() } : {}),
       ...(replyTo && replyTo.id ? { replyTo: { id: String(replyTo.id), sender: String(replyTo.sender || ''), text: String(replyTo.text || '').slice(0, 80) } } : {}),
       ...(hasLocation
@@ -2005,18 +2844,33 @@ io.on('connection', (socket) => {
       ...(selfDestruct ? { expiresAt: Date.now() + 30000 } : {}),
       createdAt: new Date().toISOString(),
     };
-    store.messages[room].push(msg);
-    if (store.messages[room].length > 200) store.messages[room] = store.messages[room].slice(-200);
-    roomSeenBy.set(room, new Set([senderName]));
+    store.messages[roomName].push(msg);
+    if (store.messages[roomName].length > 200) store.messages[roomName] = store.messages[roomName].slice(-200);
+    roomSeenBy.set(roomName, new Set([senderName]));
     trackQuest(senderName, 'messages');
     saveData(store);
-    io.to(`chat:${room}`).emit('room-seen-update', { room, seenBy: [senderName] });
-    io.to(`chat:${room}`).emit('new-message', msg);
-    socket.broadcast.emit('chat-notify', { room, sender: msg.sender });
+    io.to(`chat:${roomName}`).emit('room-seen-update', { room: roomName, seenBy: [senderName] });
+    io.to(`chat:${roomName}`).emit('new-message', msg);
+
+    const restrictedAllowed = getRestrictedRoomAllowedSet(roomName);
+    if (!roomName.startsWith('dm:') && !roomName.startsWith('grp-')) {
+      socket.broadcast.emit('chat-notify', { room: roomName, sender: msg.sender });
+    } else if (restrictedAllowed) {
+      for (const [sid, u] of onlineUsers.entries()) {
+        if (sid !== socket.id && restrictedAllowed.has(String(u.username || '').toLowerCase())) {
+          io.to(sid).emit('chat-notify', { room: roomName, sender: msg.sender });
+        }
+      }
+    }
 
     if (cleanText.includes('@')) {
       for (const u of onlineUsers.values()) {
-        if (u.username !== senderName && cleanText.toLowerCase().includes(`@${u.username.toLowerCase()}`)) {
+        const uLower = String(u.username || '').toLowerCase();
+        if (
+          u.username !== senderName &&
+          (!restrictedAllowed || restrictedAllowed.has(uLower)) &&
+          cleanText.toLowerCase().includes(`@${uLower}`)
+        ) {
           emitAppNotification(u.username, {
             type: 'chat',
             title: 'Bạn được nhắc tên (@mention)',
@@ -2029,13 +2883,13 @@ io.on('connection', (socket) => {
 
     if (selfDestruct) {
       setTimeout(() => {
-        const list = store.messages[room];
+        const list = store.messages[roomName];
         if (!list) return;
         const idx = list.findIndex((m) => m.id === msg.id);
         if (idx >= 0) {
           list.splice(idx, 1);
           saveData(store);
-          io.to(`chat:${room}`).emit('message-deleted', { room, messageId: msg.id });
+          io.to(`chat:${roomName}`).emit('message-deleted', { room: roomName, messageId: msg.id });
         }
       }, 30000);
     }
@@ -2044,14 +2898,15 @@ io.on('connection', (socket) => {
     const pushBotMsg = (botText) => {
       const botMsg = {
         id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        room,
+        room: roomName,
         sender: 'Bot',
         text: botText,
         createdAt: new Date().toISOString(),
       };
-      store.messages[room].push(botMsg);
+      store.messages[roomName].push(botMsg);
+      capRoomMessages(roomName);
       saveData(store);
-      io.to(`chat:${room}`).emit('new-message', botMsg);
+      io.to(`chat:${roomName}`).emit('new-message', botMsg);
     };
 
     if (cleanText === '/dice') {
@@ -2087,16 +2942,29 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('poll-vote', ({ room, messageId, optionIndex, username }) => {
-    const list = store.messages[room] || [];
+  socket.on('poll-vote', ({ room, messageId, optionIndex, username } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    const guard = requireSocketOwnerOrGuest(socket, username || socket.data?.username);
+    if (!guard.ok) {
+      socket.emit('room-error', { room: roomName, error: guard.error });
+      return;
+    }
+    const actor = guard.canonicalUsername;
+    const list = store.messages[roomName] || [];
     const msg = list.find((m) => m.id === messageId && m.poll);
-    if (!msg || !msg.poll.options[optionIndex]) return;
+    if (!msg || typeof optionIndex !== 'number' || !Number.isInteger(optionIndex) || !msg.poll.options[optionIndex]) return;
     msg.poll.options.forEach((opt) => {
-      opt.votes = opt.votes.filter((u) => u !== username);
+      opt.votes = opt.votes.filter((u) => String(u || '').toLowerCase() !== actor.toLowerCase());
     });
-    msg.poll.options[optionIndex].votes.push(username);
+    msg.poll.options[optionIndex].votes.push(actor);
     saveData(store);
-    io.to(`chat:${room}`).emit('message-updated', msg);
+    io.to(`chat:${roomName}`).emit('message-updated', msg);
   });
 
   socket.on('voice-get', () => {
@@ -2107,49 +2975,99 @@ io.on('connection', (socket) => {
     socket.emit('voice-rooms-state', summary);
   });
 
-  socket.on('voice-join', ({ roomId, username }) => {
-    if (!voiceRooms.has(roomId)) voiceRooms.set(roomId, new Map());
-    const members = voiceRooms.get(roomId);
-    const existingPeers = Array.from(members.values());
-    members.set(socket.id, { socketId: socket.id, username, muted: false });
-    socket.join(`voice:${roomId}`);
-    socket.emit('voice-existing-peers', { roomId, peers: existingPeers });
-    socket.to(`voice:${roomId}`).emit('voice-peer-joined', {
-      roomId,
-      peer: { socketId: socket.id, username, muted: false },
+  socket.on('voice-join', ({ roomId, username } = {}) => {
+    const cleanRoom = String(roomId || '').trim();
+    if (!cleanRoom) return;
+    const guard = requireSocketOwnerOrGuest(socket, username || socket.data?.username);
+    if (!guard.ok) {
+      socket.emit('voice-error', { roomId: cleanRoom, error: guard.error });
+      return;
+    }
+    const actor = guard.canonicalUsername;
+    for (const [otherRoomId, otherMembers] of voiceRooms.entries()) {
+      if (otherRoomId !== cleanRoom && otherMembers.has(socket.id)) {
+        otherMembers.delete(socket.id);
+        if (otherMembers.size === 0) voiceRooms.delete(otherRoomId);
+        socket.leave(`voice:${otherRoomId}`);
+        socket.to(`voice:${otherRoomId}`).emit('voice-peer-left', { roomId: otherRoomId, socketId: socket.id });
+      }
+    }
+    if (!voiceRooms.has(cleanRoom)) voiceRooms.set(cleanRoom, new Map());
+    const members = voiceRooms.get(cleanRoom);
+    const existingPeers = Array.from(members.values()).filter((p) => p.socketId !== socket.id);
+    members.set(socket.id, { socketId: socket.id, username: actor, muted: false });
+    socket.join(`voice:${cleanRoom}`);
+    socket.emit('voice-existing-peers', { roomId: cleanRoom, peers: existingPeers });
+    socket.to(`voice:${cleanRoom}`).emit('voice-peer-joined', {
+      roomId: cleanRoom,
+      peer: { socketId: socket.id, username: actor, muted: false },
     });
     broadcastVoiceRooms();
   });
 
-  socket.on('voice-mute-toggle', ({ roomId, muted }) => {
-    const members = voiceRooms.get(roomId);
+  socket.on('voice-mute-toggle', ({ roomId, muted } = {}) => {
+    const cleanRoom = String(roomId || '').trim();
+    if (!cleanRoom) return;
+    const members = voiceRooms.get(cleanRoom);
     if (members && members.has(socket.id)) {
       members.get(socket.id).muted = !!muted;
       broadcastVoiceRooms();
     }
   });
 
-  socket.on('voice-leave', ({ roomId }) => {
-    const members = voiceRooms.get(roomId);
+  socket.on('voice-leave', ({ roomId } = {}) => {
+    const cleanRoom = String(roomId || '').trim();
+    if (!cleanRoom) return;
+    const members = voiceRooms.get(cleanRoom);
     if (members && members.has(socket.id)) {
       members.delete(socket.id);
-      if (members.size === 0) voiceRooms.delete(roomId);
-      socket.leave(`voice:${roomId}`);
-      socket.to(`voice:${roomId}`).emit('voice-peer-left', { roomId, socketId: socket.id });
+      if (members.size === 0) voiceRooms.delete(cleanRoom);
+      socket.leave(`voice:${cleanRoom}`);
+      socket.to(`voice:${cleanRoom}`).emit('voice-peer-left', { roomId: cleanRoom, socketId: socket.id });
       broadcastVoiceRooms();
     }
   });
 
-  socket.on('voice-signal', ({ to, signal }) => {
-    io.to(to).emit('voice-signal', { from: socket.id, signal });
+  socket.on('voice-signal', ({ to, signal } = {}) => {
+    const targetId = String(to || '').trim();
+    if (!targetId || targetId === socket.id || !io.sockets.sockets.has(targetId)) return;
+    io.to(targetId).emit('voice-signal', { from: socket.id, signal });
   });
 
-  socket.on('call-invite', ({ toSocketId, fromUsername, roomId, mode = 'audio' }) => {
-    io.to(toSocketId).emit('incoming-call', { fromSocketId: socket.id, fromUsername, roomId, mode });
+  socket.on('call-invite', ({ toSocketId, fromUsername, roomId, mode = 'audio' } = {}) => {
+    const targetId = String(toSocketId || '').trim();
+    const cleanRoom = String(roomId || '').trim();
+    if (!targetId || targetId === socket.id || !io.sockets.sockets.has(targetId) || !cleanRoom) return;
+    const guard = requireSocketOwnerOrGuest(socket, fromUsername || socket.data?.username);
+    if (!guard.ok) return;
+    if (!activeCallPeers.has(cleanRoom)) activeCallPeers.set(cleanRoom, new Set());
+    activeCallPeers.get(cleanRoom).add(socket.id);
+    activeCallPeers.get(cleanRoom).add(targetId);
+    io.to(targetId).emit('incoming-call', {
+      fromSocketId: socket.id,
+      fromUsername: guard.canonicalUsername,
+      roomId: cleanRoom,
+      mode: mode === 'video' ? 'video' : 'audio',
+    });
   });
 
-  socket.on('call-response', ({ toSocketId, accepted, roomId, mode = 'audio' }) => {
-    io.to(toSocketId).emit('call-answered', { fromSocketId: socket.id, accepted, roomId, mode });
+  socket.on('call-response', ({ toSocketId, accepted, roomId, mode = 'audio' } = {}) => {
+    const targetId = String(toSocketId || '').trim();
+    const cleanRoom = String(roomId || '').trim();
+    if (!targetId || targetId === socket.id || !io.sockets.sockets.has(targetId)) return;
+    const guard = requireSocketOwnerOrGuest(socket, socket.data?.username);
+    if (!guard.ok) return;
+    if (cleanRoom && activeCallPeers.has(cleanRoom)) {
+      const peers = activeCallPeers.get(cleanRoom);
+      if (!peers.has(socket.id) || !peers.has(targetId)) return;
+      if (!accepted) activeCallPeers.delete(cleanRoom);
+    }
+    io.to(targetId).emit('call-answered', {
+      fromSocketId: socket.id,
+      accepted: Boolean(accepted),
+      roomId: cleanRoom,
+      mode: mode === 'video' ? 'video' : 'audio',
+    });
   });
 
   socket.on('youtube-sync', ({ videoId }) => {
@@ -2160,18 +3078,31 @@ io.on('connection', (socket) => {
     io.emit('youtube-react', { id: `yr-${Date.now()}-${Math.random()}`, type, sender });
   });
 
-  socket.on('react-message', ({ room, messageId, username, reaction }) => {
-    const list = store.messages[room] || [];
+  socket.on('react-message', ({ room, messageId, username, reaction } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName || !reaction) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    const guard = requireSocketOwnerOrGuest(socket, username || socket.data?.username);
+    if (!guard.ok) {
+      socket.emit('room-error', { room: roomName, error: guard.error });
+      return;
+    }
+    const actor = guard.canonicalUsername;
+    const list = store.messages[roomName] || [];
     const msg = list.find((m) => m.id === messageId);
-    if (!msg || !username || !reaction) return;
+    if (!msg) return;
     if (!msg.reactions) msg.reactions = {};
-    if (msg.reactions[username] === reaction) {
-      delete msg.reactions[username];
+    if (msg.reactions[actor] === reaction) {
+      delete msg.reactions[actor];
     } else {
-      msg.reactions[username] = reaction;
+      msg.reactions[actor] = reaction;
     }
     saveData(store);
-    io.to(`chat:${room}`).emit('message-updated', msg);
+    io.to(`chat:${roomName}`).emit('message-updated', msg);
   });
 
   // Community Music Room Sync
@@ -2248,10 +3179,27 @@ io.on('connection', (socket) => {
     socket.emit('live-list', list);
   });
 
-  socket.on('live-start', ({ title, hostName, hostAvatar, pin }) => {
+  socket.on('live-start', ({ title, hostName, hostAvatar, pin } = {}) => {
+    const targetHost = String(hostName || socket.data?.username || '').trim();
+    const guard = requireSocketOwnerOrGuest(socket, targetHost);
+    if (!guard.ok) {
+      socket.emit('live-error', { message: guard.error });
+      return;
+    }
+    if (liveStreams.has(socket.id)) {
+      liveStreams.delete(socket.id);
+      io.to(`live:${socket.id}`).emit('live-ended', { hostSocketId: socket.id });
+      socket.leave(`live:${socket.id}`);
+    }
+    for (const [otherHostId, otherStream] of liveStreams.entries()) {
+      if (otherStream.viewers.has(socket.id)) {
+        otherStream.viewers.delete(socket.id);
+        socket.leave(`live:${otherHostId}`);
+      }
+    }
     liveStreams.set(socket.id, {
       hostSocketId: socket.id,
-      hostName: hostName || 'Streamer',
+      hostName: guard.canonicalUsername,
       hostAvatar: hostAvatar || '',
       title: (title || 'Phát trực tiếp').trim(),
       pin: pin ? String(pin).trim() : '',
@@ -2265,7 +3213,7 @@ io.on('connection', (socket) => {
       read: false,
       type: 'live',
       title: 'Phát trực tiếp mới',
-      message: `${hostName || 'Streamer'} vừa bắt đầu Live: ${(title || 'Phát trực tiếp').trim()}`,
+      message: `${guard.canonicalUsername} vừa bắt đầu Live: ${(title || 'Phát trực tiếp').trim()}`,
       tab: 'live',
     });
   });
@@ -2288,19 +3236,40 @@ io.on('connection', (socket) => {
       socket.emit('live-join-error', { hostSocketId, message: 'Mã PIN không đúng!' });
       return;
     }
+    for (const [otherHostId, otherStream] of liveStreams.entries()) {
+      if (otherHostId !== hostSocketId && otherStream.viewers.has(socket.id)) {
+        otherStream.viewers.delete(socket.id);
+        socket.leave(`live:${otherHostId}`);
+      }
+    }
     stream.viewers.add(socket.id);
     socket.join(`live:${hostSocketId}`);
-    socket.emit('live-join-ok', { hostSocketId });
+    socket.emit('live-join-ok', {
+      hostSocketId,
+      micMuted: !!stream.micMuted,
+      camOff: !!stream.camOff,
+      source: stream.source || 'camera',
+      pinnedChat: stream.pinnedChat || null,
+    });
     io.to(hostSocketId).emit('live-viewer-joined', { viewerSocketId: socket.id });
     broadcastLiveStreams();
   });
 
-  socket.on('live-gift', ({ hostSocketId, sender, giftName, cost }) => {
+  socket.on('live-gift', ({ hostSocketId, sender, giftName } = {}) => {
     const stream = liveStreams.get(hostSocketId);
     if (!stream) return;
-    const senderKey = String(sender || '').trim();
-    const giftCost = Number(cost) || 0;
-    if (!senderKey || giftCost <= 0) return;
+    const guard = requireSocketOwnerOrGuest(socket, sender);
+    if (!guard.ok) {
+      socket.emit('live-gift-error', { message: guard.error });
+      return;
+    }
+    const senderKey = guard.canonicalUsername;
+    const gift = LIVE_GIFTS.find((g) => g.name === String(giftName || '').trim() || g.id === String(giftName || '').trim());
+    if (!senderKey || !gift) {
+      socket.emit('live-gift-error', { message: 'Quà tặng không hợp lệ.' });
+      return;
+    }
+    const giftCost = gift.cost;
 
     if (!store.gamification) store.gamification = {};
     const senderStats = store.gamification[senderKey] || { points: 0, streak: 0, lastCheckIn: '' };
@@ -2320,21 +3289,23 @@ io.on('connection', (socket) => {
       hostStats.points += giftCost;
       hostStats.giftsReceived = (hostStats.giftsReceived || 0) + giftCost;
       store.gamification[stream.hostName] = hostStats;
+      io.emit('points-updated', { username: stream.hostName, points: hostStats.points });
       emitAppNotification(stream.hostName, {
         type: 'gift',
         title: 'Nhận quà Live Stream',
-        message: `${senderKey} vừa tặng bạn ${giftName || 'Quà tặng'} (${giftCost} xu)!`,
+        message: `${senderKey} vừa tặng bạn ${gift.name} (${giftCost} xu)!`,
         tab: 'live',
       });
     }
     saveData(store);
 
     socket.emit('live-points-updated', { points: senderStats.points });
+    io.emit('points-updated', { username: senderKey, points: senderStats.points });
     io.to(`live:${hostSocketId}`).emit('live-gift', {
       id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       sender: senderKey,
       hostName: stream.hostName,
-      giftName: String(giftName || 'Quà tặng'),
+      giftName: gift.name,
       cost: giftCost,
       timestamp: Date.now(),
     });
@@ -2349,25 +3320,52 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('live-signal', ({ to, signal }) => {
-    io.to(to).emit('live-signal', { from: socket.id, signal });
+  socket.on('live-signal', ({ to, signal } = {}) => {
+    const targetId = String(to || '').trim();
+    if (!targetId || targetId === socket.id || !io.sockets.sockets.has(targetId)) return;
+    io.to(targetId).emit('live-signal', { from: socket.id, signal });
   });
 
-  socket.on('live-react', ({ hostSocketId, type, sender }) => {
-    io.to(`live:${hostSocketId}`).emit('live-react', { id: `lr-${Date.now()}-${Math.random()}`, type, sender });
-  });
-
-  socket.on('live-chat', ({ hostSocketId, sender, text }) => {
-    if (!text || !text.trim()) return;
-    io.to(`live:${hostSocketId}`).emit('live-chat', {
-      id: `lc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      sender: sender || 'Khách',
-      text: text.trim(),
+  socket.on('live-react', ({ hostSocketId, type, sender } = {}) => {
+    const cleanHost = String(hostSocketId || '').trim();
+    const cleanType = String(type || '').trim();
+    if (!cleanHost || !cleanType) return;
+    if (!socket.rooms.has(`live:${cleanHost}`) && socket.id !== cleanHost) return;
+    const guard = requireSocketOwnerOrGuest(socket, sender || socket.data?.username);
+    if (!guard.ok) return;
+    io.to(`live:${cleanHost}`).emit('live-react', {
+      id: `lr-${Date.now()}-${Math.random()}`,
+      type: cleanType,
+      sender: guard.canonicalUsername,
     });
   });
 
+  socket.on('live-chat', ({ hostSocketId, sender, text } = {}) => {
+    const cleanHost = String(hostSocketId || '').trim();
+    const cleanText = String(text || '').trim();
+    if (!cleanHost || !cleanText) return;
+    if (!socket.rooms.has(`live:${cleanHost}`) && socket.id !== cleanHost) return;
+    const guard = requireSocketOwnerOrGuest(socket, sender || socket.data?.username);
+    if (!guard.ok) return;
+    io.to(`live:${cleanHost}`).emit('live-chat', {
+      id: `lc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sender: guard.canonicalUsername,
+      text: cleanText,
+    });
+  });
+
+  for (const attachFn of socketAttachHooks) {
+    attachFn(socket, io, moduleCtx);
+  }
+
   socket.on('disconnect', () => {
     onlineUsers.delete(socket.id);
+    for (const [roomId, peers] of activeCallPeers.entries()) {
+      if (peers.has(socket.id)) {
+        peers.delete(socket.id);
+        if (peers.size <= 1) activeCallPeers.delete(roomId);
+      }
+    }
     if (liveStreams.has(socket.id)) {
       liveStreams.delete(socket.id);
       io.to(`live:${socket.id}`).emit('live-ended', { hostSocketId: socket.id });
@@ -2388,6 +3386,29 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`[OmniHub Server] running on http://localhost:${PORT}`);
+function handleGracefulShutdown() {
+  flushSaveSync();
+  process.exit(0);
+}
+process.on('SIGINT', handleGracefulShutdown);
+process.on('SIGTERM', handleGracefulShutdown);
+
+async function startServer() {
+  await initPgStore(store);
+
+  mountModule('./modules/push.cjs', app, io, moduleCtx);
+  mountModule('./modules/reels.cjs', app, io, moduleCtx);
+  mountModule('./modules/games.cjs', app, io, moduleCtx);
+  mountModule('./modules/realtime.cjs', app, io, moduleCtx);
+
+  server.listen(PORT, () => {
+    const addr = server.address();
+    const actualPort = typeof addr === 'object' && addr ? addr.port : PORT;
+    console.log(`[OmniHub Server] running on http://localhost:${actualPort}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[OmniHub Server] startup failed:', err);
+  process.exit(1);
 });

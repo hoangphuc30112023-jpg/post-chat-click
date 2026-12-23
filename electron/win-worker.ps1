@@ -65,6 +65,7 @@ public class WinInput {
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Write-Output "READY"
+[Console]::Out.Flush()
 
 while ($true) {
     $line = [Console]::In.ReadLine()
@@ -85,6 +86,7 @@ while ($true) {
             $p = New-Object WinInput+POINT
             [WinInput]::GetCursorPos([ref]$p) | Out-Null
             Write-Output ("POS " + $p.X + " " + $p.Y)
+            [Console]::Out.Flush()
         }
         "KEY" {
             $vk = [byte]$parts[1]

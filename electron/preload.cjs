@@ -13,4 +13,11 @@ contextBridge.exposeInMainWorld('omniNative', {
   startAfk: (config) => ipcRenderer.invoke('afk:start', config),
   stopAfk: () => ipcRenderer.invoke('afk:stop'),
   getRunningApps: () => ipcRenderer.invoke('afk:apps'),
+  showNotification: (opts) => ipcRenderer.invoke('notify:show', opts),
+  onNavigateTab: (cb) => {
+    const handler = (_e, tab) => cb(tab);
+    ipcRenderer.on('app:navigate', handler);
+    return () => ipcRenderer.removeListener('app:navigate', handler);
+  },
+  getAppInfo: () => ipcRenderer.invoke('app:get-info'),
 });

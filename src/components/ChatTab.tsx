@@ -5,6 +5,7 @@ import type { ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
 import { MoodMascot } from './MoodMascot';
 import { getCurrentLocationTag } from '../utils/location';
+import { getAuthHeaders } from '../utils/notifications';
 
 interface Props {
   socket: Socket;
@@ -72,11 +73,13 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   const [showGroupCreator, setShowGroupCreator] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+  const [groupError, setGroupError] = useState('');
 
   const [activeRoom, setActiveRoom] = useState('chung');
   const [activeTitle, setActiveTitle] = useState('# chung');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pinnedMsg, setPinnedMsg] = useState<ChatMessage | null>(null);
+  const [roomError, setRoomError] = useState('');
   const [msgSearch, setMsgSearch] = useState('');
   const [seenBy, setSeenBy] = useState<string[]>([]);
   const [notesMap, setNotesMap] = useState<Record<string, { text: string; expiresAt: number }>>({});
@@ -96,29 +99,41 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   const typingTimeoutRef = useRef<number | null>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
+  const recStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
       if (mediaRecRef.current && mediaRecRef.current.state === 'recording') {
-        mediaRecRef.current.stop();
+        try {
+          mediaRecRef.current.stop();
+        } catch {
+          // ignore
+        }
       }
+      recStreamRef.current?.getTracks().forEach((t) => t.stop());
+      recStreamRef.current = null;
     };
   }, []);
 
   const loadSocialData = () => {
+    const authHeaders = getAuthHeaders(false);
     fetch(`${serverUrl}/api/rooms`)
       .then((r) => r.json())
       .then((list) => Array.isArray(list) && setRooms(list))
       .catch(() => {});
 
-    fetch(`${serverUrl}/api/groups?username=${encodeURIComponent(username)}`)
+    fetch(`${serverUrl}/api/groups?username=${encodeURIComponent(username)}`, { headers: authHeaders })
       .then((r) => r.json())
       .then((list) => Array.isArray(list) && setGroups(list))
       .catch(() => {});
 
-    fetch(`${serverUrl}/api/friends?username=${encodeURIComponent(username)}`)
+    fetch(`${serverUrl}/api/friends?username=${encodeURIComponent(username)}`, { headers: authHeaders })
       .then((r) => r.json())
       .then((data) => {
         setFriends(data.friends || []);
@@ -126,7 +141,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
       })
       .catch(() => {});
 
-    fetch(`${serverUrl}/api/blocks?username=${encodeURIComponent(username)}`)
+    fetch(`${serverUrl}/api/blocks?username=${encodeURIComponent(username)}`, { headers: authHeaders })
       .then((r) => r.json())
       .then((list) => Array.isArray(list) && setBlockedUsers(list))
       .catch(() => {});
@@ -161,20 +176,36 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   }, [socket, serverUrl, username]);
 
   useEffect(() => {
-    socket.emit('join-room', { room: activeRoom });
-    socket.emit('room-seen', { room: activeRoom, username });
+    const joinCurrentRoom = () => {
+      if (!socket.connected) return;
+      socket.emit('join-room', { room: activeRoom, username });
+      socket.emit('room-seen', { room: activeRoom, username });
+    };
+    setMessages([]);
+    setPinnedMsg(null);
     setSeenBy([]);
+    setRoomError('');
+    joinCurrentRoom();
 
     const onHistory = ({ room, messages: hist, pinned }: { room: string; messages: ChatMessage[]; pinned?: ChatMessage | null }) => {
       if (room === activeRoom) {
+        setRoomError('');
         setMessages(hist);
         setPinnedMsg(pinned || null);
         socket.emit('room-seen', { room: activeRoom, username });
       }
     };
+    const onRoomError = ({ room, error }: { room?: string; error?: string }) => {
+      if (!room || room === activeRoom) {
+        setMessages([]);
+        setPinnedMsg(null);
+        setSeenBy([]);
+        setRoomError(error || 'Không thể truy cập phòng chat này.');
+      }
+    };
     const onNewMsg = (msg: ChatMessage) => {
       if (msg.room === activeRoom) {
-        setMessages((prev) => [...prev, msg]);
+        setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         setTypingUser('');
         if (msg.sender !== username) socket.emit('room-seen', { room: activeRoom, username });
       }
@@ -203,7 +234,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
       }
     };
 
+    window.addEventListener('omni-socket-registered', joinCurrentRoom);
     socket.on('room-history', onHistory);
+    socket.on('room-error', onRoomError);
     socket.on('new-message', onNewMsg);
     socket.on('message-updated', onMsgUpdated);
     socket.on('message-deleted', onMsgDeleted);
@@ -211,7 +244,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
     socket.on('chat-typing', onTyping);
     socket.on('room-seen-update', onRoomSeen);
     return () => {
+      window.removeEventListener('omni-socket-registered', joinCurrentRoom);
       socket.off('room-history', onHistory);
+      socket.off('room-error', onRoomError);
       socket.off('new-message', onNewMsg);
       socket.off('message-updated', onMsgUpdated);
       socket.off('message-deleted', onMsgDeleted);
@@ -277,13 +312,16 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   };
 
   const handleImageSend = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
     try {
       const imageUrl = await resizeChatImage(file);
       socket.emit('send-message', { room: activeRoom, sender: username, text: '', imageUrl });
     } catch {
       // ignore
+    } finally {
+      inputEl.value = '';
     }
   };
 
@@ -299,6 +337,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recStreamRef.current = stream;
       const rec = new MediaRecorder(stream);
       audioChunksRef.current = [];
       rec.ondataavailable = (ev) => {
@@ -306,6 +345,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
       };
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (recStreamRef.current === stream) recStreamRef.current = null;
+        if (!mountedRef.current || audioChunksRef.current.length === 0) return;
         const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
         const reader = new FileReader();
         reader.onload = () => {
@@ -333,7 +374,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
     if (!to) return;
     const res = await fetch(`${serverUrl}/api/friends/request`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ from: username, to }),
     });
     const data = await res.json();
@@ -345,34 +386,66 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   const respondFriend = async (requestId: string, accept: boolean) => {
     await fetch(`${serverUrl}/api/friends/respond`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ requestId, accept }),
     });
     loadSocialData();
   };
 
   const createGroup = async () => {
-    if (!groupName.trim()) return;
-    const res = await fetch(`${serverUrl}/api/groups`, {
+    if (!groupName.trim()) {
+      setGroupError('Vui lòng nhập tên nhóm chat.');
+      return;
+    }
+    setGroupError('');
+    try {
+      const res = await fetch(`${serverUrl}/api/groups`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ name: groupName, members: selectedMembers, createdBy: username }),
+      });
+      if (res.ok) {
+        const grp: ChatGroup = await res.json();
+        setGroupName('');
+        setSelectedMembers([]);
+        setGroupError('');
+        setShowGroupCreator(false);
+        setActiveRoom(grp.id);
+        setActiveTitle(`👥 ${grp.name}`);
+        loadSocialData();
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setGroupError(errData.error || 'Không thể tạo nhóm chat.');
+      }
+    } catch {
+      setGroupError('Lỗi kết nối máy chủ khi tạo nhóm.');
+    }
+  };
+
+  const createRoom = async () => {
+    const raw = window.prompt('Nhập tên kênh mới (chỉ chữ không dấu, số, - hoặc _):');
+    if (!raw || !raw.trim()) return;
+    const res = await fetch(`${serverUrl}/api/rooms`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: groupName, members: selectedMembers, createdBy: username }),
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ name: raw.trim() }),
     });
     if (res.ok) {
-      const grp: ChatGroup = await res.json();
-      setGroupName('');
-      setSelectedMembers([]);
-      setShowGroupCreator(false);
-      setActiveRoom(grp.id);
-      setActiveTitle(`👥 ${grp.name}`);
-      loadSocialData();
+      const updatedRooms = await res.json();
+      if (Array.isArray(updatedRooms)) setRooms(updatedRooms);
+      const clean = raw.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
+      if (clean) {
+        setActiveRoom(clean);
+        setActiveTitle(`# ${clean}`);
+        setMobileDrawerOpen(false);
+      }
     }
   };
 
   const saveMyNote = async () => {
     await fetch(`${serverUrl}/api/notes`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ username, text: noteInput }),
     });
   };
@@ -388,6 +461,31 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
     setActiveTitle(`🔒 Chat riêng: ${other}`);
     setMobileDrawerOpen(false);
   };
+
+  useEffect(() => {
+    try {
+      const pendingDm = sessionStorage.getItem('omni_pending_dm');
+      if (pendingDm) {
+        sessionStorage.removeItem('omni_pending_dm');
+        openDm(pendingDm);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const onOpenDm = (e: Event) => {
+      const detail = (e as CustomEvent<{ target?: string }>).detail;
+      if (detail?.target) {
+        try {
+          sessionStorage.removeItem('omni_pending_dm');
+        } catch {
+          // ignore
+        }
+        openDm(detail.target);
+      }
+    };
+    window.addEventListener('omni-open-dm', onOpenDm);
+    return () => window.removeEventListener('omni-open-dm', onOpenDm);
+  }, [username]);
 
   return (
     <div className="chat-layout">
@@ -439,13 +537,21 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
             <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>NHÓM CHAT ({groups.length})</span>
-            <button className="btn btn-secondary" style={{ padding: '3px 7px', fontSize: 11 }} onClick={() => setShowGroupCreator(!showGroupCreator)}>
+            <button
+              className="btn btn-secondary"
+              style={{ padding: '3px 7px', fontSize: 11 }}
+              onClick={() => {
+                setGroupError('');
+                setShowGroupCreator(!showGroupCreator);
+              }}
+            >
               <Plus size={12} /> Tạo nhóm
             </button>
           </div>
           {showGroupCreator && (
             <div style={{ background: 'var(--bg-input)', padding: 8, borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
               <input className="input" style={{ padding: '6px 8px', fontSize: 12 }} placeholder="Tên nhóm chat..." value={groupName} onChange={(e) => setGroupName(e.target.value)} />
+              {groupError && <div style={{ fontSize: 11.5, color: '#fca5a5' }}>{groupError}</div>}
               <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Mời thành viên:</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                 {Array.from(new Set([...friends, ...onlineUsers.map((u) => u.username)])).filter((n) => n !== username).map((name) => {
@@ -498,7 +604,12 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
 
         {/* Kênh chung */}
         <div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6 }}>KÊNH CHUNG</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>KÊNH CHUNG</span>
+            <button className="btn btn-secondary" style={{ padding: '3px 7px', fontSize: 11 }} onClick={createRoom}>
+              <Plus size={12} /> Tạo phòng
+            </button>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             {rooms.map((r) => (
               <button
@@ -548,7 +659,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                   setNoteInput('');
                   await fetch(`${serverUrl}/api/notes`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: getAuthHeaders(true),
                     body: JSON.stringify({ username, text: '' }),
                   });
                 }}
@@ -598,33 +709,6 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
             <span style={{ fontWeight: 700 }}>{activeTitle}</span>
             {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc', marginLeft: 4 }}>{typingUser} đang nhập...</span>}
           </div>
-          {mentionCandidates.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '6px 8px', background: 'var(--bg-input)', borderRadius: 8, border: '1px solid var(--border)' }}>
-            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', alignSelf: 'center' }}>Nhắc tên:</span>
-            {mentionCandidates.map((name) => (
-              <button
-                key={name}
-                className="ghost-btn"
-                style={{ padding: '3px 8px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 6 }}
-                onClick={() => insertMention(name)}
-              >
-                @{name}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {replyingTo && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg-input)', borderLeft: '3px solid var(--accent)', borderRadius: 8, padding: '6px 10px', fontSize: 12 }}>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              <Reply size={12} style={{ display: 'inline', marginRight: 5 }} />
-              Đang trả lời <strong>{replyingTo.sender}</strong>: {replyingTo.text}
-            </span>
-            <button className="ghost-btn" style={{ padding: 2 }} onClick={() => setReplyingTo(null)}>
-              <X size={13} />
-            </button>
-          </div>
-        )}
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}>
@@ -653,6 +737,23 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
             </div>
             <button className="ghost-btn" style={{ padding: 2 }} onClick={() => socket.emit('pin-message', { room: activeRoom, message: null })} title="Bỏ ghim">
               <X size={13} />
+            </button>
+          </div>
+        )}
+
+        {roomError && (
+          <div className="badge badge-red" style={{ padding: '8px 10px', justifyContent: 'space-between', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span>⚠️ {roomError}</span>
+            <button
+              className="ghost-btn"
+              style={{ fontSize: 11.5, padding: '2px 8px' }}
+              onClick={() => {
+                setRoomError('');
+                setActiveRoom('chung');
+                setActiveTitle('# chung');
+              }}
+            >
+              Về #chung
             </button>
           </div>
         )}
@@ -708,7 +809,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                           if (!reason) return;
                           await fetch(`${serverUrl}/api/reports`, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: getAuthHeaders(true),
                             body: JSON.stringify({
                               targetType: 'message',
                               targetId: m.id,
@@ -758,7 +859,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                 )}
                 {m.text && (
                   <div>
-                    {m.text.split(/(@[A-Za-z0-9_\u00C0-\u024F ]+)/g).map((part, idx) =>
+                    {m.text.split(/(@[A-Za-z0-9_\u00C0-\u024F]+)/g).map((part, idx) =>
                       part.startsWith('@') ? (
                         <span
                           key={idx}

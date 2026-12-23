@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
+  BellRing,
   Camera,
   CheckCircle2,
   Globe,
@@ -18,12 +20,18 @@ import {
   Webhook,
 } from 'lucide-react';
 import type { Lang } from '../i18n';
-import type { MascotState, UserProfile } from '../types';
+import type { MascotState, NotificationPrefs, UserProfile } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView, ANIMATED_AVATAR_PRESETS } from './AvatarView';
 import { GoogleIcon } from './GoogleIcon';
 import { MASCOT_MOODS, MASCOT_PETS, MoodMascot } from './MoodMascot';
 import { QrCodeModal } from './QrCodeModal';
+import {
+  getWebPushSubscriptionState,
+  isWebPushSupported,
+  subscribeWebPush,
+  unsubscribeWebPush,
+} from '../utils/notifications';
 
 interface Props {
   apiSettings: ApiSettings;
@@ -129,6 +137,46 @@ export function AccountSettingsTab({
   const [newPassword, setNewPassword] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>({
+    chat: true,
+    feed: true,
+    live: true,
+    call: true,
+    game: true,
+    sound: true,
+    desktopPush: true,
+  });
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+
+  const authHeaders = (includeJson = false): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    const authToken = token || localStorage.getItem('omni_token') || '';
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    return headers;
+  };
+
+  useEffect(() => {
+    setDraft(apiSettings);
+  }, [apiSettings]);
+
+  useEffect(() => {
+    if (user) {
+      setBio(user.bio || '');
+      setGoogleEmail(user.linkedAccounts?.google?.email || '');
+      setYoutubeHandle(user.linkedAccounts?.youtube || '');
+      setDiscordTag(user.linkedAccounts?.discord || '');
+      setGameId(user.linkedAccounts?.gameId || '');
+      setAvatar(user.avatar || apiSettings.guestAvatar || '😎');
+    } else {
+      setBio('');
+      setGoogleEmail('');
+      setYoutubeHandle('');
+      setDiscordTag('');
+      setGameId('');
+      setAvatar(apiSettings.guestAvatar || '😎');
+    }
+  }, [user, apiSettings.guestAvatar]);
 
   useEffect(() => {
     const targetName = user?.username || apiSettings.guestName;
@@ -147,7 +195,16 @@ export function AccountSettingsTab({
       .then((r) => r.json())
       .then((data) => typeof data.points === 'number' && setGamification(data))
       .catch(() => {});
-  }, [user?.username, apiSettings.guestName, apiSettings.serverUrl]);
+    fetch(`${apiSettings.serverUrl}/api/notifications/prefs?username=${encodeURIComponent(targetName)}`, {
+      headers: authHeaders(false),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((prefs) => {
+        if (prefs && typeof prefs === 'object') setNotifPrefs(prefs);
+      })
+      .catch(() => {});
+    void getWebPushSubscriptionState().then(setPushSubscribed);
+  }, [user?.username, apiSettings.guestName, apiSettings.serverUrl, token]);
 
   const loadAdminReports = () => {
     fetch(`${draft.serverUrl}/api/admin/reports`, {
@@ -159,15 +216,18 @@ export function AccountSettingsTab({
   };
 
   const doDailyCheckIn = async () => {
+    setError('');
     const targetName = user?.username || apiSettings.guestName;
     const res = await fetch(`${draft.serverUrl}/api/gamification/checkin`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify({ username: targetName }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return setError(data.error || 'Không thể điểm danh.');
     if (typeof data.points === 'number') {
       setGamification(data);
+      window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
       setStatus(data.already ? 'Hôm nay bạn đã điểm danh rồi!' : `Điểm danh thành công! Tổng: ${data.points} điểm (${data.badge})`);
     }
   };
@@ -175,7 +235,7 @@ export function AccountSettingsTab({
   const resolveReport = async (id: string, action: 'delete_post' | 'dismiss') => {
     await fetch(`${draft.serverUrl}/api/admin/reports/${id}/resolve`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: authHeaders(true),
       body: JSON.stringify({ action }),
     });
     loadAdminReports();
@@ -184,15 +244,24 @@ export function AccountSettingsTab({
   const changePassword = async () => {
     setError('');
     setStatus('');
+    if (!newPassword || newPassword.length < 6) {
+      return setError('Mật khẩu mới phải từ 6 ký tự trở lên.');
+    }
+    if (user?.hasPassword !== false && !currentPassword) {
+      return setError('Vui lòng nhập mật khẩu hiện tại.');
+    }
     const res = await fetch(`${draft.serverUrl}/api/auth/change-password`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: authHeaders(true),
       body: JSON.stringify({ currentPassword, newPassword }),
     });
     const data = await res.json();
     if (!res.ok) return setError(data.error || 'Không thể đổi mật khẩu.');
     setCurrentPassword('');
     setNewPassword('');
+    if (user) {
+      onAuthSuccess(token, { ...user, hasPassword: true });
+    }
     setStatus(data.message);
   };
 
@@ -200,7 +269,7 @@ export function AccountSettingsTab({
     const me = user?.username || apiSettings.guestName;
     const res = await fetch(`${draft.serverUrl}/api/blocks/toggle`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(true),
       body: JSON.stringify({ blocker: me, target }),
     });
     const data = await res.json();
@@ -211,7 +280,7 @@ export function AccountSettingsTab({
     if (!token) return;
     const res = await fetch(`${draft.serverUrl}/api/auth/bio`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: authHeaders(true),
       body: JSON.stringify({ bio }),
     });
     const data = await res.json();
@@ -219,6 +288,52 @@ export function AccountSettingsTab({
       onAuthSuccess(token, data.user);
       setStatus('Đã cập nhật tiểu sử!');
     }
+  };
+
+  const saveNotifPrefs = async (nextPrefs: NotificationPrefs) => {
+    setNotifPrefs(nextPrefs);
+    const targetName = user?.username || draft.guestName;
+    const res = await fetch(`${draft.serverUrl}/api/notifications/prefs`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({ username: targetName, prefs: nextPrefs }),
+    });
+    if (res.ok) {
+      setStatus('Đã lưu tùy chọn thông báo!');
+    }
+  };
+
+  const toggleWebPush = async () => {
+    setError('');
+    setStatus('');
+    const targetName = user?.username || draft.guestName;
+    if (pushSubscribed) {
+      await unsubscribeWebPush(draft.serverUrl, targetName, token);
+      setPushSubscribed(false);
+      setStatus('Đã tắt Web Push trên thiết bị này.');
+    } else {
+      const res = await subscribeWebPush(draft.serverUrl, targetName, token);
+      if (res.ok) {
+        setPushSubscribed(true);
+        setStatus('Đã bật thông báo đẩy (Web Push)!');
+      } else {
+        setError(res.error || 'Không thể bật Web Push.');
+      }
+    }
+  };
+
+  const sendTestPush = async () => {
+    setError('');
+    setStatus('');
+    const targetName = user?.username || draft.guestName;
+    const res = await fetch(`${draft.serverUrl}/api/push/test`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({ username: targetName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return setError(data.error || 'Không thể gửi thông báo thử.');
+    setStatus('Đã gửi thông báo thử nghiệm!');
   };
 
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -391,16 +506,25 @@ export function AccountSettingsTab({
 
   const saveAllSettings = async () => {
     setError('');
-    await fetch(`${draft.serverUrl}/api/config/keys`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        googleApiKey: draft.googleApiKey,
-        openaiApiKey: draft.openaiApiKey,
-        groqApiKey: draft.groqApiKey,
-      }),
-    }).catch(() => {});
     onSaveSettings(draft);
+    try {
+      const res = await fetch(`${draft.serverUrl}/api/config/keys`, {
+        method: 'POST',
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          googleApiKey: draft.googleApiKey,
+          openaiApiKey: draft.openaiApiKey,
+          groqApiKey: draft.groqApiKey,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setStatus(`✅ Đã lưu cài đặt cá nhân. (Cập nhật khóa máy chủ: ${data.error || 'Yêu cầu quyền Admin'})`);
+        return;
+      }
+    } catch {
+      // ignore offline save error
+    }
     setStatus('✅ Đã lưu toàn bộ cài đặt & API vĩnh viễn!');
   };
 
@@ -561,7 +685,7 @@ export function AccountSettingsTab({
                       setMascot(next);
                       await fetch(`${draft.serverUrl}/api/mascots`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders(true),
                         body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
                       });
                     }}
@@ -581,7 +705,7 @@ export function AccountSettingsTab({
                       setMascot(next);
                       await fetch(`${draft.serverUrl}/api/mascots`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: authHeaders(true),
                         body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
                       });
                     }}
@@ -657,7 +781,7 @@ export function AccountSettingsTab({
                   {authSubMode === 'register' && (
                     <input className="input" placeholder="Email (tùy chọn)" value={email} onChange={(e) => setEmail(e.target.value)} />
                   )}
-                  <input type="password" className="input" placeholder="Mật khẩu" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <input type="password" className="input" placeholder="Mật khẩu (>= 6 ký tự)" value={password} onChange={(e) => setPassword(e.target.value)} />
                   <button className="btn" onClick={handlePasswordAuth}>
                     {authSubMode === 'register' ? 'Đăng ký ngay' : 'Đăng nhập'}
                   </button>
@@ -699,11 +823,17 @@ export function AccountSettingsTab({
               )}
 
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontWeight: 700, fontSize: 13.5 }}>Bảo mật: Đổi mật khẩu</div>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  Bảo mật: {user.hasPassword === false ? 'Đặt mật khẩu lần đầu' : 'Đổi mật khẩu'}
+                </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <input type="password" className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Mật khẩu hiện tại (nếu có)" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-                  <input type="password" className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Mật khẩu mới (>= 4 ký tự)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-                  <button className="btn btn-secondary" onClick={changePassword}>Đổi mật khẩu</button>
+                  {user.hasPassword !== false && (
+                    <input type="password" className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Mật khẩu hiện tại" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
+                  )}
+                  <input type="password" className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Mật khẩu mới (>= 6 ký tự)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+                  <button className="btn btn-secondary" onClick={changePassword}>
+                    {user.hasPassword === false ? 'Đặt mật khẩu' : 'Đổi mật khẩu'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -835,29 +965,70 @@ export function AccountSettingsTab({
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-input)', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 13 }}>Thông báo & Âm thanh cuộc gọi</span>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 className={`btn ${soundOn ? 'btn-success' : 'btn-secondary'}`}
                 onClick={() => {
                   const next = !soundOn;
                   setSoundOn(next);
                   localStorage.setItem('omni_sound', next ? 'on' : 'off');
+                  void saveNotifPrefs({ ...notifPrefs, sound: next });
                 }}
               >
                 {soundOn ? 'Âm thanh: Bật' : 'Âm thanh: Tắt'}
               </button>
-              <button
-                className="btn btn-secondary"
-                onClick={() => {
-                  if ('Notification' in window) {
-                    Notification.requestPermission().then((p) => {
-                      setStatus(p === 'granted' ? 'Đã bật thông báo!' : 'Trình duyệt đang chặn thông báo.');
-                    });
-                  }
-                }}
-              >
-                Bật thông báo
+              {isWebPushSupported() ? (
+                <button className={`btn ${pushSubscribed ? 'btn-success' : 'btn-secondary'}`} onClick={() => void toggleWebPush()}>
+                  <BellRing size={14} /> {pushSubscribed ? 'Đã bật Web Push' : 'Bật Web Push'}
+                </button>
+              ) : (
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    if ('Notification' in window) {
+                      Notification.requestPermission().then((p) => {
+                        setStatus(p === 'granted' ? 'Đã bật thông báo!' : 'Trình duyệt đang chặn thông báo.');
+                      });
+                    }
+                  }}
+                >
+                  <Bell size={14} /> Bật thông báo
+                </button>
+              )}
+              <button className="btn btn-secondary" onClick={() => void sendTestPush()}>
+                Gửi thử thông báo
               </button>
+            </div>
+          </div>
+
+          <div style={{ background: 'var(--bg-input)', padding: '12px', borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Bell size={14} color="#a5b4fc" /> Tùy chọn kênh nhận thông báo đẩy
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {(
+                [
+                  { key: 'chat', label: 'Tin nhắn & Nhắc tên' },
+                  { key: 'feed', label: 'Bài viết & Bình luận' },
+                  { key: 'live', label: 'Live & Quà tặng' },
+                  { key: 'call', label: 'Cuộc gọi đến' },
+                  { key: 'game', label: 'Mini-Games' },
+                  { key: 'desktopPush', label: 'Đẩy OS / Web Push' },
+                ] as { key: keyof NotificationPrefs; label: string }[]
+              ).map((item) => {
+                const enabled = notifPrefs[item.key] !== false;
+                return (
+                  <button
+                    key={item.key}
+                    className={`ghost-btn ${enabled ? 'active' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 8 }}
+                    onClick={() => void saveNotifPrefs({ ...notifPrefs, [item.key]: !enabled })}
+                  >
+                    {enabled ? '✓ ' : '✕ '}
+                    {item.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

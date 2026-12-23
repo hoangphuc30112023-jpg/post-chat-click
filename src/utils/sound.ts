@@ -1,10 +1,42 @@
 let ringInterval: number | null = null;
+let sharedAudioCtx: AudioContext | null = null;
+let unlockBound = false;
+
+function getAudioContext(): AudioContext | null {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+export function bindAudioUnlock(): void {
+  if (unlockBound || typeof window === 'undefined') return;
+  unlockBound = true;
+  const unlock = () => {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener('pointerdown', unlock, { passive: true });
+  window.addEventListener('keydown', unlock, { passive: true });
+}
+
+bindAudioUnlock();
 
 function playTone(freq: number, durationMs: number, volume = 0.08) {
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getAudioContext();
+    if (!ctx || ctx.state === 'suspended') return;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -15,14 +47,17 @@ function playTone(freq: number, durationMs: number, volume = 0.08) {
     osc.start();
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationMs / 1000);
     osc.stop(ctx.currentTime + durationMs / 1000);
-    setTimeout(() => ctx.close().catch(() => {}), durationMs + 50);
   } catch {
-    // ignore autoplay restriction
+    // ignore autoplay restriction / headless audio error
   }
 }
 
 export function isSoundEnabled(): boolean {
-  return localStorage.getItem('omni_sound') !== 'off';
+  try {
+    return localStorage.getItem('omni_sound') !== 'off';
+  } catch {
+    return true;
+  }
 }
 
 export function playNotificationChime() {

@@ -3,6 +3,7 @@ import { Award, Check, CheckCircle2, Coins, Crown, Flame, Gift, RotateCw, Shoppi
 import type { Socket } from 'socket.io-client';
 import { AvatarView } from './AvatarView';
 import type { UserCosmetics } from '../types';
+import { getAuthHeaders } from '../utils/notifications';
 
 interface ShopItem {
   id: string;
@@ -135,7 +136,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     try {
       const res = await fetch(`${base}/api/shop/buy`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({ username, itemId }),
       });
       const data = await res.json();
@@ -144,6 +145,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
         return;
       }
       setPoints(data.points);
+      window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
       setCosmetics(data.cosmetics);
       onCosmeticsChanged?.(data.cosmetics);
       setNotice('Đã mua và trang bị vật phẩm thành công!');
@@ -159,7 +161,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     try {
       const res = await fetch(`${base}/api/shop/equip`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({ username, itemId, type }),
       });
       const data = await res.json();
@@ -182,7 +184,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     try {
       const res = await fetch(`${base}/api/shop/wheel`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({ username }),
       });
       const data = await res.json();
@@ -198,6 +200,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
       spinTimerRef.current = window.setTimeout(() => {
         setSpinning(false);
         setPoints(data.points);
+        window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
         setFreeSpinAvailable(Boolean(data.freeSpinAvailable));
         setNotice(
           data.reward > 0
@@ -217,7 +220,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     try {
       const res = await fetch(`${base}/api/quests/claim`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({ username, questId }),
       });
       const data = await res.json();
@@ -226,6 +229,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
         return;
       }
       setPoints(data.points);
+      window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
       setQuests(data.quests || []);
       setNotice(`Đã nhận +${data.reward} xu từ Nhiệm vụ hàng ngày!`);
       loadLeaderboard();

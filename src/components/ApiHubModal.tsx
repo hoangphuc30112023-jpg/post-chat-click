@@ -17,6 +17,8 @@ export interface ApiSettings {
 interface Props {
   settings: ApiSettings;
   isLoggedIn: boolean;
+  isAdmin?: boolean;
+  token?: string;
   serverAiReady?: boolean;
   onSave: (next: ApiSettings) => void;
   onClose: () => void;
@@ -36,7 +38,7 @@ const REST_ENDPOINTS = [
   { method: 'POST', path: '/api/integrations/telegram', desc: 'Đẩy thông báo qua Telegram Bot' },
 ];
 
-export function ApiHubModal({ settings, isLoggedIn, serverAiReady, onSave, onClose }: Props) {
+export function ApiHubModal({ settings, isLoggedIn, isAdmin, token, serverAiReady, onSave, onClose }: Props) {
   const [tab, setTab] = useState<'keys' | 'webhooks' | 'rest'>('keys');
   const [draft, setDraft] = useState<ApiSettings>(settings);
   const [testMsg, setTestMsg] = useState('');
@@ -133,6 +135,11 @@ export function ApiHubModal({ settings, isLoggedIn, serverAiReady, onSave, onClo
         {serverAiReady && (
           <div className="badge badge-green" style={{ padding: '8px 12px', borderRadius: 8 }}>
             🟢 Server đã lưu sẵn API Key vĩnh viễn — cập nhật app không bị mất!
+          </div>
+        )}
+        {!isAdmin && (
+          <div className="badge" style={{ padding: '8px 12px', borderRadius: 8 }}>
+            Lưu cài đặt cá nhân trên trình duyệt; cập nhật API Key máy chủ yêu cầu quyền Admin.
           </div>
         )}
 
@@ -306,17 +313,30 @@ export function ApiHubModal({ settings, isLoggedIn, serverAiReady, onSave, onClo
           <button
             className="btn"
             onClick={async () => {
-              await fetch(`${draft.serverUrl}/api/config/keys`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  googleApiKey: draft.googleApiKey,
-                  openaiApiKey: draft.openaiApiKey,
-                  groqApiKey: draft.groqApiKey,
-                }),
-              }).catch(() => {});
-              onSave(draft);
-              onClose();
+              const authToken = token || localStorage.getItem('omni_token') || '';
+              const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+              if (authToken) headers.Authorization = `Bearer ${authToken}`;
+              try {
+                const res = await fetch(`${draft.serverUrl}/api/config/keys`, {
+                  method: 'POST',
+                  headers,
+                  body: JSON.stringify({
+                    googleApiKey: draft.googleApiKey,
+                    openaiApiKey: draft.openaiApiKey,
+                    groqApiKey: draft.groqApiKey,
+                  }),
+                });
+                const data = await res.json().catch(() => ({}));
+                onSave(draft);
+                if (!res.ok) {
+                  setTestMsg(`ℹ️ Đã lưu cài đặt cá nhân trên thiết bị. Server: ${data.error || 'Chỉ Admin mới cập nhật được API Key máy chủ.'}`);
+                  return;
+                }
+                onClose();
+              } catch {
+                onSave(draft);
+                onClose();
+              }
             }}
           >
             Lưu vĩnh viễn cho toàn hệ thống

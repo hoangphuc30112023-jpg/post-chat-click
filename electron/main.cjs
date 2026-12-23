@@ -1,13 +1,35 @@
-const { app, BrowserWindow, desktopCapturer, ipcMain, globalShortcut, powerSaveBlocker, session } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  ipcMain,
+  globalShortcut,
+  powerSaveBlocker,
+  session,
+  Notification,
+} = require('electron');
+const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { spawn, exec } = require('child_process');
 
-app.setPath('userData', 'E:\\.omnihub-data');
+if (fs.existsSync('E:\\')) {
+  app.setPath('userData', 'E:\\.omnihub-data');
+}
+app.setAppUserModelId('com.postchatclick.app');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
+const LOCAL_SERVER_PORT = 3001;
+const LOCAL_SERVER_URL = `http://localhost:${LOCAL_SERVER_PORT}`;
+const LOCAL_HEALTH_URL = `http://127.0.0.1:${LOCAL_SERVER_PORT}/api/health`;
+const FALLBACK_SERVER_URL = 'https://post-chat-click.onrender.com';
+
 let mainWindow = null;
+let serverChild = null;
+let resolvedServerUrl = LOCAL_SERVER_URL;
 let psWorker = null;
 let psReady = false;
+let psReadyWaiters = [];
 let autoClickTimer = null;
 let autoClickRunning = false;
 let clickCount = 0;
@@ -24,28 +46,145 @@ const KEY_MAP = {
   F15: 0x7e,
 };
 
+function checkLocalHealth(timeoutMs = 700) {
+  return new Promise((resolve) => {
+    const req = http.get(LOCAL_HEALTH_URL, (res) => {
+      res.resume();
+      resolve(res.statusCode >= 200 && res.statusCode < 500);
+    });
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on('error', () => resolve(false));
+  });
+}
+
+async function ensureLocalServer() {
+  if (await checkLocalHealth(600)) {
+    resolvedServerUrl = LOCAL_SERVER_URL;
+    return resolvedServerUrl;
+  }
+
+  const serverEntry = path.join(__dirname, '..', 'server', 'index.cjs');
+  if (!fs.existsSync(serverEntry)) {
+    resolvedServerUrl = FALLBACK_SERVER_URL;
+    return resolvedServerUrl;
+  }
+
+  const userDataDir = app.getPath('userData');
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true });
+  } catch {
+    // ignore mkdir error; server will report if unwritable
+  }
+
+  let childFailed = false;
+  serverChild = spawn(process.execPath, [serverEntry], {
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      PORT: String(LOCAL_SERVER_PORT),
+      DATA_FILE: path.join(userDataDir, 'data.json'),
+      ENV_FILE: path.join(userDataDir, '.env'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  serverChild.stdout?.on('data', (chunk) => {
+    const txt = chunk.toString().trim();
+    if (txt) console.log('[BundledServer]', txt);
+  });
+  serverChild.stderr?.on('data', (chunk) => {
+    const txt = chunk.toString().trim();
+    if (txt) console.error('[BundledServer]', txt);
+  });
+  serverChild.on('error', (err) => {
+    console.error('[BundledServer] spawn error:', err.message);
+    childFailed = true;
+    serverChild = null;
+  });
+  serverChild.on('exit', () => {
+    childFailed = true;
+    serverChild = null;
+  });
+
+  const deadline = Date.now() + 4000;
+  while (Date.now() < deadline && !childFailed) {
+    if (await checkLocalHealth(400)) {
+      resolvedServerUrl = LOCAL_SERVER_URL;
+      return resolvedServerUrl;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+
+  if (childFailed || !(await checkLocalHealth(500))) {
+    if (serverChild) {
+      try {
+        serverChild.kill();
+      } catch {
+        // ignore
+      }
+      serverChild = null;
+    }
+    resolvedServerUrl = FALLBACK_SERVER_URL;
+  } else {
+    resolvedServerUrl = LOCAL_SERVER_URL;
+  }
+  return resolvedServerUrl;
+}
+
+function resolvePsWaiters(ok) {
+  const waiters = psReadyWaiters;
+  psReadyWaiters = [];
+  for (const fn of waiters) fn(ok);
+}
+
 function startPsWorker() {
   if (psWorker) return;
   const scriptPath = path.join(__dirname, 'win-worker.ps1');
+  if (!fs.existsSync(scriptPath)) return;
+  psReady = false;
   psWorker = spawn(
     'powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-    { stdio: ['pipe', 'pipe', 'pipe'] }
+    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
   );
   psWorker.stdout.on('data', (chunk) => {
     const text = chunk.toString();
     if (text.includes('READY')) {
       psReady = true;
+      resolvePsWaiters(true);
     }
   });
   psWorker.on('error', (err) => {
     console.error('[psWorker] spawn error:', err.message);
     psWorker = null;
     psReady = false;
+    resolvePsWaiters(false);
   });
   psWorker.on('exit', () => {
     psWorker = null;
     psReady = false;
+    resolvePsWaiters(false);
+  });
+}
+
+function waitForPsReady(timeoutMs = 5000) {
+  if (!psWorker) startPsWorker();
+  if (!psWorker) return Promise.resolve(false);
+  if (psReady) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    psReadyWaiters.push(finish);
   });
 }
 
@@ -54,6 +193,44 @@ function sendPs(cmd) {
   if (psWorker && psWorker.stdin.writable) {
     psWorker.stdin.write(cmd + '\n');
   }
+}
+
+function stopPsWorker() {
+  if (!psWorker) return Promise.resolve();
+  const proc = psWorker;
+  psWorker = null;
+  psReady = false;
+  resolvePsWaiters(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      resolve();
+    };
+    proc.once('exit', done);
+    try {
+      if (proc.stdin?.writable) {
+        proc.stdin.write('EXIT\n');
+        proc.stdin.end();
+      }
+    } catch {
+      // ignore
+    }
+    const killTimer = setTimeout(() => {
+      try {
+        if (!proc.killed) proc.kill('SIGKILL');
+      } catch {
+        try {
+          proc.kill();
+        } catch {
+          // ignore
+        }
+      }
+      done();
+    }, 300);
+  });
 }
 
 function broadcastClickState() {
@@ -67,6 +244,7 @@ function broadcastClickState() {
 
 function startAutoClick(config = {}) {
   stopAutoClick();
+  if (!psWorker) startPsWorker();
   const intervalMs = Math.max(20, Number(config.intervalMs) || 200);
   const button = config.button || 'left';
   const useCoords = config.useCoords ? '1' : '0';
@@ -78,7 +256,7 @@ function startAutoClick(config = {}) {
   broadcastClickState();
 
   autoClickTimer = setInterval(() => {
-    if (!autoClickRunning) return;
+    if (!autoClickRunning || !psReady) return;
     sendPs(`CLICK ${button} ${useCoords} ${x} ${y}`);
     clickCount += 1;
     if (clickCount % 5 === 0 || intervalMs >= 200) {
@@ -129,7 +307,7 @@ function createWindow() {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
     desktopCapturer
       .getSources({ types: ['screen', 'window'] })
@@ -139,6 +317,7 @@ app.whenReady().then(() => {
       .catch(() => callback({}));
   });
 
+  await ensureLocalServer();
   startPsWorker();
   createWindow();
 
@@ -153,14 +332,13 @@ app.whenReady().then(() => {
 
 ipcMain.handle('autoclick:start', (_e, config) => startAutoClick(config));
 ipcMain.handle('autoclick:stop', () => stopAutoClick());
-ipcMain.handle('autoclick:get-pos', () => {
+ipcMain.handle('autoclick:get-pos', async () => {
+  const ready = await waitForPsReady(5000);
+  const worker = psWorker;
+  if (!ready || !worker || !worker.stdout) {
+    return { x: 0, y: 0 };
+  }
   return new Promise((resolve) => {
-    if (!psWorker) startPsWorker();
-    const worker = psWorker;
-    if (!worker || !worker.stdout) {
-      resolve({ x: 0, y: 0 });
-      return;
-    }
     let settled = false;
     const finish = (pos) => {
       if (settled) return;
@@ -179,7 +357,7 @@ ipcMain.handle('autoclick:get-pos', () => {
         }
       }
     };
-    const timer = setTimeout(() => finish({ x: 0, y: 0 }), 1500);
+    const timer = setTimeout(() => finish({ x: 0, y: 0 }), 2000);
     worker.stdout.on('data', onData);
     sendPs('POS');
   });
@@ -187,6 +365,7 @@ ipcMain.handle('autoclick:get-pos', () => {
 
 ipcMain.handle('afk:start', (_e, config = {}) => {
   if (afkTimer) clearInterval(afkTimer);
+  if (!psWorker) startPsWorker();
   if (powerSaveId === null) {
     powerSaveId = powerSaveBlocker.start('prevent-display-sleep');
   }
@@ -194,6 +373,7 @@ ipcMain.handle('afk:start', (_e, config = {}) => {
   const action = config.action || 'jiggle';
 
   afkTimer = setInterval(() => {
+    if (!psReady) return;
     if (action === 'jiggle') {
       sendPs('JIGGLE');
     } else {
@@ -234,7 +414,79 @@ ipcMain.handle('afk:apps', () => {
   });
 });
 
-app.on('will-quit', () => {
+ipcMain.handle('notify:show', (_e, opts = {}) => {
+  try {
+    if (!Notification.isSupported()) return { shown: false };
+    const iconPath = path.join(__dirname, '..', 'public', 'logo.png');
+    const n = new Notification({
+      title: String(opts.title || 'Post Chat Click'),
+      body: String(opts.body || ''),
+      ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    });
+    n.on('click', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        if (opts.tab) {
+          mainWindow.webContents.send('app:navigate', String(opts.tab));
+        }
+      }
+    });
+    n.show();
+    return { shown: true };
+  } catch {
+    return { shown: false };
+  }
+});
+
+ipcMain.handle('app:get-info', () => ({
+  version: app.getVersion(),
+  serverUrl: resolvedServerUrl,
+  isPackaged: app.isPackaged,
+}));
+
+let isQuittingCleanupDone = false;
+let isQuittingCleanupStarted = false;
+
+function stopServerChildGracefully() {
+  if (!serverChild) return Promise.resolve();
+  const child = serverChild;
+  serverChild = null;
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceTimer);
+      resolve();
+    };
+    child.once('exit', done);
+    try {
+      child.kill('SIGINT');
+    } catch {
+      try {
+        child.kill();
+      } catch {
+        done();
+      }
+    }
+    const forceTimer = setTimeout(() => {
+      try {
+        if (!child.killed) child.kill('SIGKILL');
+      } catch {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+      }
+      done();
+    }, 500);
+  });
+}
+
+app.on('will-quit', (event) => {
   globalShortcut.unregisterAll();
   stopAutoClick();
   if (afkTimer) {
@@ -245,7 +497,15 @@ app.on('will-quit', () => {
     powerSaveBlocker.stop(powerSaveId);
     powerSaveId = null;
   }
-  if (psWorker) sendPs('EXIT');
+  if (!isQuittingCleanupDone && (psWorker || serverChild)) {
+    event.preventDefault();
+    if (isQuittingCleanupStarted) return;
+    isQuittingCleanupStarted = true;
+    Promise.all([stopPsWorker(), stopServerChildGracefully()]).finally(() => {
+      isQuittingCleanupDone = true;
+      app.quit();
+    });
+  }
 });
 
 app.on('window-all-closed', () => {

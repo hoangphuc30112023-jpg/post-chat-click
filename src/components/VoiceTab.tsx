@@ -1,14 +1,65 @@
-import { useEffect, useRef, useState } from 'react';
-import { Headphones, Mic, MicOff, MonitorUp, Phone, PhoneCall, PhoneOff, Users, Video, VideoOff, Volume2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Headphones,
+  MessageSquare,
+  Mic,
+  MicOff,
+  MonitorUp,
+  Phone,
+  PhoneCall,
+  PhoneOff,
+  Send,
+  Users,
+  Video,
+  VideoOff,
+  Volume2,
+  Wifi,
+} from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { OnlineUser, VoicePeer } from '../types';
 import { AvatarView } from './AvatarView';
 import { startRingtone, stopRingtone } from '../utils/sound';
+import {
+  createPeerManager,
+  fetchIceServers,
+  isPolitePeer,
+  supportsDisplayMedia,
+  type PeerConnectionStatus,
+} from '../utils/webrtc';
+
+export interface IncomingCallPayload {
+  fromSocketId: string;
+  fromUsername: string;
+  roomId: string;
+  mode: 'audio' | 'video';
+}
 
 interface Props {
   socket: Socket;
   username: string;
   onlineUsers: OnlineUser[];
+  serverUrl?: string;
+  incomingCall?: IncomingCallPayload | null;
+  pendingAcceptedCall?: IncomingCallPayload | null;
+  onConsumeAcceptedCall?: () => void;
+  onCallHandled?: () => void;
+}
+
+interface VoiceChatMessage {
+  id: string;
+  roomId: string;
+  sender: string;
+  text: string;
+  createdAt: string;
+}
+
+interface VoiceFloatingReact {
+  id: string;
+  type: string;
+  sender: string;
+  left: number;
 }
 
 const VOICE_CHANNELS = [
@@ -17,7 +68,43 @@ const VOICE_CHANNELS = [
   { id: 'voice-team', name: '💼 Phòng Họp Nhóm' },
 ];
 
-export function VoiceTab({ socket, username, onlineUsers }: Props) {
+const VOICE_REACTIONS = [
+  { type: 'heart', emoji: '❤️', label: 'Thả tim' },
+  { type: 'fire', emoji: '🔥', label: 'Cháy quá' },
+  { type: 'clap', emoji: '👏', label: 'Vỗ tay' },
+  { type: 'laugh', emoji: '😂', label: 'Haha' },
+];
+
+function statusLabel(status: PeerConnectionStatus): { text: string; color: string; bg: string } {
+  switch (status) {
+    case 'connected':
+      return { text: 'Kết nối ổn định', color: '#4ade80', bg: 'rgba(34,197,94,0.16)' };
+    case 'reconnecting':
+      return { text: 'Đang kết nối lại...', color: '#fbbf24', bg: 'rgba(245,158,11,0.16)' };
+    case 'failed':
+      return { text: 'Kết nối gián đoạn', color: '#f87171', bg: 'rgba(239,68,68,0.16)' };
+    case 'closed':
+      return { text: 'Đã ngắt', color: '#94a3b8', bg: 'rgba(148,163,184,0.16)' };
+    default:
+      return { text: 'Đang kết nối...', color: '#60a5fa', bg: 'rgba(59,130,246,0.16)' };
+  }
+}
+
+export function VoiceTab({
+  socket,
+  username,
+  onlineUsers,
+  serverUrl,
+  incomingCall: propIncomingCall,
+  pendingAcceptedCall,
+  onConsumeAcceptedCall,
+  onCallHandled,
+}: Props) {
+  const resolvedServerUrl =
+    serverUrl ||
+    ((socket as unknown as { io?: { uri?: string } })?.io?.uri || '') ||
+    (typeof localStorage !== 'undefined' ? localStorage.getItem('omni_server') || '' : '');
+
   const [roomsState, setRoomsState] = useState<Record<string, VoicePeer[]>>({});
   const [activeRoom, setActiveRoom] = useState<string | null>(null);
   const [callMode, setCallMode] = useState<'audio' | 'video'>('audio');
@@ -27,17 +114,67 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
   const [sharingScreen, setSharingScreen] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState('');
-  const [incomingCall, setIncomingCall] = useState<{ fromSocketId: string; fromUsername: string; roomId: string; mode: 'audio' | 'video' } | null>(null);
-  const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [incomingCall, setIncomingCall] = useState<IncomingCallPayload | null>(propIncomingCall ?? null);
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remotePeers, setRemotePeers] = useState<Record<string, { stream: MediaStream; version: number }>>({});
+  const [peerStatuses, setPeerStatuses] = useState<Record<string, PeerConnectionStatus>>({});
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Upgraded Call features: reactions + collapsible chat
+  const [floatingReacts, setFloatingReacts] = useState<VoiceFloatingReact[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [voiceChats, setVoiceChats] = useState<VoiceChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [unreadVoiceChat, setUnreadVoiceChat] = useState(0);
+
+  const canShareScreen = supportsDisplayMedia();
+
   const localStreamRef = useRef<MediaStream | null>(null);
-  const localVideoRef = useRef<HTMLVideoElement>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
-  const peersRef = useRef<Record<string, RTCPeerConnection>>({});
+  const peerManagerRef = useRef(createPeerManager());
+  const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
   const activeRoomRef = useRef<string | null>(null);
+  const activeCallPeerRef = useRef<string | null>(null);
+  const joiningRoomRef = useRef<string | null>(null);
+  const incomingCallRef = useRef<IncomingCallPayload | null>(null);
+  const selectedMicIdRef = useRef(selectedMicId);
+  const chatOpenRef = useRef(false);
   const animFrameRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const onConsumeAcceptedCallRef = useRef(onConsumeAcceptedCall);
+  const onCallHandledRef = useRef(onCallHandled);
+
+  incomingCallRef.current = incomingCall;
+  selectedMicIdRef.current = selectedMicId;
+  chatOpenRef.current = chatOpen;
+  onConsumeAcceptedCallRef.current = onConsumeAcceptedCall;
+  onCallHandledRef.current = onCallHandled;
+
+  const setLocalVideoEl = useCallback((el: HTMLVideoElement | null) => {
+    localVideoRef.current = el;
+    if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
+      el.srcObject = localStreamRef.current;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = localStream;
+    }
+  }, [localStream, callMode, activeRoom]);
+
+  useEffect(() => {
+    let active = true;
+    fetchIceServers(resolvedServerUrl).then((servers) => {
+      if (active) {
+        peerManagerRef.current.setIceServers(servers);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [resolvedServerUrl]);
 
   useEffect(() => {
     navigator.mediaDevices
@@ -68,91 +205,224 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
     }
   };
 
-  const createPeerConnection = (targetSocketId: string, initiator: boolean) => {
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-    });
+  const syncRemoteStream = useCallback((peerId: string, stream: MediaStream) => {
+    setRemotePeers((prev) => ({
+      ...prev,
+      [peerId]: {
+        stream,
+        version: (prev[peerId]?.version || 0) + 1,
+      },
+    }));
+  }, []);
 
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => pc.addTrack(track, localStreamRef.current!));
-    }
-    if (screenStreamRef.current) {
-      screenStreamRef.current.getTracks().forEach((track) => pc.addTrack(track, screenStreamRef.current!));
-    }
-
-    pc.onicecandidate = (e) => {
-      if (e.candidate) {
-        socket.emit('voice-signal', { to: targetSocketId, signal: { type: 'candidate', candidate: e.candidate } });
-      }
-    };
-
-    pc.ontrack = (e) => {
-      const [stream] = e.streams;
-      if (stream) setRemoteStreams((prev) => ({ ...prev, [targetSocketId]: stream }));
-    };
-
-    if (initiator) {
-      pc.createOffer()
-        .then((offer) => pc.setLocalDescription(offer))
-        .then(() => socket.emit('voice-signal', { to: targetSocketId, signal: pc.localDescription }))
-        .catch(() => {});
-    }
-
-    peersRef.current[targetSocketId] = pc;
-    return pc;
-  };
-
-  const leaveVoice = () => {
-    if (animFrameRef.current) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-    }
-    audioCtxRef.current?.close().catch(() => {});
-    audioCtxRef.current = null;
-    setMicLevel(0);
-    if (activeRoomRef.current) socket.emit('voice-leave', { roomId: activeRoomRef.current });
-    Object.values(peersRef.current).forEach((pc) => pc.close());
-    peersRef.current = {};
-    localStreamRef.current?.getTracks().forEach((t) => t.stop());
-    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-    localStreamRef.current = null;
-    screenStreamRef.current = null;
-    activeRoomRef.current = null;
-    setActiveRoom(null);
-    setSharingScreen(false);
-    setRemoteStreams({});
-    setMuted(false);
-    setCamOff(false);
-  };
-
-  const joinCall = async (roomId: string, mode: 'audio' | 'video' = 'audio') => {
-    setErrorMsg('');
-    if (activeRoomRef.current) leaveVoice();
-    try {
-      const audioConstraint: MediaTrackConstraints | boolean = selectedMicId ? { deviceId: { exact: selectedMicId } } : true;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraint,
-        video: mode === 'video',
+  const createPeerConnection = useCallback(
+    (targetSocketId: string, initiator: boolean) => {
+      const { session, created } = peerManagerRef.current.getOrCreate(targetSocketId, {
+        polite: isPolitePeer(socket.id, targetSocketId),
+        onSignal: (peerId, signal) => {
+          socket.emit('voice-signal', { to: peerId, signal });
+        },
+        onTrack: (peerId, event) => {
+          let targetStream = remoteStreamsRef.current[peerId];
+          if (!targetStream) {
+            targetStream = new MediaStream();
+            remoteStreamsRef.current[peerId] = targetStream;
+          }
+          const incomingTracks =
+            event.streams && event.streams[0]
+              ? [...event.streams[0].getTracks(), event.track]
+              : [event.track];
+          const existingIds = new Set(targetStream.getTracks().map((t) => t.id));
+          for (const tr of incomingTracks) {
+            if (tr && !existingIds.has(tr.id)) {
+              targetStream.addTrack(tr);
+              existingIds.add(tr.id);
+              tr.onended = () => {
+                targetStream.removeTrack(tr);
+                syncRemoteStream(peerId, targetStream);
+              };
+            }
+          }
+          if (event.streams && event.streams[0]) {
+            event.streams[0].onremovetrack = (ev) => {
+              if (ev.track) {
+                targetStream.removeTrack(ev.track);
+                syncRemoteStream(peerId, targetStream);
+              }
+            };
+          }
+          syncRemoteStream(peerId, targetStream);
+        },
+        onStatusChange: (peerId, status) => {
+          setPeerStatuses((prev) => {
+            if (status === 'closed') {
+              const next = { ...prev };
+              delete next[peerId];
+              return next;
+            }
+            return { ...prev, [peerId]: status };
+          });
+        },
       });
-      localStreamRef.current = stream;
-      setCallMode(mode);
-      if (mode === 'video') {
-        setTimeout(() => {
-          if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-        }, 60);
+
+      if (localStreamRef.current) {
+        session.addTracks(localStreamRef.current);
       }
-      startMicMeter(stream);
-      activeRoomRef.current = roomId;
-      setActiveRoom(roomId);
-      socket.emit('voice-join', { roomId, username });
-    } catch {
-      setErrorMsg(
-        mode === 'video'
-          ? 'Không truy cập được Camera/Micro. Hãy thử chế độ Nghe tai (Audio) hoặc kiểm tra quyền trình duyệt.'
-          : 'Không thể truy cập Micro. Hãy kiểm tra quyền Micro trên Windows/Điện thoại.'
-      );
+      if (screenStreamRef.current) {
+        session.addTracks(screenStreamRef.current);
+      }
+
+      if (created && initiator) {
+        void session.sendOffer();
+      }
+      return session;
+    },
+    [socket, syncRemoteStream]
+  );
+
+  const leaveVoice = useCallback(
+    (notifyCallEnd = true) => {
+      if (animFrameRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = null;
+      }
+      audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
+      setMicLevel(0);
+
+      const prevRoom = activeRoomRef.current;
+      const prevPeer = activeCallPeerRef.current;
+      if (prevRoom) {
+        if (notifyCallEnd && prevRoom.startsWith('call-')) {
+          socket.emit('call-ended', {
+            toSocketId: prevPeer || undefined,
+            roomId: prevRoom,
+            fromUsername: username,
+          });
+        }
+        socket.emit('voice-leave', { roomId: prevRoom });
+      }
+
+      peerManagerRef.current.closeAll();
+      remoteStreamsRef.current = {};
+
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+      screenStreamRef.current = null;
+      activeRoomRef.current = null;
+      activeCallPeerRef.current = null;
+      joiningRoomRef.current = null;
+
+      setLocalStream(null);
+      setActiveRoom(null);
+      setSharingScreen(false);
+      setRemotePeers({});
+      setPeerStatuses({});
+      setMuted(false);
+      setCamOff(false);
+      setVoiceChats([]);
+      setUnreadVoiceChat(0);
+      setFloatingReacts([]);
+    },
+    [socket, username]
+  );
+
+  const joinCall = useCallback(
+    async (roomId: string, mode: 'audio' | 'video' = 'audio') => {
+      setErrorMsg('');
+      // Prevent caller double-joinCall race when already in or joining the same room
+      if (activeRoomRef.current === roomId || joiningRoomRef.current === roomId) {
+        return;
+      }
+      if (activeRoomRef.current) {
+        leaveVoice(true);
+      }
+
+      joiningRoomRef.current = roomId;
+      try {
+        const servers = await fetchIceServers(resolvedServerUrl);
+        peerManagerRef.current.setIceServers(servers);
+
+        const micId = selectedMicIdRef.current;
+        const audioConstraint: MediaTrackConstraints | boolean = micId ? { deviceId: { exact: micId } } : true;
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraint,
+          video: mode === 'video',
+        });
+
+        // If another action cancelled/changed room while getUserMedia was pending
+        if (joiningRoomRef.current !== roomId) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+        setCallMode(mode);
+        startMicMeter(stream);
+        activeRoomRef.current = roomId;
+        joiningRoomRef.current = null;
+        setActiveRoom(roomId);
+        socket.emit('voice-join', { roomId, username });
+      } catch {
+        if (joiningRoomRef.current === roomId) {
+          joiningRoomRef.current = null;
+        }
+        setErrorMsg(
+          mode === 'video'
+            ? 'Không truy cập được Camera/Micro. Hãy thử chế độ Nghe tai (Audio) hoặc kiểm tra quyền trình duyệt.'
+            : 'Không thể truy cập Micro. Hãy kiểm tra quyền Micro trên Windows/Điện thoại.'
+        );
+      }
+    },
+    [leaveVoice, resolvedServerUrl, socket, username]
+  );
+
+  const acceptIncomingCall = useCallback(
+    (call: IncomingCallPayload) => {
+      stopRingtone();
+      socket.emit('call-response', {
+        toSocketId: call.fromSocketId,
+        accepted: true,
+        roomId: call.roomId,
+        mode: call.mode || 'audio',
+      });
+      activeCallPeerRef.current = call.fromSocketId;
+      void joinCall(call.roomId, call.mode || 'audio');
+      setIncomingCall(null);
+      onCallHandledRef.current?.();
+      window.dispatchEvent(new CustomEvent('omni-call-handled'));
+    },
+    [joinCall, socket]
+  );
+
+  const rejectIncomingCall = useCallback(
+    (call: IncomingCallPayload) => {
+      stopRingtone();
+      socket.emit('call-response', {
+        toSocketId: call.fromSocketId,
+        accepted: false,
+        roomId: call.roomId,
+      });
+      setIncomingCall(null);
+      onCallHandledRef.current?.();
+      window.dispatchEvent(new CustomEvent('omni-call-handled'));
+    },
+    [socket]
+  );
+
+  useEffect(() => {
+    if (propIncomingCall !== undefined) {
+      setIncomingCall(propIncomingCall);
     }
-  };
+  }, [propIncomingCall]);
+
+  useEffect(() => {
+    if (!pendingAcceptedCall || !pendingAcceptedCall.roomId) return;
+    acceptIncomingCall(pendingAcceptedCall);
+    onConsumeAcceptedCallRef.current?.();
+  }, [pendingAcceptedCall, acceptIncomingCall]);
 
   const toggleCamera = () => {
     if (!localStreamRef.current) return;
@@ -163,25 +433,48 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
     setCamOff(nextOff);
   };
 
+  const stopScreenShare = useCallback(() => {
+    const screenStream = screenStreamRef.current;
+    if (!screenStream) {
+      setSharingScreen(false);
+      return;
+    }
+    screenStream.getTracks().forEach((t) => t.stop());
+    let anyRemoved = false;
+    for (const session of peerManagerRef.current.values()) {
+      if (session.removeStreamTracks(screenStream)) {
+        anyRemoved = true;
+        void session.sendOffer();
+      }
+    }
+    if (!anyRemoved) {
+      void peerManagerRef.current.renegotiateAll();
+    }
+    screenStreamRef.current = null;
+    setSharingScreen(false);
+  }, []);
+
   const toggleScreenShare = async () => {
     if (sharingScreen) {
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-      setSharingScreen(false);
+      stopScreenShare();
+      return;
+    }
+    if (!supportsDisplayMedia()) {
+      setErrorMsg('Thiết bị hoặc WebView này không hỗ trợ chia sẻ màn hình (chỉ hỗ trợ trên trình duyệt máy tính / Electron).');
       return;
     }
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       screenStreamRef.current = stream;
       setSharingScreen(true);
-      stream.getVideoTracks()[0].onended = () => setSharingScreen(false);
-      Object.entries(peersRef.current).forEach(([peerId, pc]) => {
-        stream.getTracks().forEach((t) => pc.addTrack(t, stream));
-        pc.createOffer()
-          .then((offer) => pc.setLocalDescription(offer))
-          .then(() => socket.emit('voice-signal', { to: peerId, signal: pc.localDescription }))
-          .catch(() => {});
-      });
+      const vTrack = stream.getVideoTracks()[0];
+      if (vTrack) {
+        vTrack.onended = () => stopScreenShare();
+      }
+      for (const session of peerManagerRef.current.values()) {
+        session.addTracks(stream);
+        void session.sendOffer();
+      }
     } catch {
       setErrorMsg('Đã hủy chia sẻ màn hình.');
     }
@@ -199,48 +492,112 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
 
   useEffect(() => {
     const onRoomsState = (state: Record<string, VoicePeer[]>) => setRoomsState(state);
+
     const onExistingPeers = ({ peers }: { roomId: string; peers: VoicePeer[] }) => {
       peers.forEach((p) => {
-        if (!peersRef.current[p.socketId]) createPeerConnection(p.socketId, true);
+        if (!peerManagerRef.current.has(p.socketId)) {
+          createPeerConnection(p.socketId, true);
+        }
       });
     };
+
     const onPeerJoined = ({ peer }: { roomId: string; peer: VoicePeer }) => {
-      if (!peersRef.current[peer.socketId]) createPeerConnection(peer.socketId, false);
+      if (!peerManagerRef.current.has(peer.socketId)) {
+        createPeerConnection(peer.socketId, false);
+      }
     };
+
     const onPeerLeft = ({ socketId }: { socketId: string }) => {
-      peersRef.current[socketId]?.close();
-      delete peersRef.current[socketId];
-      setRemoteStreams((prev) => {
+      peerManagerRef.current.remove(socketId);
+      delete remoteStreamsRef.current[socketId];
+      setRemotePeers((prev) => {
+        const next = { ...prev };
+        delete next[socketId];
+        return next;
+      });
+      setPeerStatuses((prev) => {
         const next = { ...prev };
         delete next[socketId];
         return next;
       });
     };
+
     const onSignal = async ({ from, signal }: { from: string; signal: any }) => {
-      try {
-        let pc = peersRef.current[from];
-        if (!pc) pc = createPeerConnection(from, false);
-        if (signal.type === 'offer') {
-          await pc.setRemoteDescription(new RTCSessionDescription(signal));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          socket.emit('voice-signal', { to: from, signal: pc.localDescription });
-        } else if (signal.type === 'answer') {
-          await pc.setRemoteDescription(new RTCSessionDescription(signal));
-        } else if (signal.type === 'candidate' && signal.candidate) {
-          await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
-        }
-      } catch {
-        // ignore stale or out-of-order WebRTC signaling
+      let session = peerManagerRef.current.get(from);
+      if (!session) {
+        session = createPeerConnection(from, false);
       }
+      await session.handleSignal(signal);
     };
-    const onIncomingCall = (data: { fromSocketId: string; fromUsername: string; roomId: string; mode: 'audio' | 'video' }) => {
+
+    const onIncomingCall = (data: IncomingCallPayload) => {
       setIncomingCall(data);
       startRingtone();
     };
-    const onCallAnswered = ({ accepted, roomId, mode }: { accepted: boolean; roomId: string; mode?: 'audio' | 'video' }) => {
-      if (accepted) joinCall(roomId, mode || 'audio');
-      else setErrorMsg('Người nhận đã từ chối cuộc gọi.');
+
+    const onCallAnswered = ({ accepted, roomId, mode, fromSocketId }: { accepted: boolean; roomId: string; mode?: 'audio' | 'video'; fromSocketId?: string }) => {
+      if (accepted) {
+        if (fromSocketId) activeCallPeerRef.current = fromSocketId;
+        if (activeRoomRef.current !== roomId && joiningRoomRef.current !== roomId) {
+          void joinCall(roomId, mode || 'audio');
+        }
+      } else {
+        if (joiningRoomRef.current === roomId) {
+          joiningRoomRef.current = null;
+        }
+        setErrorMsg('Người nhận đã từ chối cuộc gọi.');
+        if (activeRoomRef.current === roomId) {
+          leaveVoice(false);
+        }
+      }
+    };
+
+    const onCallEnded = ({ fromSocketId, roomId, fromUsername }: { fromSocketId?: string; roomId?: string; fromUsername?: string }) => {
+      stopRingtone();
+      const currIncoming = incomingCallRef.current;
+      if (
+        currIncoming &&
+        ((!roomId && !fromSocketId) || currIncoming.roomId === roomId || currIncoming.fromSocketId === fromSocketId)
+      ) {
+        setIncomingCall(null);
+      }
+      if (roomId && joiningRoomRef.current === roomId) {
+        joiningRoomRef.current = null;
+      }
+      if (roomId && activeRoomRef.current === roomId && roomId.startsWith('call-')) {
+        leaveVoice(false);
+        setErrorMsg(`${fromUsername || 'Đối phương'} đã kết thúc cuộc gọi.`);
+      }
+    };
+
+    const onVoiceReact = (react: { id: string; roomId: string; type: string; sender: string }) => {
+      if (react.roomId !== activeRoomRef.current) return;
+      const left = 15 + Math.random() * 70;
+      const item: VoiceFloatingReact = { id: react.id, type: react.type, sender: react.sender, left };
+      setFloatingReacts((prev) => [...prev.slice(-16), item]);
+      window.setTimeout(() => {
+        setFloatingReacts((prev) => prev.filter((r) => r.id !== react.id));
+      }, 2100);
+    };
+
+    const onVoiceChat = (msg: VoiceChatMessage) => {
+      if (msg.roomId !== activeRoomRef.current) return;
+      setVoiceChats((prev) => [...prev.slice(-50), msg]);
+      if (!chatOpenRef.current && msg.sender !== username) {
+        setUnreadVoiceChat((c) => c + 1);
+      }
+    };
+
+    const onGlobalCallAccept = (e: Event) => {
+      const detail = (e as CustomEvent<IncomingCallPayload | undefined>).detail || incomingCallRef.current;
+      if (!detail || !detail.roomId) return;
+      acceptIncomingCall(detail);
+    };
+
+    const onGlobalCallReject = (e: Event) => {
+      const detail = (e as CustomEvent<IncomingCallPayload | undefined>).detail || incomingCallRef.current;
+      if (!detail) return;
+      rejectIncomingCall(detail);
     };
 
     socket.on('voice-rooms-state', onRoomsState);
@@ -250,6 +607,11 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
     socket.on('voice-signal', onSignal);
     socket.on('incoming-call', onIncomingCall);
     socket.on('call-answered', onCallAnswered);
+    socket.on('call-ended', onCallEnded);
+    socket.on('voice-react', onVoiceReact);
+    socket.on('voice-chat', onVoiceChat);
+    window.addEventListener('omni-call-accept', onGlobalCallAccept);
+    window.addEventListener('omni-call-reject', onGlobalCallReject);
     socket.emit('voice-get');
 
     return () => {
@@ -260,15 +622,56 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
       socket.off('voice-signal', onSignal);
       socket.off('incoming-call', onIncomingCall);
       socket.off('call-answered', onCallAnswered);
+      socket.off('call-ended', onCallEnded);
+      socket.off('voice-react', onVoiceReact);
+      socket.off('voice-chat', onVoiceChat);
+      window.removeEventListener('omni-call-accept', onGlobalCallAccept);
+      window.removeEventListener('omni-call-reject', onGlobalCallReject);
       stopRingtone();
-      leaveVoice();
+      leaveVoice(true);
     };
-  }, [socket]);
+  }, [acceptIncomingCall, createPeerConnection, joinCall, leaveVoice, rejectIncomingCall, socket, username]);
 
   const callUser = (user: OnlineUser, mode: 'audio' | 'video') => {
     const roomId = `call-${[socket.id, user.socketId].sort().join('-')}`;
+    activeCallPeerRef.current = user.socketId;
     socket.emit('call-invite', { toSocketId: user.socketId, fromUsername: username, roomId, mode });
-    joinCall(roomId, mode);
+    void joinCall(roomId, mode);
+  };
+
+  const sendVoiceReact = (type: string) => {
+    if (!activeRoomRef.current) return;
+    socket.emit('voice-react', { roomId: activeRoomRef.current, type, sender: username });
+  };
+
+  const sendVoiceChat = () => {
+    const text = chatInput.trim();
+    if (!text || !activeRoomRef.current) return;
+    socket.emit('voice-chat', { roomId: activeRoomRef.current, sender: username, text });
+    setChatInput('');
+  };
+
+  const peerStatusValues = Object.values(peerStatuses);
+  const overallStatus: PeerConnectionStatus =
+    peerStatusValues.includes('failed')
+      ? 'failed'
+      : peerStatusValues.includes('reconnecting')
+        ? 'reconnecting'
+        : peerStatusValues.includes('connecting')
+          ? 'connecting'
+          : peerStatusValues.length > 0
+            ? 'connected'
+            : 'connecting';
+  const overallBadge = statusLabel(overallStatus);
+
+  const getPeerLabel = (socketId: string) => {
+    const onlineMatch = onlineUsers.find((u) => u.socketId === socketId);
+    if (onlineMatch) return onlineMatch.username;
+    if (activeRoom && roomsState[activeRoom]) {
+      const member = roomsState[activeRoom].find((m) => m.socketId === socketId);
+      if (member) return member.username;
+    }
+    return `Người dùng ${socketId.slice(0, 4)}`;
   };
 
   return (
@@ -302,27 +705,13 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               className="btn btn-success"
-              onClick={() => {
-                stopRingtone();
-                socket.emit('call-response', {
-                  toSocketId: incomingCall.fromSocketId,
-                  accepted: true,
-                  roomId: incomingCall.roomId,
-                  mode: incomingCall.mode,
-                });
-                joinCall(incomingCall.roomId, incomingCall.mode);
-                setIncomingCall(null);
-              }}
+              onClick={() => acceptIncomingCall(incomingCall)}
             >
               <PhoneCall size={15} /> Nghe máy
             </button>
             <button
               className="btn btn-danger"
-              onClick={() => {
-                stopRingtone();
-                socket.emit('call-response', { toSocketId: incomingCall.fromSocketId, accepted: false, roomId: incomingCall.roomId });
-                setIncomingCall(null);
-              }}
+              onClick={() => rejectIncomingCall(incomingCall)}
             >
               Từ chối
             </button>
@@ -331,16 +720,31 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
       )}
 
       {activeRoom && (
-        <div className="card" style={{ borderColor: 'var(--accent)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="card" style={{ borderColor: 'var(--accent)', display: 'flex', flexDirection: 'column', gap: 12, position: 'relative', overflow: 'hidden' }}>
+          {floatingReacts.map((r) => {
+            const match = VOICE_REACTIONS.find((vr) => vr.type === r.type);
+            return (
+              <div key={r.id} className="floating-react" style={{ left: `${r.left}%`, fontSize: 26, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                <span>{match?.emoji || '❤️'}</span>
+                <span style={{ fontSize: 10, background: 'rgba(0,0,0,0.6)', color: '#fff', padding: '1px 5px', borderRadius: 6 }}>{r.sender}</span>
+              </div>
+            );
+          })}
+
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Volume2 size={20} color="#6ee7b7" />
               <div>
-                <div style={{ fontWeight: 700 }}>
-                  {callMode === 'video' ? '📹 Đang gọi Video' : '🎧 Đang nghe tai / Voice'}: {activeRoom}
+                <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>{callMode === 'video' ? '📹 Đang gọi Video' : '🎧 Đang nghe tai / Voice'}: {activeRoom}</span>
+                  {peerStatusValues.length > 0 && (
+                    <span className="badge" style={{ background: overallBadge.bg, color: overallBadge.color }}>
+                      <Wifi size={12} /> {overallBadge.text}
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  WebRTC · {Object.keys(remoteStreams).length + 1} người trong phòng
+                  WebRTC · {Object.keys(remotePeers).length + 1} người trong phòng
                 </div>
               </div>
             </div>
@@ -355,10 +759,26 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
                   {camOff ? 'Tắt Cam' : 'Cam Bật'}
                 </button>
               )}
-              <button className={`btn ${sharingScreen ? 'btn-success' : 'btn-secondary'}`} onClick={toggleScreenShare}>
-                <MonitorUp size={15} /> {sharingScreen ? 'Đang share' : 'Share màn hình'}
+              <button
+                className={`btn ${sharingScreen ? 'btn-success' : 'btn-secondary'}`}
+                onClick={toggleScreenShare}
+                title={canShareScreen ? 'Chia sẻ màn hình' : 'Không hỗ trợ chia sẻ màn hình trên thiết bị này'}
+                style={!canShareScreen ? { opacity: 0.6 } : undefined}
+              >
+                <MonitorUp size={15} /> {sharingScreen ? 'Dừng share' : canShareScreen ? 'Share màn hình' : 'Không hỗ trợ share'}
               </button>
-              <button className="btn btn-danger" onClick={leaveVoice}>
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setChatOpen((v) => !v);
+                  setUnreadVoiceChat(0);
+                }}
+              >
+                <MessageSquare size={15} /> Chat
+                {unreadVoiceChat > 0 && <span className="badge badge-red">{unreadVoiceChat}</span>}
+                {chatOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+              <button className="btn btn-danger" onClick={() => leaveVoice(true)}>
                 <PhoneOff size={15} /> Rời phòng
               </button>
             </div>
@@ -368,15 +788,69 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
             <div style={{ width: `${muted ? 0 : micLevel}%`, height: '100%', background: 'var(--success)', transition: 'width 0.08s' }} />
           </div>
 
+          {/* In-call Emoji Reactions */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>Cảm xúc:</span>
+            {VOICE_REACTIONS.map((r) => (
+              <button
+                key={r.type}
+                className="ghost-btn"
+                title={r.label}
+                style={{ padding: '4px 9px', border: '1px solid var(--border)', borderRadius: 8, fontSize: 14 }}
+                onClick={() => sendVoiceReact(r.type)}
+              >
+                {r.emoji}
+              </button>
+            ))}
+          </div>
+
           {callMode === 'video' && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-              <div style={{ position: 'relative', background: '#020617', borderRadius: 10, overflow: 'hidden' }}>
-                <video ref={localVideoRef} autoPlay muted playsInline style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }} />
+              <div style={{ position: 'relative', background: '#020617', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
+                <video ref={setLocalVideoEl} autoPlay muted playsInline style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }} />
                 <span className="badge" style={{ position: 'absolute', bottom: 8, left: 8 }}>Bạn ({username})</span>
               </div>
-              {Object.entries(remoteStreams).map(([peerId, stream]) => (
-                <RemoteMedia key={peerId} stream={stream} isGrid />
+              {Object.entries(remotePeers).map(([peerId, entry]) => (
+                <RemoteMedia
+                  key={peerId}
+                  stream={entry.stream}
+                  version={entry.version}
+                  peerLabel={getPeerLabel(peerId)}
+                  status={peerStatuses[peerId] || 'connecting'}
+                  isGrid
+                />
               ))}
+            </div>
+          )}
+
+          {/* Collapsible In-call Text Chat */}
+          {chatOpen && (
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>Chat trong cuộc gọi</div>
+              <div style={{ maxHeight: 150, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                {voiceChats.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Chưa có tin nhắn nào trong cuộc gọi.</div>
+                ) : (
+                  voiceChats.map((m) => (
+                    <div key={m.id} style={{ fontSize: 12.5, padding: '4px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.04)' }}>
+                      <strong>{m.sender}: </strong>{m.text}
+                    </div>
+                  ))
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  className="input"
+                  style={{ padding: '6px 10px', fontSize: 12.5 }}
+                  placeholder="Nhắn tin trong cuộc gọi..."
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && sendVoiceChat()}
+                />
+                <button className="btn" style={{ padding: '6px 12px' }} onClick={sendVoiceChat}>
+                  <Send size={13} />
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -406,13 +880,13 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontWeight: 600 }}>{ch.name}</span>
                   {isIn ? (
-                    <button className="btn btn-danger" onClick={leaveVoice}>Ngắt kết nối</button>
+                    <button className="btn btn-danger" onClick={() => leaveVoice(true)}>Ngắt kết nối</button>
                   ) : (
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button className="btn btn-secondary" onClick={() => joinCall(ch.id, 'audio')}>
+                      <button className="btn btn-secondary" onClick={() => void joinCall(ch.id, 'audio')}>
                         <Headphones size={14} /> Nghe tai
                       </button>
-                      <button className="btn" onClick={() => joinCall(ch.id, 'video')}>
+                      <button className="btn" onClick={() => void joinCall(ch.id, 'video')}>
                         <Video size={14} /> Video
                       </button>
                     </div>
@@ -475,26 +949,124 @@ export function VoiceTab({ socket, username, onlineUsers }: Props) {
       </div>
 
       {callMode === 'audio' &&
-        Object.entries(remoteStreams).map(([peerId, stream]) => <RemoteMedia key={peerId} stream={stream} />)}
+        Object.entries(remotePeers).map(([peerId, entry]) => (
+          <RemoteMedia
+            key={peerId}
+            stream={entry.stream}
+            version={entry.version}
+            peerLabel={getPeerLabel(peerId)}
+            status={peerStatuses[peerId] || 'connecting'}
+          />
+        ))}
     </div>
   );
 }
 
-function RemoteMedia({ stream, isGrid }: { stream: MediaStream; isGrid?: boolean }) {
-  const hasVideo = stream.getVideoTracks().length > 0;
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const audioRef = useRef<HTMLAudioElement>(null);
-  useEffect(() => {
-    if (hasVideo && videoRef.current) videoRef.current.srcObject = stream;
-    if (!hasVideo && audioRef.current) audioRef.current.srcObject = stream;
-  }, [stream, hasVideo]);
+function RemoteMedia({
+  stream,
+  version,
+  peerLabel,
+  status,
+  isGrid,
+}: {
+  stream: MediaStream;
+  version: number;
+  peerLabel: string;
+  status: PeerConnectionStatus;
+  isGrid?: boolean;
+}) {
+  const audioTracks = stream.getAudioTracks();
+  const videoTracks = stream.getVideoTracks().filter((t) => t.readyState !== 'ended');
+  const badge = statusLabel(status);
 
-  if (hasVideo) {
-    return (
-      <div style={{ background: '#020617', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
-        <video ref={videoRef} autoPlay playsInline style={{ width: '100%', maxHeight: isGrid ? 240 : 340, objectFit: 'cover', display: 'block' }} />
-      </div>
-    );
-  }
-  return <audio ref={audioRef} autoPlay />;
+  return (
+    <>
+      {audioTracks.length > 0 && <AudioTrackPlayer tracks={audioTracks} version={version} />}
+      {videoTracks.map((track, idx) => (
+        <VideoTrackPlayer
+          key={track.id}
+          track={track}
+          version={version}
+          label={idx > 0 ? `${peerLabel} (Màn hình)` : peerLabel}
+          badge={badge}
+          isGrid={isGrid}
+        />
+      ))}
+      {isGrid && videoTracks.length === 0 && (
+        <div
+          style={{
+            background: '#020617',
+            borderRadius: 10,
+            border: '1px solid var(--border)',
+            minHeight: 160,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            padding: 12,
+          }}
+        >
+          <Headphones size={28} color="#60a5fa" />
+          <span style={{ fontWeight: 600, fontSize: 13 }}>{peerLabel}</span>
+          <span className="badge" style={{ background: badge.bg, color: badge.color }}>{badge.text}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AudioTrackPlayer({ tracks, version }: { tracks: MediaStreamTrack[]; version: number }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const trackKey = tracks.map((t) => t.id).join(',');
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.srcObject = new MediaStream(tracks);
+    el.play().catch(() => {});
+  }, [trackKey, version]);
+
+  return <audio ref={audioRef} autoPlay playsInline />;
+}
+
+function VideoTrackPlayer({
+  track,
+  version,
+  label,
+  badge,
+  isGrid,
+}: {
+  track: MediaStreamTrack;
+  version: number;
+  label: string;
+  badge: { text: string; color: string; bg: string };
+  isGrid?: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.srcObject = new MediaStream([track]);
+    el.play().catch(() => {});
+  }, [track, track.id, version]);
+
+  return (
+    <div style={{ position: 'relative', background: '#020617', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
+      <video
+        ref={videoRef}
+        autoPlay
+        muted
+        playsInline
+        style={{ width: '100%', maxHeight: isGrid ? 240 : 340, objectFit: 'cover', display: 'block' }}
+      />
+      <span className="badge" style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(0,0,0,0.7)', color: '#fff' }}>
+        {label}
+      </span>
+      <span className="badge" style={{ position: 'absolute', top: 8, right: 8, background: badge.bg, color: badge.color }}>
+        {badge.text}
+      </span>
+    </div>
+  );
 }

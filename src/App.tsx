@@ -2,18 +2,25 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   Bell,
+  BellRing,
   Bot,
+  CheckCheck,
   Coins,
+  Dices,
   Gamepad2,
   MessageCircle,
   MoreHorizontal,
   Newspaper,
   PhoneCall,
+  PhoneIncoming,
+  PhoneOff,
   Radio,
   RefreshCw,
   Search,
+  Trash2,
   Trophy,
   User,
+  Video,
   Wifi,
   WifiOff,
   X,
@@ -24,9 +31,9 @@ import { ChatTab } from './components/ChatTab';
 const FeedTab = lazy(() => import('./components/FeedTab').then((m) => ({ default: m.FeedTab })));
 const YouTubeTab = lazy(() => import('./components/YouTubeTab').then((m) => ({ default: m.YouTubeTab })));
 const VoiceTab = lazy(() => import('./components/VoiceTab').then((m) => ({ default: m.VoiceTab })));
+const GamesTab = lazy(() => import('./components/GamesTab').then((m) => ({ default: m.GamesTab })));
 const AiChatTab = lazy(() => import('./components/AiChatTab').then((m) => ({ default: m.AiChatTab })));
 const AutomationTab = lazy(() => import('./components/AutomationTab').then((m) => ({ default: m.AutomationTab })));
-import { AccountModal } from './components/AccountModal';
 import { ApiHubModal, type ApiSettings } from './components/ApiHubModal';
 import { AvatarView } from './components/AvatarView';
 const AccountSettingsTab = lazy(() => import('./components/AccountSettingsTab').then((m) => ({ default: m.AccountSettingsTab })));
@@ -37,7 +44,28 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { UserProfileModal } from './components/UserProfileModal';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
-import { playNotificationChime, showBrowserNotification } from './utils/sound';
+import { playNotificationChime, startRingtone, stopRingtone } from './utils/sound';
+import {
+  dispatchOsNotification,
+  getAuthHeaders,
+  getWebPushSubscriptionState,
+  isWebPushSupported,
+  registerServiceWorker,
+  subscribeWebPush,
+} from './utils/notifications';
+
+const VALID_TABS: TabId[] = [
+  'chat',
+  'feed',
+  'youtube',
+  'live',
+  'voice',
+  'games',
+  'ai',
+  'automation',
+  'shop',
+  'account',
+];
 
 const NAV_ITEMS: { id: TabId; icon: typeof MessageCircle }[] = [
   { id: 'chat', icon: MessageCircle },
@@ -45,11 +73,21 @@ const NAV_ITEMS: { id: TabId; icon: typeof MessageCircle }[] = [
   { id: 'youtube', icon: Youtube },
   { id: 'live', icon: Radio },
   { id: 'voice', icon: PhoneCall },
+  { id: 'games', icon: Dices },
   { id: 'ai', icon: Bot },
   { id: 'automation', icon: Gamepad2 },
   { id: 'shop', icon: Trophy },
   { id: 'account', icon: User },
 ];
+
+const MOBILE_PRIMARY_TABS: TabId[] = ['chat', 'feed', 'youtube', 'live'];
+
+interface IncomingCallPayload {
+  fromSocketId: string;
+  fromUsername: string;
+  roomId: string;
+  mode: 'audio' | 'video';
+}
 
 function getDefaultServerUrl(): string {
   const saved = localStorage.getItem('omni_server');
@@ -78,6 +116,10 @@ function loadApiSettings(): ApiSettings {
   };
 }
 
+function isValidTab(val: string | null): val is TabId {
+  return Boolean(val && VALID_TABS.includes(val as TabId));
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
@@ -98,18 +140,20 @@ export default function App() {
 
   const [connected, setConnected] = useState(false);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [offlineBannerDismissed, setOfflineBannerDismissed] = useState(false);
   const [pingMs, setPingMs] = useState<number | null>(null);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [unreadChat, setUnreadChat] = useState(0);
   const [unreadFeed, setUnreadFeed] = useState(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushStatusMsg, setPushStatusMsg] = useState('');
   const [myCosmetics, setMyCosmetics] = useState<UserCosmetics>({ owned: [], activeFrame: '', activeBadge: '' });
   const [globalQuery, setGlobalQuery] = useState('');
   const [globalResults, setGlobalResults] = useState<{ users: any[]; groups: any[]; posts: any[] } | null>(null);
 
   const [showApiHub, setShowApiHub] = useState(false);
-  const [showAccount, setShowAccount] = useState(false);
   const [showMoreNav, setShowMoreNav] = useState(false);
   const [userCoins, setUserCoins] = useState<number | null>(null);
   const [unclaimedQuests, setUnclaimedQuests] = useState(0);
@@ -117,6 +161,10 @@ export default function App() {
   const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
   const [facebookOAuthReady, setFacebookOAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [incomingCall, setIncomingCall] = useState<IncomingCallPayload | null>(null);
+  const [pendingAcceptedCall, setPendingAcceptedCall] = useState<IncomingCallPayload | null>(null);
+
+  const isSessionReady = !showSplash && !authChecking && Boolean(userProfile || isGuest);
 
   const changeLang = (next: Lang) => {
     setLang(next);
@@ -154,30 +202,87 @@ export default function App() {
   }, [accentColor]);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const friendTarget = params.get('addFriend');
-    if (friendTarget && friendTarget.trim()) {
-      setProfileTarget(friendTarget.trim());
-      params.delete('addFriend');
-      const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '') + window.location.hash;
-      window.history.replaceState({}, '', nextUrl);
+    void registerServiceWorker();
+    void getWebPushSubscriptionState().then(setPushSubscribed);
+  }, []);
+
+  useEffect(() => {
+    if (!localStorage.getItem('omni_server') && window.omniNative?.getAppInfo) {
+      window.omniNative
+        .getAppInfo()
+        .then((info) => {
+          if (info?.serverUrl && info.serverUrl !== apiSettings.serverUrl) {
+            setApiSettings((prev) => ({ ...prev, serverUrl: info.serverUrl! }));
+          }
+        })
+        .catch(() => {});
     }
-    const onOpenProfile = (e: Event) => {
-      const detail = (e as CustomEvent<string>).detail;
-      if (detail) setProfileTarget(detail);
-    };
-    window.addEventListener('omni-open-profile', onOpenProfile);
-    return () => window.removeEventListener('omni-open-profile', onOpenProfile);
   }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    let urlMutated = false;
+
     const oauthToken = params.get('oauth_token');
     if (oauthToken) {
       localStorage.setItem('omni_token', oauthToken);
+      localStorage.removeItem('omni_guest_active');
       setToken(oauthToken);
-      window.history.replaceState({}, '', '/');
+      setIsGuest(false);
+      params.delete('oauth_token');
+      urlMutated = true;
     }
+
+    const friendTarget = params.get('addFriend');
+    if (friendTarget && friendTarget.trim()) {
+      setProfileTarget(friendTarget.trim());
+      params.delete('addFriend');
+      urlMutated = true;
+    }
+
+    const tabParam = params.get('tab');
+    if (isValidTab(tabParam)) {
+      setActiveTab(tabParam);
+      params.delete('tab');
+      urlMutated = true;
+    }
+
+    if (urlMutated) {
+      const remaining = params.toString();
+      const nextUrl = window.location.pathname + (remaining ? `?${remaining}` : '') + window.location.hash;
+      window.history.replaceState({}, '', nextUrl);
+    }
+
+    const onOpenProfile = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail) setProfileTarget(detail);
+    };
+    const onSwitchTab = (e: Event) => {
+      const raw = (e as CustomEvent<TabId | { tab?: TabId }>).detail;
+      const nextTab = typeof raw === 'string' ? raw : raw?.tab;
+      if (nextTab && isValidTab(nextTab)) {
+        setActiveTab(nextTab);
+      }
+    };
+    const onSwMessage = (ev: MessageEvent) => {
+      if (ev.data?.type === 'omni-navigate-tab' && isValidTab(ev.data.tab)) {
+        setActiveTab(ev.data.tab);
+      }
+    };
+
+    window.addEventListener('omni-open-profile', onOpenProfile);
+    window.addEventListener('omni-switch-tab', onSwitchTab);
+    navigator.serviceWorker?.addEventListener('message', onSwMessage);
+    const offNativeNav = window.omniNative?.onNavigateTab?.((tab) => {
+      if (isValidTab(tab)) setActiveTab(tab);
+    });
+
+    return () => {
+      window.removeEventListener('omni-open-profile', onOpenProfile);
+      window.removeEventListener('omni-switch-tab', onSwitchTab);
+      navigator.serviceWorker?.removeEventListener('message', onSwMessage);
+      offNativeNav?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -204,7 +309,7 @@ export default function App() {
   const avatar = userProfile?.avatar || apiSettings.guestAvatar;
 
   useEffect(() => {
-    if (!username) return;
+    if (!isSessionReady || !username) return;
     fetch(`${apiSettings.serverUrl}/api/shop/state?username=${encodeURIComponent(username)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -219,13 +324,39 @@ export default function App() {
         setUnclaimedQuests(readyCount);
       })
       .catch(() => {});
-  }, [apiSettings.serverUrl, username, activeTab]);
+  }, [apiSettings.serverUrl, username, activeTab, isSessionReady]);
+
+  useEffect(() => {
+    if (!isSessionReady || !username) return;
+    fetch(`${apiSettings.serverUrl}/api/notifications?username=${encodeURIComponent(username)}`, {
+      headers: getAuthHeaders(false),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && Array.isArray(data.notifications)) {
+          setNotifications(data.notifications.slice(0, 50));
+        }
+      })
+      .catch(() => {});
+  }, [apiSettings.serverUrl, username, isSessionReady, token]);
+
+  useEffect(() => {
+    const onEconomyUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ points?: number }>).detail;
+      if (typeof detail?.points === 'number') {
+        setUserCoins(detail.points);
+      }
+    };
+    window.addEventListener('omni-economy-updated', onEconomyUpdated);
+    return () => window.removeEventListener('omni-economy-updated', onEconomyUpdated);
+  }, []);
 
   useEffect(() => {
     if (!token) {
       setAuthChecking(false);
       return;
     }
+    setAuthChecking(true);
     fetch(`${apiSettings.serverUrl}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
@@ -241,12 +372,25 @@ export default function App() {
       .finally(() => setAuthChecking(false));
   }, [token, apiSettings.serverUrl]);
 
-  const socket = useMemo(() => io(apiSettings.serverUrl, { autoConnect: true }), [apiSettings.serverUrl]);
+  const socket = useMemo(() => io(apiSettings.serverUrl, { autoConnect: false }), [apiSettings.serverUrl]);
   const activeTabRef = useRef<TabId>(activeTab);
   activeTabRef.current = activeTab;
+  const incomingCallRef = useRef<IncomingCallPayload | null>(null);
+  incomingCallRef.current = incomingCall;
+  const pendingAcceptedCallRef = useRef<IncomingCallPayload | null>(null);
+  pendingAcceptedCallRef.current = pendingAcceptedCall;
+
+  useEffect(() => {
+    if (isSessionReady) {
+      if (!socket.connected) socket.connect();
+    } else {
+      if (socket.connected) socket.disconnect();
+    }
+  }, [isSessionReady, socket]);
 
   useEffect(() => {
     return () => {
+      stopRingtone();
       socket.close();
     };
   }, [socket]);
@@ -254,9 +398,13 @@ export default function App() {
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      if (!socket.connected) socket.connect();
+      setOfflineBannerDismissed(false);
+      if (isSessionReady && !socket.connected) socket.connect();
     };
-    const handleOffline = () => setIsOnline(false);
+    const handleOffline = () => {
+      setIsOnline(false);
+      setOfflineBannerDismissed(false);
+    };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
@@ -277,9 +425,11 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
       window.clearInterval(pingTimer);
     };
-  }, [apiSettings.serverUrl, socket]);
+  }, [apiSettings.serverUrl, socket, isSessionReady]);
 
   useEffect(() => {
+    if (!isSessionReady) return;
+
     const onConnect = () => {
       setConnected(true);
       socket.emit('register-user', {
@@ -287,7 +437,9 @@ export default function App() {
         avatar,
         status: userStatus,
         linkedAccounts: userProfile?.linkedAccounts || {},
+        token: token || undefined,
       });
+      window.dispatchEvent(new CustomEvent('omni-socket-registered'));
     };
     const onDisconnect = () => setConnected(false);
     const onOnline = (users: OnlineUser[]) => setOnlineUsers(users);
@@ -296,12 +448,16 @@ export default function App() {
       if (sender !== username && currTab !== 'chat') {
         setUnreadChat((c) => c + 1);
         playNotificationChime();
-        showBrowserNotification('Tin nhắn mới — Post Chat Click', `${sender} vừa gửi một tin nhắn.`);
+        void dispatchOsNotification({
+          title: 'Tin nhắn mới — Post Chat Click',
+          message: `${sender} vừa gửi một tin nhắn.`,
+          tab: 'chat',
+        });
       }
       if (sender !== username) {
         setNotifications((prev) => [
           {
-            id: `chat-${Date.now()}-${Math.random()}`,
+            id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             type: 'chat',
             title: 'Tin nhắn mới',
             message: `${sender} vừa gửi một tin nhắn.`,
@@ -309,7 +465,7 @@ export default function App() {
             createdAt: new Date().toISOString(),
             read: currTab === 'chat',
           },
-          ...prev.slice(0, 29),
+          ...prev.slice(0, 49),
         ]);
       }
     };
@@ -322,12 +478,55 @@ export default function App() {
         playNotificationChime();
       }
     };
+    const onNotificationsSync = (payload: { notifications?: AppNotification[] }) => {
+      const synced = Array.isArray(payload?.notifications) ? payload.notifications : [];
+      if (synced.length === 0) return;
+      setNotifications((prev) => {
+        const seen = new Set(synced.map((n) => n.id));
+        const merged = [...synced, ...prev.filter((n) => !seen.has(n.id))];
+        return merged.slice(0, 50);
+      });
+    };
     const onAppNotification = (notif: AppNotification) => {
-      setNotifications((prev) => [notif, ...prev.slice(0, 29)]);
+      setNotifications((prev) => {
+        if (prev.some((n) => n.id === notif.id)) return prev;
+        return [notif, ...prev.slice(0, 49)];
+      });
       playNotificationChime();
+      void dispatchOsNotification(notif);
     };
     const onCosmeticsUpdated = (payload: { username: string; cosmetics: UserCosmetics }) => {
       if (payload.username === username) setMyCosmetics(payload.cosmetics);
+    };
+    const onPointsUpdated = (payload: { username: string; points: number }) => {
+      if (payload?.username === username && typeof payload.points === 'number') {
+        setUserCoins(payload.points);
+      }
+    };
+    const onIncomingCall = (payload: IncomingCallPayload) => {
+      setIncomingCall(payload);
+      startRingtone();
+      void dispatchOsNotification({
+        title: 'Cuộc gọi đến — Post Chat Click',
+        message: `${payload.fromUsername} đang gọi ${payload.mode === 'video' ? 'Video' : 'Voice'}...`,
+        tab: 'voice',
+      });
+    };
+    const onCallEnded = ({ fromSocketId, roomId }: { fromSocketId?: string; roomId?: string }) => {
+      const curr = incomingCallRef.current;
+      if (curr && ((!roomId && !fromSocketId) || curr.roomId === roomId || curr.fromSocketId === fromSocketId)) {
+        stopRingtone();
+        setIncomingCall(null);
+      }
+      const pending = pendingAcceptedCallRef.current;
+      if (pending && ((!roomId && !fromSocketId) || pending.roomId === roomId || pending.fromSocketId === fromSocketId)) {
+        stopRingtone();
+        setPendingAcceptedCall(null);
+      }
+    };
+    const onCallHandled = () => {
+      stopRingtone();
+      setIncomingCall(null);
     };
 
     socket.on('connect', onConnect);
@@ -336,8 +535,13 @@ export default function App() {
     socket.on('chat-notify', onChatNotify);
     socket.on('new-post', onNewPost);
     socket.on('friends-updated', onFriendsUpdated);
+    socket.on('notifications-sync', onNotificationsSync);
     socket.on('app-notification', onAppNotification);
     socket.on('cosmetics-updated', onCosmeticsUpdated);
+    socket.on('points-updated', onPointsUpdated);
+    socket.on('incoming-call', onIncomingCall);
+    socket.on('call-ended', onCallEnded);
+    window.addEventListener('omni-call-handled', onCallHandled);
 
     if (socket.connected) onConnect();
 
@@ -348,10 +552,15 @@ export default function App() {
       socket.off('chat-notify', onChatNotify);
       socket.off('new-post', onNewPost);
       socket.off('friends-updated', onFriendsUpdated);
+      socket.off('notifications-sync', onNotificationsSync);
       socket.off('app-notification', onAppNotification);
       socket.off('cosmetics-updated', onCosmeticsUpdated);
+      socket.off('points-updated', onPointsUpdated);
+      socket.off('incoming-call', onIncomingCall);
+      socket.off('call-ended', onCallEnded);
+      window.removeEventListener('omni-call-handled', onCallHandled);
     };
-  }, [socket, username, avatar, userStatus, userProfile]);
+  }, [socket, username, avatar, userStatus, userProfile, token, isSessionReady]);
 
   useEffect(() => {
     if (activeTab === 'chat') setUnreadChat(0);
@@ -359,14 +568,14 @@ export default function App() {
   }, [activeTab]);
 
   useEffect(() => {
-    if (!username) return;
+    if (!isSessionReady || !username) return;
     fetch(`${apiSettings.serverUrl}/api/shop/state?username=${encodeURIComponent(username)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.cosmetics) setMyCosmetics(data.cosmetics);
       })
       .catch(() => {});
-  }, [username, apiSettings.serverUrl]);
+  }, [username, apiSettings.serverUrl, isSessionReady]);
 
   const saveApiSettings = (next: ApiSettings) => {
     setApiSettings(next);
@@ -381,11 +590,15 @@ export default function App() {
     localStorage.setItem('omni_telegram_token', next.telegramToken);
     localStorage.setItem('omni_telegram_chat_id', next.telegramChatId);
     refreshServerConfig();
-    socket.emit('register-user', {
-      username: userProfile?.username || next.guestName,
-      avatar: userProfile?.avatar || next.guestAvatar,
-      linkedAccounts: userProfile?.linkedAccounts || {},
-    });
+    if (socket.connected) {
+      socket.emit('register-user', {
+        username: userProfile?.username || next.guestName,
+        avatar: userProfile?.avatar || next.guestAvatar,
+        linkedAccounts: userProfile?.linkedAccounts || {},
+        token: token || undefined,
+      });
+      window.dispatchEvent(new CustomEvent('omni-socket-registered'));
+    }
   };
 
   useEffect(() => {
@@ -403,7 +616,119 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [globalQuery, apiSettings.serverUrl]);
 
-  if (!showSplash && !authChecking && !userProfile && !isGuest) {
+  const markNotificationsRead = async (id?: string) => {
+    setNotifications((prev) => prev.map((n) => (!id || n.id === id ? { ...n, read: true } : n)));
+    if (!username) return;
+    await fetch(`${apiSettings.serverUrl}/api/notifications/read`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ username, ...(id ? { id } : {}) }),
+    }).catch(() => {});
+  };
+
+  const clearAllNotifications = async () => {
+    setNotifications([]);
+    if (!username) return;
+    await fetch(`${apiSettings.serverUrl}/api/notifications?username=${encodeURIComponent(username)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(false),
+    }).catch(() => {});
+  };
+
+  const handleEnableWebPush = async () => {
+    setPushStatusMsg('');
+    const res = await subscribeWebPush(apiSettings.serverUrl, username, token);
+    if (res.ok) {
+      setPushSubscribed(true);
+      setPushStatusMsg('Đã bật thông báo đẩy!');
+    } else {
+      setPushStatusMsg(res.error || 'Không thể bật Web Push.');
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushStatusMsg('');
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/push/test`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ username }),
+      });
+      const data = await res.json();
+      setPushStatusMsg(res.ok ? 'Đã gửi thông báo thử nghiệm!' : data.error || 'Không gửi được.');
+    } catch {
+      setPushStatusMsg('Lỗi kết nối.');
+    }
+  };
+
+  const handleGlobalCallAccept = () => {
+    if (!incomingCall) return;
+    const payload = incomingCall;
+    stopRingtone();
+    setIncomingCall(null);
+    setPendingAcceptedCall(payload);
+    setActiveTab('voice');
+  };
+
+  const handleGlobalCallReject = () => {
+    if (!incomingCall) return;
+    const payload = incomingCall;
+    stopRingtone();
+    socket.emit('call-response', {
+      toSocketId: payload.fromSocketId,
+      accepted: false,
+      roomId: payload.roomId,
+    });
+    window.dispatchEvent(new CustomEvent('omni-call-reject', { detail: payload }));
+    setIncomingCall(null);
+  };
+
+  if (showSplash) {
+    return (
+      <div
+        onClick={() => setShowSplash(false)}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 200,
+          background: '#0c0e12',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 16,
+          cursor: 'pointer',
+        }}
+      >
+        <img
+          src="./logo.png"
+          alt="Post Chat Click"
+          style={{ width: 112, height: 112, borderRadius: 24, objectFit: 'cover' }}
+        />
+        <div style={{ fontSize: 28, fontWeight: 700, color: '#f1f5f9' }}>Post Chat Click</div>
+      </div>
+    );
+  }
+
+  if (authChecking) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: 'var(--text-secondary)',
+          fontSize: 14,
+        }}
+      >
+        Đang xác thực phiên đăng nhập...
+      </div>
+    );
+  }
+
+  if (!userProfile && !isGuest) {
     return (
       <AuthGate
         serverUrl={apiSettings.serverUrl}
@@ -426,33 +751,11 @@ export default function App() {
     );
   }
 
+  const notifCopy = TRANSLATIONS[lang].notifications;
+  const unreadNotifCount = notifications.filter((n) => !n.read).length;
+
   return (
     <div className="app-shell">
-      {showSplash && (
-        <div
-          onClick={() => setShowSplash(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 200,
-            background: '#0c0e12',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 16,
-            cursor: 'pointer',
-          }}
-        >
-          <img
-            src="./logo.png"
-            alt="Post Chat Click"
-            style={{ width: 112, height: 112, borderRadius: 24, objectFit: 'cover' }}
-          />
-          <div style={{ fontSize: 28, fontWeight: 700, color: '#f1f5f9' }}>Post Chat Click</div>
-        </div>
-      )}
-
       {animatedBg && <AnimatedBg theme={theme} />}
       <aside className="sidebar">
         <div className="brand">
@@ -514,7 +817,7 @@ export default function App() {
           </div>
 
           {/* Global Search */}
-          <div style={{ position: 'relative', flex: 1, maxWidth: 320, margin: '0 12px' }}>
+          <div style={{ position: 'relative', flex: 1, maxWidth: 320, margin: '0 12px', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 10px' }}>
               <Search size={14} color="var(--text-secondary)" />
               <input
@@ -564,7 +867,7 @@ export default function App() {
                         onClick={async () => {
                           await fetch(`${apiSettings.serverUrl}/api/friends/request`, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: getAuthHeaders(true),
                             body: JSON.stringify({ from: username, to: u.username }),
                           });
                           setGlobalQuery('');
@@ -602,11 +905,12 @@ export default function App() {
             <button
               className="ghost-btn"
               style={{ position: 'relative', padding: '6px 8px' }}
-              title="Thông báo"
+              title={notifCopy.title}
+              aria-label={notifCopy.title}
               onClick={() => setShowNotifications((v) => !v)}
             >
               <Bell size={16} />
-              {notifications.filter((n) => !n.read).length > 0 && (
+              {unreadNotifCount > 0 && (
                 <span
                   style={{
                     position: 'absolute',
@@ -621,55 +925,72 @@ export default function App() {
                     lineHeight: '15px',
                   }}
                 >
-                  {notifications.filter((n) => !n.read).length}
+                  {unreadNotifCount}
                 </span>
               )}
             </button>
 
             {showNotifications && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '115%',
-                  right: 0,
-                  width: 310,
-                  maxWidth: '88vw',
-                  background: 'var(--bg-card-solid)',
-                  border: '1px solid var(--border-bright)',
-                  borderRadius: 12,
-                  padding: 12,
-                  zIndex: 90,
-                  boxShadow: '0 14px 36px rgba(0,0,0,0.5)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                  maxHeight: 360,
-                  overflowY: 'auto',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 6 }}>
-                  <strong style={{ fontSize: 13.5 }}>Thông báo</strong>
-                  {notifications.length > 0 && (
+              <div className="notif-dropdown">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: 6, gap: 6, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 13.5 }}>{notifCopy.title}</strong>
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    {notifications.length > 0 && (
+                      <>
+                        <button
+                          className="ghost-btn"
+                          style={{ fontSize: 11, padding: '2px 7px' }}
+                          onClick={() => void markNotificationsRead()}
+                          title={notifCopy.markAllRead}
+                        >
+                          <CheckCheck size={12} /> {notifCopy.markAllRead}
+                        </button>
+                        <button
+                          className="ghost-btn"
+                          style={{ fontSize: 11, padding: '2px 7px', color: '#f87171' }}
+                          onClick={() => void clearAllNotifications()}
+                          title={notifCopy.clearAll}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {isWebPushSupported() && (
                     <button
-                      className="ghost-btn"
-                      style={{ fontSize: 11, padding: '2px 7px' }}
-                      onClick={() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))}
+                      className={`btn ${pushSubscribed ? 'btn-success' : 'btn-secondary'}`}
+                      style={{ fontSize: 11, padding: '4px 8px', flex: 1 }}
+                      onClick={() => void handleEnableWebPush()}
                     >
-                      Đánh dấu đã đọc
+                      <BellRing size={12} /> {pushSubscribed ? notifCopy.pushEnabled : notifCopy.enablePush}
                     </button>
                   )}
+                  <button
+                    className="btn btn-secondary"
+                    style={{ fontSize: 11, padding: '4px 8px' }}
+                    onClick={() => void handleSendTestPush()}
+                  >
+                    {notifCopy.testPush}
+                  </button>
                 </div>
+                {pushStatusMsg && (
+                  <div style={{ fontSize: 11, color: '#93c5fd' }}>{pushStatusMsg}</div>
+                )}
+
                 {notifications.length === 0 ? (
                   <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', padding: '8px 0' }}>
-                    Chưa có thông báo mới.
+                    {notifCopy.empty}
                   </div>
                 ) : (
                   notifications.map((n) => (
                     <div
                       key={n.id}
                       onClick={() => {
-                        setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
-                        if (n.tab) setActiveTab(n.tab);
+                        void markNotificationsRead(n.id);
+                        if (n.tab && isValidTab(n.tab)) setActiveTab(n.tab);
                         setShowNotifications(false);
                       }}
                       style={{
@@ -731,7 +1052,39 @@ export default function App() {
         </header>
 
         <div className="content-area">
-          {!connected && (
+          {!isOnline && !offlineBannerDismissed && (
+            <div className="offline-banner" role="status">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <WifiOff size={15} color="#f87171" />
+                <span>
+                  Mất kết nối Internet — Chế độ ngoại tuyến vẫn dùng được Auto Click &amp; Mini-Game solo.
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  className="btn btn-secondary"
+                  style={{ padding: '4px 9px', fontSize: 12 }}
+                  onClick={() => {
+                    const onlineNow = navigator.onLine;
+                    setIsOnline(onlineNow);
+                    if (onlineNow && !socket.connected) socket.connect();
+                  }}
+                >
+                  <RefreshCw size={12} /> Thử lại
+                </button>
+                <button
+                  className="ghost-btn"
+                  style={{ padding: 4 }}
+                  aria-label="Đóng thông báo ngoại tuyến"
+                  onClick={() => setOfflineBannerDismissed(true)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isOnline && !connected && (
             <div
               className="badge"
               style={{
@@ -782,20 +1135,35 @@ export default function App() {
             />
           )}
           {activeTab === 'live' && <LiveTab socket={socket} username={username} avatar={avatar} serverUrl={apiSettings.serverUrl} />}
-          {activeTab === 'voice' && <VoiceTab socket={socket} username={username} onlineUsers={onlineUsers} />}
+          {activeTab === 'voice' && (
+            <VoiceTab
+              socket={socket}
+              username={username}
+              onlineUsers={onlineUsers}
+              serverUrl={apiSettings.serverUrl}
+              incomingCall={incomingCall}
+              pendingAcceptedCall={pendingAcceptedCall}
+              onConsumeAcceptedCall={() => setPendingAcceptedCall(null)}
+              onCallHandled={() => {
+                stopRingtone();
+                setIncomingCall(null);
+              }}
+            />
+          )}
+          {activeTab === 'games' && <GamesTab serverUrl={apiSettings.serverUrl} username={username} avatar={avatar} socket={socket} />}
           {activeTab === 'ai' && (
             <AiChatTab
               apiSettings={apiSettings}
               serverAiReady={serverAiReady}
               onOpenApiHub={() => setShowApiHub(true)}
               onShareToChat={async (text) => {
-                socket.emit('chat:send', { user: username, avatar, text, room: 'chung' });
+                socket.emit('send-message', { room: 'chung', sender: username, text });
                 setActiveTab('chat');
               }}
               onShareToFeed={async (text) => {
                 await fetch(`${apiSettings.serverUrl}/api/posts`, {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: getAuthHeaders(true),
                   body: JSON.stringify({ author: username, avatar, content: text }),
                 });
                 setActiveTab('feed');
@@ -836,6 +1204,12 @@ export default function App() {
                 localStorage.setItem('omni_token', newToken);
               }}
               onLogout={() => {
+                stopRingtone();
+                setIncomingCall(null);
+                setPendingAcceptedCall(null);
+                setNotifications([]);
+                setUserCoins(0);
+                setMyCosmetics({ owned: [], activeFrame: '', activeBadge: '' });
                 setToken('');
                 setUserProfile(null);
                 setIsGuest(false);
@@ -851,7 +1225,7 @@ export default function App() {
       </main>
 
       <nav className="mobile-nav" aria-label="Điều hướng chính">
-        {NAV_ITEMS.filter((item) => ['chat', 'feed', 'youtube', 'live'].includes(item.id)).map((item) => {
+        {NAV_ITEMS.filter((item) => MOBILE_PRIMARY_TABS.includes(item.id)).map((item) => {
           const Icon = item.icon;
           const badgeCount = item.id === 'chat' ? unreadChat : item.id === 'feed' ? unreadFeed : 0;
           return (
@@ -873,7 +1247,7 @@ export default function App() {
           );
         })}
         <button
-          className={`mobile-nav-btn ${['voice', 'ai', 'automation', 'shop', 'account'].includes(activeTab) || showMoreNav ? 'active' : ''}`}
+          className={`mobile-nav-btn ${!MOBILE_PRIMARY_TABS.includes(activeTab) || showMoreNav ? 'active' : ''}`}
           style={{ position: 'relative' }}
           aria-label="Mở thêm tính năng"
           onClick={() => setShowMoreNav((v) => !v)}
@@ -912,7 +1286,7 @@ export default function App() {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {NAV_ITEMS.filter((item) => !['chat', 'feed', 'youtube', 'live'].includes(item.id)).map((item) => {
+            {NAV_ITEMS.filter((item) => !MOBILE_PRIMARY_TABS.includes(item.id)).map((item) => {
               const Icon = item.icon;
               const isShopBadge = item.id === 'shop' && unclaimedQuests > 0;
               return (
@@ -937,25 +1311,51 @@ export default function App() {
         </div>
       )}
 
+      {incomingCall && activeTab !== 'voice' && (
+        <div className="incoming-call-banner" role="alertdialog" aria-label="Cuộc gọi đến">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: '50%',
+                background: 'rgba(34, 197, 94, 0.2)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#4ade80',
+                flexShrink: 0,
+              }}
+            >
+              {incomingCall.mode === 'video' ? <Video size={18} /> : <PhoneIncoming size={18} />}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {incomingCall.fromUsername}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Đang gọi {incomingCall.mode === 'video' ? 'Video' : 'Voice'} cho bạn...
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn btn-success" style={{ flex: 1 }} onClick={handleGlobalCallAccept}>
+              <PhoneCall size={14} /> Nghe máy
+            </button>
+            <button className="btn btn-danger" style={{ flex: 1 }} onClick={handleGlobalCallReject}>
+              <PhoneOff size={14} /> Từ chối
+            </button>
+          </div>
+        </div>
+      )}
+
       {miniPlayer && (
-        <div
-          style={{
-            position: 'fixed',
-            right: 20,
-            bottom: 20,
-            width: 340,
-            background: 'var(--bg-sidebar)',
-            border: '1px solid var(--border)',
-            borderRadius: 12,
-            overflow: 'hidden',
-            boxShadow: '0 10px 30px rgba(0,0,0,0.6)',
-            zIndex: 40,
-          }}
-        >
+        <div className="mini-player">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', fontSize: 12 }}>
             <span>YouTube Mini Player</span>
             <button
               onClick={() => setMiniPlayer(false)}
+              aria-label="Đóng trình phát thu nhỏ"
               style={{ background: 'none', border: 'none', color: 'var(--text-primary)', cursor: 'pointer' }}
             >
               <X size={14} />
@@ -966,6 +1366,7 @@ export default function App() {
             height="190"
             src={`https://www.youtube.com/embed/${youtubeId}?rel=0&playsinline=1&enablejsapi=1&mute=0${window.location.protocol.startsWith('http') ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}&autoplay=1`}
             title="Mini YouTube"
+            referrerPolicy="strict-origin-when-cross-origin"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen
             style={{ border: 'none', display: 'block' }}
@@ -973,29 +1374,12 @@ export default function App() {
         </div>
       )}
 
-      {showAccount && (
-        <AccountModal
-          serverUrl={apiSettings.serverUrl}
-          token={token}
-          user={userProfile}
-          onAuthSuccess={(newToken, newUser) => {
-            setToken(newToken);
-            setUserProfile(newUser);
-            localStorage.setItem('omni_token', newToken);
-          }}
-          onLogout={() => {
-            setToken('');
-            setUserProfile(null);
-            localStorage.removeItem('omni_token');
-          }}
-          onClose={() => setShowAccount(false)}
-        />
-      )}
-
       {showApiHub && (
         <ApiHubModal
           settings={apiSettings}
           isLoggedIn={!!userProfile}
+          isAdmin={!!userProfile?.isAdmin}
+          token={token}
           serverAiReady={serverAiReady}
           onSave={saveApiSettings}
           onClose={() => setShowApiHub(false)}
@@ -1008,39 +1392,6 @@ export default function App() {
         onClose={() => setProfileTarget(null)}
         onOpenChat={() => setActiveTab('chat')}
       />
-
-      {!isOnline && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(9, 11, 18, 0.88)',
-            backdropFilter: 'blur(8px)',
-            zIndex: 200,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <div className="card" style={{ maxWidth: 380, width: '100%', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: 24, background: 'var(--bg-card-solid)' }}>
-            <WifiOff size={40} color="#ef4444" />
-            <div style={{ fontWeight: 700, fontSize: 17 }}>Không có kết nối Internet</div>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Post Chat Click cần kết nối mạng (Wi-Fi hoặc 4G/5G) để nhắn tin, đăng bài, xem YouTube và Live Stream.
-            </div>
-            <button
-              className="btn"
-              onClick={() => {
-                setIsOnline(navigator.onLine);
-                if (navigator.onLine && !socket.connected) socket.connect();
-              }}
-            >
-              <RefreshCw size={14} /> Thử kết nối lại
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

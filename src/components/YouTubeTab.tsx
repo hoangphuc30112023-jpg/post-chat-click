@@ -58,10 +58,14 @@ export function YouTubeTab({
   const videoTogetherRef = useRef<HTMLVideoElement>(null);
   const [trackTitle, setTrackTitle] = useState('');
   const [trackUrl, setTrackUrl] = useState('');
+  const [musicAutoplayBlocked, setMusicAutoplayBlocked] = useState(false);
+  const [videoAutoplayBlocked, setVideoAutoplayBlocked] = useState(false);
   const musicAudioRef = useRef<HTMLAudioElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytPlayerRef = useRef<any>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const usernameRef = useRef(username);
+  usernameRef.current = username;
 
   const unMuteYouTube = () => {
     try {
@@ -157,13 +161,24 @@ export function YouTubeTab({
 
   useEffect(() => {
     fetchVideos(CATEGORIES[0].query);
-    socket.emit('join-room', { room: 'youtube' });
+  }, []);
+
+  useEffect(() => {
+    const joinYoutubeRoom = () => {
+      if (!socket.connected) return;
+      socket.emit('join-room', { room: 'youtube', username: usernameRef.current });
+      socket.emit('music-get');
+      socket.emit('video-get');
+    };
+    joinYoutubeRoom();
 
     const onHistory = ({ room, messages }: { room: string; messages: ChatMessage[] }) => {
       if (room === 'youtube') setYtMessages(messages);
     };
     const onNewMsg = (msg: ChatMessage) => {
-      if (msg.room === 'youtube') setYtMessages((prev) => [...prev, msg]);
+      if (msg.room === 'youtube') {
+        setYtMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      }
     };
     const onSync = ({ videoId: syncedId }: { videoId: string }) => {
       if (syncedId) {
@@ -179,6 +194,7 @@ export function YouTubeTab({
       }, 2100);
     };
 
+    window.addEventListener('omni-socket-registered', joinYoutubeRoom);
     socket.on('room-history', onHistory);
     socket.on('new-message', onNewMsg);
     socket.on('youtube-sync', onSync);
@@ -193,13 +209,17 @@ export function YouTubeTab({
           musicAudioRef.current.currentTime = targetTime;
         }
         if (st.playing) {
-          musicAudioRef.current.play().catch(() => {});
+          musicAudioRef.current
+            .play()
+            .then(() => setMusicAutoplayBlocked(false))
+            .catch(() => setMusicAutoplayBlocked(true));
+        } else {
+          setMusicAutoplayBlocked(false);
         }
       }
     };
     socket.on('music-state', onMusicState);
     socket.on('music-react', onReact);
-    socket.emit('music-get');
     const onVideoState = (st: any) => {
       if (!st) return;
       setVideoRoom(st);
@@ -209,13 +229,20 @@ export function YouTubeTab({
         if (Math.abs(videoTogetherRef.current.currentTime - targetTime) > 2.5) {
           videoTogetherRef.current.currentTime = targetTime;
         }
-        if (st.playing) videoTogetherRef.current.play().catch(() => {});
-        else videoTogetherRef.current.pause();
+        if (st.playing) {
+          videoTogetherRef.current
+            .play()
+            .then(() => setVideoAutoplayBlocked(false))
+            .catch(() => setVideoAutoplayBlocked(true));
+        } else {
+          videoTogetherRef.current.pause();
+          setVideoAutoplayBlocked(false);
+        }
       }
     };
     socket.on('video-state', onVideoState);
-    socket.emit('video-get');
     return () => {
+      window.removeEventListener('omni-socket-registered', joinYoutubeRoom);
       socket.off('room-history', onHistory);
       socket.off('new-message', onNewMsg);
       socket.off('youtube-sync', onSync);
@@ -274,8 +301,24 @@ export function YouTubeTab({
               src={videoRoom.url}
               controls
               playsInline
+              onPlay={() => setVideoAutoplayBlocked(false)}
               style={{ width: '100%', borderRadius: 12, background: '#000', maxHeight: 420 }}
             />
+            {videoAutoplayBlocked && (
+              <button
+                className="btn btn-success"
+                onClick={() => {
+                  const v = videoTogetherRef.current;
+                  if (!v) return;
+                  v.muted = false;
+                  v.play()
+                    .then(() => setVideoAutoplayBlocked(false))
+                    .catch(() => setVideoAutoplayBlocked(true));
+                }}
+              >
+                <Volume2 size={15} /> Chạm để phát / Bật tiếng
+              </button>
+            )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <button
                 className="btn"
@@ -390,9 +433,25 @@ export function YouTubeTab({
                   controls
                   autoPlay={musicState.playing}
                   src={musicState.current.url}
+                  onPlay={() => setMusicAutoplayBlocked(false)}
                   onEnded={() => socket.emit('music-next')}
                   style={{ width: '100%' }}
                 />
+                {musicAutoplayBlocked && (
+                  <button
+                    className="btn btn-success"
+                    onClick={() => {
+                      const a = musicAudioRef.current;
+                      if (!a) return;
+                      a.muted = false;
+                      a.play()
+                        .then(() => setMusicAutoplayBlocked(false))
+                        .catch(() => setMusicAutoplayBlocked(true));
+                    }}
+                  >
+                    <Volume2 size={15} /> Chạm để phát / Bật tiếng
+                  </button>
+                )}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <button
                     className="btn"
@@ -574,6 +633,7 @@ export function YouTubeTab({
                 height="100%"
                 src={`https://www.youtube.com/embed/${videoId}?rel=0&playsinline=1&enablejsapi=1&mute=0${window.location.protocol.startsWith('http') ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}${userClicked ? '&autoplay=1' : ''}`}
                 title="YouTube Player"
+                referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
                 onLoad={() => {

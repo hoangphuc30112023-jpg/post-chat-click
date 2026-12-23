@@ -5,6 +5,10 @@ node_modules/
 .electron-cache/
 .omnihub-data/
 dist/
+dist-electron/
 android/app/build/
 android/.gradle/
+android/app/release.keystore
+android/local.properties
+*.apk
 server/data.json

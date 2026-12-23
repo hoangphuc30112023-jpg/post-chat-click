@@ -4,6 +4,7 @@ import { AvatarView } from './AvatarView';
 import { MoodMascot } from './MoodMascot';
 import { QrCodeModal } from './QrCodeModal';
 import type { MascotState, UserCosmetics } from '../types';
+import { getAuthHeaders } from '../utils/notifications';
 
 interface PublicProfile {
   username: string;
@@ -56,7 +57,7 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
     try {
       const res = await fetch(`${serverUrl}/api/friends/request`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({ from: currentUser, to: targetUser }),
       });
       const data = await res.json();
@@ -70,15 +71,20 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
     try {
       const res = await fetch(`${serverUrl}/api/follows/toggle`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: currentUser, target: targetUser }),
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ follower: currentUser, target: targetUser }),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setNotice('Đã cập nhật theo dõi!');
         const pRes = await fetch(`${serverUrl}/api/users/profile?username=${encodeURIComponent(targetUser)}`);
         if (pRes.ok) setProfile(await pRes.json());
+      } else {
+        setNotice(data.error || 'Không thể cập nhật theo dõi.');
       }
-    } catch {}
+    } catch {
+      setNotice('Lỗi kết nối máy chủ.');
+    }
   };
 
   return (
@@ -181,8 +187,15 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
                   className="btn btn-secondary"
                   style={{ flex: 1 }}
                   onClick={() => {
+                    try {
+                      sessionStorage.setItem('omni_pending_dm', profile.username);
+                    } catch {
+                      // ignore
+                    }
                     onClose();
                     onOpenChat();
+                    window.dispatchEvent(new CustomEvent('omni-switch-tab', { detail: { tab: 'chat' } }));
+                    window.dispatchEvent(new CustomEvent('omni-open-dm', { detail: { target: profile.username } }));
                   }}
                 >
                   <MessageCircle size={14} /> Nhắn tin
@@ -194,7 +207,7 @@ export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, 
                     if (!reason) return;
                     const res = await fetch(`${serverUrl}/api/reports`, {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers: getAuthHeaders(true),
                       body: JSON.stringify({
                         targetType: 'user',
                         targetName: profile.username,

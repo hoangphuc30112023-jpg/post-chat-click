@@ -109,19 +109,26 @@ export function AuthGate({
 
   const handlePasswordAuth = async () => {
     setError('');
+    setInfo('');
+    if (!username.trim() && (subMode === 'register' || !email.trim())) {
+      return setError(lang === 'vi' ? 'Vui lòng nhập tên tài khoản.' : 'Username is required.');
+    }
+    if (subMode === 'register' && password.length < 6) {
+      return setError(lang === 'vi' ? 'Mật khẩu phải từ 6 ký tự trở lên.' : 'Password must be at least 6 characters.');
+    }
     setLoading(true);
     try {
       const endpoint = subMode === 'register' ? '/api/auth/register' : '/api/auth/login';
       const body =
         subMode === 'register'
-          ? { username, email, password, avatar: '' }
-          : { identifier: username || email, password };
+          ? { username: username.trim(), email: email.trim(), password, avatar: '' }
+          : { identifier: (username || email).trim(), password };
       const res = await fetch(`${serverUrl}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) return setError(data.error || 'Authentication failed');
       navigator.vibrate?.(15);
       onAuthSuccess(data.token, data.user);

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Ban,
   BarChart3,
   Bookmark,
   Camera,
+  Eye,
   Film,
   Flag,
   Heart,
@@ -12,6 +13,7 @@ import {
   MapPin,
   MessageSquare,
   Mic,
+  Newspaper,
   Plus,
   Search,
   Share2,
@@ -31,6 +33,33 @@ import type { LinkedAccounts, LocationTag, Post, Story } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
 import { getCurrentLocationTag } from '../utils/location';
+
+const ReelsPanel = lazy(() => import('./ReelsPanel').then((m) => ({ default: m.ReelsPanel })));
+
+interface StoryItem extends Story {
+  videoUrl?: string;
+  views?: string[];
+  reactions?: Record<string, string>;
+}
+
+const STORY_REACTIONS = ['❤️', '😂', '😮', '🔥', '👏'];
+
+function getAuthHeaders(includeJson = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (includeJson) headers['Content-Type'] = 'application/json';
+  try {
+    const token = localStorage.getItem('omni_token');
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch {
+    // ignore storage access issues
+  }
+  return headers;
+}
+
+function normalizeReaction(r?: string): string {
+  if (!r) return '';
+  return r === '👍' ? 'like' : r;
+}
 
 interface Props {
   socket: Socket;
@@ -130,16 +159,22 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [locationInput, setLocationInput] = useState('');
   const [locLoading, setLocLoading] = useState(false);
 
+  const [feedSection, setFeedSection] = useState<'posts' | 'reels'>('posts');
+  const [composerError, setComposerError] = useState('');
+  const [posting, setPosting] = useState(false);
+
   const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
   const [shareMsg, setShareMsg] = useState('');
   const [following, setFollowing] = useState<string[]>([]);
   const [followersCount, setFollowersCount] = useState<Record<string, number>>({});
-  const [stories, setStories] = useState<Story[]>([]);
+  const [stories, setStories] = useState<StoryItem[]>([]);
   const [showStoryModal, setShowStoryModal] = useState(false);
   const [storyText, setStoryText] = useState('');
   const [storyMedia, setStoryMedia] = useState('');
+  const [storyVideoUrl, setStoryVideoUrl] = useState('');
+  const [storyError, setStoryError] = useState('');
   const [storyBg, setStoryBg] = useState('#1d4ed8');
-  const [viewingStory, setViewingStory] = useState<Story | null>(null);
+  const [viewingStory, setViewingStory] = useState<StoryItem | null>(null);
   const [storyReply, setStoryReply] = useState('');
   const [storyNotice, setStoryNotice] = useState('');
 
@@ -147,11 +182,17 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const storyFileRef = useRef<HTMLInputElement>(null);
+  const storyVideoFileRef = useRef<HTMLInputElement>(null);
 
   const loadStories = () => {
     fetch(`${apiSettings.serverUrl}/api/stories`)
       .then((r) => r.json())
-      .then((data) => Array.isArray(data) && setStories(data))
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setStories(data);
+          setViewingStory((cur) => (cur ? data.find((s: StoryItem) => s.id === cur.id) || cur : null));
+        }
+      })
       .catch(() => {});
   };
 
@@ -227,43 +268,58 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const createPost = async () => {
     const validOpts = showPollBuilder ? pollOptions.map((o) => o.trim()).filter(Boolean) : [];
     const effectiveLocation = postLocation || (locationInput.trim() ? { label: locationInput.trim() } : null);
-    if (!content.trim() && !imageData && !videoData.trim() && !audioData && validOpts.length < 2 && !effectiveLocation) return;
+    if (!content.trim() && !imageData && !videoData.trim() && !audioData && validOpts.length < 2 && !effectiveLocation) {
+      setComposerError('Vui lòng nhập nội dung hoặc đính kèm ảnh, video, ghi âm, bình chọn hoặc vị trí.');
+      return;
+    }
+    setComposerError('');
+    setPosting(true);
     const badges: string[] = [];
     if (linkedAccounts?.google) badges.push('🌐 Google');
     if (linkedAccounts?.youtube) badges.push('📺 YouTube');
     if (linkedAccounts?.gameId) badges.push(`🎮 ${linkedAccounts.gameId}`);
 
-    const res = await fetch(`${apiSettings.serverUrl}/api/posts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        author: username,
-        avatar,
-        content,
-        imageUrl: imageData,
-        videoUrl: videoData,
-        ...(audioData ? { audioUrl: audioData } : {}),
-        badges,
-        ...(validOpts.length >= 2 ? { poll: { question: pollQuestion.trim() || content.trim() || 'Bình chọn nhanh', options: validOpts } } : {}),
-        ...(effectiveLocation ? { location: effectiveLocation } : {}),
-      }),
-    });
-    if (res.ok) {
-      const created: Post = await res.json();
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/posts`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          author: username,
+          avatar,
+          content,
+          imageUrl: imageData,
+          videoUrl: videoData,
+          ...(audioData ? { audioUrl: audioData } : {}),
+          badges,
+          ...(validOpts.length >= 2 ? { poll: { question: pollQuestion.trim() || content.trim() || 'Bình chọn nhanh', options: validOpts } } : {}),
+          ...(effectiveLocation ? { location: effectiveLocation } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setComposerError(data.error || 'Không thể đăng bài viết. Vui lòng thử lại.');
+        return;
+      }
+      const created: Post = data;
       setPosts((prev) => (prev.some((p) => p.id === created.id) ? prev : [created, ...prev]));
+      navigator.vibrate?.(15);
+      setContent('');
+      setImageData('');
+      setVideoData('');
+      setAudioData('');
+      setShowVideoLink(false);
+      setShowPollBuilder(false);
+      setPollQuestion('');
+      setPollOptions(['', '']);
+      setShowLocationBox(false);
+      setPostLocation(null);
+      setLocationInput('');
+      setComposerError('');
+    } catch {
+      setComposerError('Lỗi kết nối máy chủ. Bản nháp của bạn vẫn được giữ nguyên.');
+    } finally {
+      setPosting(false);
     }
-    navigator.vibrate?.(15);
-    setContent('');
-    setImageData('');
-    setVideoData('');
-    setAudioData('');
-    setShowVideoLink(false);
-    setShowPollBuilder(false);
-    setPollQuestion('');
-    setPollOptions(['', '']);
-    setShowLocationBox(false);
-    setPostLocation(null);
-    setLocationInput('');
   };
 
   const detectPostLocation = async () => {
@@ -318,7 +374,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const voteOnPost = async (postId: string, optionIndex: number) => {
     const res = await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/vote`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ username, optionIndex }),
     });
     if (res.ok) {
@@ -328,22 +384,34 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   };
 
   const deletePost = async (postId: string) => {
-    await fetch(`${apiSettings.serverUrl}/api/posts/${postId}`, { method: 'DELETE' });
+    const res = await fetch(`${apiSettings.serverUrl}/api/posts/${postId}?author=${encodeURIComponent(username)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ author: username }),
+    });
+    if (res.ok) {
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+    }
   };
 
   const reactToPost = async (postId: string, reaction: string) => {
     navigator.vibrate?.(10);
-    await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/like`, {
+    const norm = normalizeReaction(reaction);
+    const res = await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/like`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, reaction }),
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ username, reaction: norm }),
     });
+    if (res.ok) {
+      const updated: Post = await res.json();
+      setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    }
   };
 
   const toggleFollow = async (targetAuthor: string) => {
     await fetch(`${apiSettings.serverUrl}/api/follows/toggle`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ follower: username, target: targetAuthor }),
     });
     loadFollows();
@@ -352,12 +420,16 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const addComment = async (postId: string) => {
     const text = commentInputs[postId];
     if (!text?.trim()) return;
-    await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/comment`, {
+    const res = await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/comment`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ author: username, text }),
     });
-    setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
+    if (res.ok) {
+      const updated: Post = await res.json();
+      setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      setCommentInputs((prev) => ({ ...prev, [postId]: '' }));
+    }
   };
 
   const filteredPosts = posts.filter((p) => {
@@ -378,7 +450,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const toggleBookmark = async (postId: string) => {
     const res = await fetch(`${apiSettings.serverUrl}/api/bookmarks/toggle`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ username, postId }),
     });
     const data = await res.json();
@@ -388,7 +460,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const reportPost = async (postId: string) => {
     await fetch(`${apiSettings.serverUrl}/api/posts/${postId}/report`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ reporter: username }),
     });
     setShareMsg('Đã gửi báo cáo bài viết.');
@@ -398,7 +470,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const blockAuthor = async (target: string) => {
     const res = await fetch(`${apiSettings.serverUrl}/api/blocks/toggle`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(true),
       body: JSON.stringify({ blocker: username, target }),
     });
     const data = await res.json();
@@ -409,27 +481,122 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     }
   };
 
+  const openStory = async (st: StoryItem) => {
+    setViewingStory(st);
+    setStoryNotice('');
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/stories/${encodeURIComponent(st.id)}/view`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ username }),
+      });
+      if (res.ok) {
+        const updated: StoryItem = await res.json();
+        setViewingStory(updated);
+        setStories((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      }
+    } catch {
+      // ignore offline error
+    }
+  };
+
+  const reactToStory = async (storyId: string, reaction: string) => {
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/stories/${encodeURIComponent(storyId)}/react`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ username, reaction }),
+      });
+      if (res.ok) {
+        const updated: StoryItem = await res.json();
+        setViewingStory(updated);
+        setStories((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const createStory = async () => {
-    if (!storyMedia && !storyText.trim()) return;
-    await fetch(`${apiSettings.serverUrl}/api/stories`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ author: username, avatar, mediaUrl: storyMedia, text: storyText, bgColor: storyBg }),
-    });
-    setStoryText('');
-    setStoryMedia('');
-    setShowStoryModal(false);
-    loadStories();
+    if (!storyMedia && !storyVideoUrl.trim() && !storyText.trim()) {
+      setStoryError('Vui lòng nhập nội dung, chọn ảnh hoặc video cho Tin 24h.');
+      return;
+    }
+    setStoryError('');
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/stories`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          author: username,
+          avatar,
+          mediaUrl: storyMedia,
+          ...(storyVideoUrl.trim() ? { videoUrl: storyVideoUrl.trim() } : {}),
+          text: storyText,
+          bgColor: storyBg,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStoryError(data.error || 'Không thể đăng Tin 24h.');
+        return;
+      }
+      setStoryText('');
+      setStoryMedia('');
+      setStoryVideoUrl('');
+      setStoryError('');
+      setShowStoryModal(false);
+      loadStories();
+    } catch {
+      setStoryError('Lỗi kết nối máy chủ.');
+    }
   };
 
   return (
     <div style={{ maxWidth: 640, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* Feed Section Sub-switcher: Bài viết | Reels */}
+      <div className="tab-strip" style={{ justifyContent: 'center' }}>
+        <button
+          className={`tab-item ${feedSection === 'posts' ? 'active' : ''}`}
+          onClick={() => setFeedSection('posts')}
+        >
+          <Newspaper size={15} /> Bài viết
+        </button>
+        <button
+          className={`tab-item ${feedSection === 'reels' ? 'active' : ''}`}
+          onClick={() => setFeedSection('reels')}
+        >
+          <Film size={15} /> Reels
+        </button>
+      </div>
+
+      {feedSection === 'reels' ? (
+        <Suspense
+          fallback={
+            <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: 28 }}>
+              Đang mở trình phát Reels...
+            </div>
+          }
+        >
+          <ReelsPanel
+            serverUrl={apiSettings.serverUrl}
+            username={username}
+            avatar={avatar}
+            socket={socket}
+            onOpenProfile={(author) => window.dispatchEvent(new CustomEvent('omni-open-profile', { detail: author }))}
+          />
+        </Suspense>
+      ) : (
+        <>
       {shareMsg && <div className="badge badge-green">{shareMsg}</div>}
 
       {/* Stories 24h Strip */}
       <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 4 }}>
         <div
-          onClick={() => setShowStoryModal(true)}
+          onClick={() => {
+            setStoryError('');
+            setShowStoryModal(true);
+          }}
           style={{
             width: 96,
             height: 142,
@@ -456,7 +623,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         {stories.map((st) => (
           <div
             key={st.id}
-            onClick={() => setViewingStory(st)}
+            onClick={() => void openStory(st)}
             style={{
               width: 96,
               height: 142,
@@ -475,6 +642,11 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             <div style={{ position: 'absolute', top: 6, left: 6 }}>
               <AvatarView avatar={st.avatar} name={st.author} size={26} />
             </div>
+            {st.videoUrl && (
+              <div style={{ position: 'absolute', top: 6, right: 6, background: 'rgba(0,0,0,0.6)', borderRadius: 6, padding: '2px 5px', color: '#fff', display: 'flex', alignItems: 'center' }}>
+                <Film size={11} />
+              </div>
+            )}
             <div style={{ fontSize: 11.5, fontWeight: 700, color: '#fff', textShadow: '0 1px 4px rgba(0,0,0,0.8)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%' }}>
               {st.author}
             </div>
@@ -490,6 +662,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               <strong>Tạo tin 24h (Story)</strong>
               <button className="ghost-btn" onClick={() => setShowStoryModal(false)}><X size={16} /></button>
             </div>
+            {storyError && <div className="badge badge-red" style={{ padding: '7px 10px' }}>{storyError}</div>}
             <textarea
               className="textarea"
               rows={3}
@@ -508,21 +681,73 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               ))}
             </div>
             {storyMedia && <img src={storyMedia} alt="story" style={{ maxHeight: 180, objectFit: 'cover', borderRadius: 8 }} />}
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <button className="btn btn-secondary" onClick={() => storyFileRef.current?.click()}>
-                <ImagePlus size={15} /> Chọn ảnh
-              </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <input
+                className="input"
+                style={{ fontSize: 12.5, padding: '6px 10px' }}
+                placeholder="Link video Story tuỳ chọn (https://...mp4) hoặc chọn file bên dưới"
+                value={storyVideoUrl.startsWith('data:video/') ? '[Đã chọn video từ thiết bị]' : storyVideoUrl}
+                onChange={(e) => setStoryVideoUrl(e.target.value)}
+                disabled={storyVideoUrl.startsWith('data:video/')}
+              />
+              {storyVideoUrl && (
+                <div style={{ position: 'relative' }}>
+                  <video src={storyVideoUrl} controls muted playsInline style={{ width: '100%', maxHeight: 150, borderRadius: 8 }} />
+                  <button
+                    className="btn btn-danger"
+                    style={{ position: 'absolute', top: 6, right: 6, padding: '3px 7px' }}
+                    onClick={() => setStoryVideoUrl('')}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button className="btn btn-secondary" onClick={() => storyFileRef.current?.click()}>
+                  <ImagePlus size={15} /> Chọn ảnh
+                </button>
+                <button className="btn btn-secondary" onClick={() => storyVideoFileRef.current?.click()}>
+                  <Film size={15} /> Chọn video
+                </button>
+              </div>
               <input
                 ref={storyFileRef}
                 type="file"
                 accept="image/*"
                 style={{ display: 'none' }}
                 onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (f) setStoryMedia(await resizePostImage(f));
+                  const inputEl = e.currentTarget;
+                  const f = inputEl.files?.[0];
+                  if (!f) return;
+                  try {
+                    setStoryMedia(await resizePostImage(f));
+                    setStoryError('');
+                  } catch {
+                    setStoryError('Không đọc được file ảnh.');
+                  } finally {
+                    inputEl.value = '';
+                  }
                 }}
               />
-              <button className="btn" onClick={createStory}>Đăng tin 24h</button>
+              <input
+                ref={storyVideoFileRef}
+                type="file"
+                accept="video/*"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    setStoryVideoUrl(await readVideoFile(f));
+                    setStoryError('');
+                  } catch (err: any) {
+                    setStoryError(err?.message || 'Không đọc được file video.');
+                  }
+                }}
+              />
+              <button className="btn" onClick={() => void createStory()}>Đăng tin 24h</button>
             </div>
           </div>
         </div>
@@ -531,18 +756,27 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       {/* View Story Modal */}
       {viewingStory && (
         <div className="modal-backdrop" onClick={() => setViewingStory(null)}>
-          <div className="modal" style={{ width: 380, padding: 0, overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal" style={{ width: 390, padding: 0, overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <AvatarView avatar={viewingStory.avatar} name={viewingStory.author} size={28} />
-                <strong>{viewingStory.author}</strong>
+                <div>
+                  <strong style={{ display: 'block', lineHeight: 1.2 }}>{viewingStory.author}</strong>
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Eye size={11} /> {viewingStory.views?.length || 0} lượt xem
+                  </span>
+                </div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 {viewingStory.author === username && (
                   <button
                     className="ghost-btn"
                     onClick={async () => {
-                      await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}`, { method: 'DELETE' });
+                      await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}?author=${encodeURIComponent(username)}`, {
+                        method: 'DELETE',
+                        headers: getAuthHeaders(true),
+                        body: JSON.stringify({ author: username }),
+                      });
                       setViewingStory(null);
                       loadStories();
                     }}
@@ -566,11 +800,35 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 gap: 12,
               }}
             >
-              {viewingStory.mediaUrl && <img src={viewingStory.mediaUrl} alt="story" style={{ maxWidth: '100%', maxHeight: 340, borderRadius: 10 }} />}
+              {viewingStory.videoUrl && (
+                <video src={viewingStory.videoUrl} controls playsInline autoPlay style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 10 }} />
+              )}
+              {viewingStory.mediaUrl && <img src={viewingStory.mediaUrl} alt="story" style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 10 }} />}
               {viewingStory.text && <div style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>{viewingStory.text}</div>}
             </div>
-            <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px solid var(--border)' }}>
+            <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--border)' }}>
               {storyNotice && <div className="badge badge-green" style={{ fontSize: 11.5 }}>{storyNotice}</div>}
+
+              {/* Quick Emoji Reactions on Story */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {STORY_REACTIONS.map((emoji) => {
+                    const myReact = viewingStory.reactions?.[username] === emoji;
+                    const count = Object.values(viewingStory.reactions || {}).filter((r) => r === emoji).length;
+                    return (
+                      <button
+                        key={emoji}
+                        className={`btn ${myReact ? '' : 'btn-secondary'}`}
+                        style={{ padding: '4px 8px', fontSize: 13 }}
+                        onClick={() => void reactToStory(viewingStory.id, emoji)}
+                      >
+                        {emoji}{count > 0 ? ` ${count}` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <button
                   className={`btn ${(viewingStory.likedBy || []).includes(username) ? 'btn-danger' : 'btn-secondary'}`}
@@ -578,11 +836,11 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                   onClick={async () => {
                     const res = await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}/like`, {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers: getAuthHeaders(true),
                       body: JSON.stringify({ username }),
                     });
                     if (res.ok) {
-                      const updated: Story = await res.json();
+                      const updated: StoryItem = await res.json();
                       setViewingStory(updated);
                       loadStories();
                     }
@@ -600,7 +858,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                     if (e.key === 'Enter' && storyReply.trim()) {
                       const res = await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}/reply`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: getAuthHeaders(true),
                         body: JSON.stringify({ sender: username, text: storyReply }),
                       });
                       if (res.ok) {
@@ -618,7 +876,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                     if (!storyReply.trim()) return;
                     const res = await fetch(`${apiSettings.serverUrl}/api/stories/${viewingStory.id}/reply`, {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers: getAuthHeaders(true),
                       body: JSON.stringify({ sender: username, text: storyReply }),
                     });
                     if (res.ok) {
@@ -799,10 +1057,16 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImagePick} />
           <input ref={videoInputRef} type="file" accept="video/*" style={{ display: 'none' }} onChange={handleVideoPick} />
 
-          <button className="btn" onClick={createPost}>
-            Đăng
+          <button className="btn" disabled={posting} onClick={() => void createPost()}>
+            {posting ? 'Đang đăng...' : 'Đăng'}
           </button>
         </div>
+
+        {composerError && (
+          <div className="badge badge-red" style={{ padding: '8px 10px', fontSize: 12.5 }}>
+            {composerError}
+          </div>
+        )}
       </div>
 
       {/* Viewing specific author banner */}
@@ -902,7 +1166,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       )}
 
       {feedFilter !== 'leaderboard' && filteredPosts.map((post) => {
-        const myReaction = post.reactions?.[username] || (post.likedBy.includes(username) ? '👍' : '');
+        const myReaction = normalizeReaction(post.reactions?.[username] || (post.likedBy.includes(username) ? 'like' : ''));
         const isFollowing = following.includes(post.author);
         const followerTotal = followersCount[post.author] || 0;
         const ytId = post.videoUrl ? extractYouTubeId(post.videoUrl) : null;
@@ -1048,9 +1312,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
 
             <div style={{ display: 'flex', gap: 2, borderTop: '1px solid var(--border)', paddingTop: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {REACTIONS.map(({ key, label, Icon }) => {
-                const active = myReaction === key || (key === 'like' && myReaction === '👍');
+                const active = myReaction === key;
                 const count = post.reactions
-                  ? Object.values(post.reactions).filter((r) => r === key || (key === 'like' && r === '👍')).length
+                  ? Object.values(post.reactions).filter((r) => normalizeReaction(r) === key).length
                   : key === 'like'
                   ? post.likes
                   : 0;
@@ -1111,6 +1375,8 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           </div>
         );
       })}
+        </>
+      )}
     </div>
   );
 }

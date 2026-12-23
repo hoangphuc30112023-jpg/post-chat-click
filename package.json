@@ -9,7 +9,9 @@
     "dev": "concurrently \"npm.cmd run dev:server\" \"npm.cmd run dev:vite\" \"wait-on http://localhost:5173 && electron .\"",
     "build": "vite build",
     "start": "electron .",
-    "start:server": "node server/index.cjs"
+    "start:server": "node server/index.cjs",
+    "test": "node --test tests/server-core.test.mjs tests/features.test.mjs tests/frontend-smoke.test.mjs tests/challenger-regression.test.mjs",
+    "package:electron": "node scripts/package-electron.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
