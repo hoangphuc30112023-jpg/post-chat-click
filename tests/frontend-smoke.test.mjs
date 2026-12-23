@@ -10,6 +10,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const TMP_DIR = 'E:\\.tmp';
+fs.mkdirSync(TMP_DIR, { recursive: true });
+process.env.TEMP = TMP_DIR;
+process.env.TMP = TMP_DIR;
 const require = createRequire(import.meta.url);
 const esbuild = require(path.join(ROOT_DIR, 'node_modules', 'esbuild'));
 
@@ -75,6 +78,10 @@ describe('OmniHub Frontend Smoke Checks', () => {
       const { ErrorBoundary } = require('./src/components/ErrorBoundary.tsx');
       const { GamesTab } = require('./src/components/GamesTab.tsx');
       const { ReelsPanel } = require('./src/components/ReelsPanel.tsx');
+      const { BattlePassPanel } = require('./src/components/BattlePassPanel.tsx');
+      const { SmartReminderBanner } = require('./src/components/SmartReminderBanner.tsx');
+      const { KaraokePanel } = require('./src/components/KaraokePanel.tsx');
+      const { MarketplacePanel } = require('./src/components/MarketplacePanel.tsx');
 
       const dummySocket = {
         id: 'ssr-sock',
@@ -125,6 +132,49 @@ describe('OmniHub Frontend Smoke Checks', () => {
       );
       if (!reelsHtml) throw new Error('ReelsPanel SSR output empty');
 
+      const bpHtml = renderToStaticMarkup(
+        React.createElement(BattlePassPanel, {
+          username: 'Alice',
+          serverUrl: 'http://localhost:3001',
+          userPoints: 200,
+          socket: dummySocket,
+          lang: 'vi',
+        })
+      );
+      if (!bpHtml.includes('Battle Pass')) throw new Error('BattlePassPanel SSR output missing Battle Pass');
+
+      const reminderHtml = renderToStaticMarkup(
+        React.createElement(SmartReminderBanner, {
+          username: 'Alice',
+          serverUrl: 'http://localhost:3001',
+          socket: dummySocket,
+          activeTab: 'chat',
+          onNavigateTab: () => {},
+        })
+      );
+      if (typeof reminderHtml !== 'string') throw new Error('SmartReminderBanner SSR output invalid');
+
+      const karaokeHtml = renderToStaticMarkup(
+        React.createElement(KaraokePanel, {
+          roomId: 'global',
+          username: 'Alice',
+          serverUrl: 'http://localhost:3001',
+          socket: dummySocket,
+        })
+      );
+      if (!karaokeHtml.includes('Karaoke')) throw new Error('KaraokePanel SSR output missing Karaoke');
+
+      const marketHtml = renderToStaticMarkup(
+        React.createElement(MarketplacePanel, {
+          username: 'Alice',
+          isRegistered: true,
+          serverUrl: 'http://localhost:3001',
+          userPoints: 200,
+          socket: dummySocket,
+        })
+      );
+      if (!marketHtml.includes('Chợ P2P')) throw new Error('MarketplacePanel SSR output missing Chợ P2P');
+
       console.log('SSR_SMOKE_OK');
     `;
 
@@ -146,6 +196,8 @@ describe('OmniHub Frontend Smoke Checks', () => {
       const out = execFileSync(process.execPath, [outFile], {
         env: {
           ...process.env,
+          TEMP: TMP_DIR,
+          TMP: TMP_DIR,
           NODE_PATH: path.join(ROOT_DIR, 'node_modules'),
         },
         encoding: 'utf8',

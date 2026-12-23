@@ -1,0 +1,247 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, BellRing, Crown, Flame, Sparkles, Target, X } from 'lucide-react';
+import type { SmartReminder, TabId } from '../types';
+import { getAuthHeaders } from '../utils/notifications';
+
+export interface SmartReminderBannerProps {
+  username: string;
+  serverUrl: string;
+  socket: any;
+  activeTab: TabId;
+  onNavigateTab: (tab: TabId) => void;
+}
+
+const PRIORITY_RANK: Record<string, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+function getReminderTab(reminder: SmartReminder & { tab?: TabId }): TabId {
+  return reminder.actionTab || reminder.tab || 'shop';
+}
+
+function getActionLabel(tab: TabId): string {
+  switch (tab) {
+    case 'shop':
+      return 'Mở Shop & Pass';
+    case 'games':
+      return 'Chơi Game';
+    case 'feed':
+      return 'Đăng bài';
+    case 'chat':
+      return 'Nhắn tin';
+    case 'account':
+      return 'Điểm danh';
+    default:
+      return 'Xem ngay';
+  }
+}
+
+function renderReminderIcon(type: SmartReminder['type']) {
+  switch (type) {
+    case 'checkin':
+    case 'streak':
+      return <Flame size={15} color="#fb923c" />;
+    case 'battlepass':
+    case 'battlepass-tier':
+      return <Crown size={15} color="#facc15" />;
+    case 'daily_quest':
+    case 'daily-quest':
+    case 'weekly_quest':
+    case 'weekly-quest':
+    case 'weekly-progress':
+      return <Target size={15} color="#4ade80" />;
+    default:
+      return <BellRing size={15} color="#60a5fa" />;
+  }
+}
+
+export function SmartReminderBanner({
+  username,
+  serverUrl,
+  socket,
+  activeTab,
+  onNavigateTab,
+}: SmartReminderBannerProps) {
+  const [reminders, setReminders] = useState<SmartReminder[]>([]);
+  const [dismissedLocal, setDismissedLocal] = useState<Record<string, boolean>>({});
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
+
+  const base = (serverUrl || '').replace(/\/$/, '');
+
+  const loadReminders = useCallback(async () => {
+    if (!username || !base) return;
+    try {
+      const res = await fetch(
+        `${base}/api/battlepass/reminders?username=${encodeURIComponent(username)}`,
+        { headers: getAuthHeaders(false) }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawList = Array.isArray(data?.reminders) ? data.reminders : Array.isArray(data) ? data : [];
+      const normalized: SmartReminder[] = rawList.map((r: any) => ({
+        ...r,
+        actionTab: (r.actionTab || r.tab || 'shop') as TabId,
+      }));
+      setReminders(normalized);
+    } catch {
+      // ignore transient errors
+    }
+  }, [base, username]);
+
+  useEffect(() => {
+    setDismissedLocal({});
+    void loadReminders();
+  }, [loadReminders]);
+
+  useEffect(() => {
+    if (!socket?.on || !socket?.off) return;
+    const handleRefresh = (payload: any) => {
+      const targetUser = payload?.username;
+      if (targetUser && username && targetUser.toLowerCase() !== username.toLowerCase()) {
+        return;
+      }
+      const list = Array.isArray(payload?.reminders)
+        ? payload.reminders
+        : Array.isArray(payload?.state?.reminders)
+          ? payload.state.reminders
+          : null;
+      if (list) {
+        setReminders(
+          list.map((r: any) => ({
+            ...r,
+            actionTab: (r.actionTab || r.tab || 'shop') as TabId,
+          }))
+        );
+      } else {
+        void loadReminders();
+      }
+    };
+    socket.on('battlepass-updated', handleRefresh);
+    socket.on('points-updated', handleRefresh);
+    return () => {
+      socket.off('battlepass-updated', handleRefresh);
+      socket.off('points-updated', handleRefresh);
+    };
+  }, [socket, username, loadReminders]);
+
+  const visibleReminders = useMemo(
+    () => reminders.filter((r) => r && r.id && !dismissedLocal[r.id]),
+    [reminders, dismissedLocal]
+  );
+
+  const activeReminder = useMemo(() => {
+    if (visibleReminders.length === 0) return null;
+    const sorted = [...visibleReminders].sort((a, b) => {
+      const aOffTab = getReminderTab(a) !== activeTab ? 1 : 0;
+      const bOffTab = getReminderTab(b) !== activeTab ? 1 : 0;
+      if (aOffTab !== bOffTab) return bOffTab - aOffTab;
+      return (PRIORITY_RANK[b.priority] || 0) - (PRIORITY_RANK[a.priority] || 0);
+    });
+    return sorted[0];
+  }, [visibleReminders, activeTab]);
+
+  if (!activeReminder) return null;
+
+  const targetTab = getReminderTab(activeReminder);
+
+  const handleDismiss = async () => {
+    const id = activeReminder.id;
+    setDismissedLocal((prev) => ({ ...prev, [id]: true }));
+    setReminders((prev) => prev.filter((r) => r.id !== id));
+    setDismissingId(id);
+    try {
+      await fetch(`${base}/api/battlepass/reminders/dismiss`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ username, reminderId: id }),
+      });
+    } catch {
+      // keep locally dismissed
+    } finally {
+      setDismissingId(null);
+    }
+  };
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        width: '100%',
+        maxWidth: '100%',
+        boxSizing: 'border-box',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: 8,
+        padding: '8px 12px',
+        marginBottom: 12,
+        borderRadius: 10,
+        background: 'linear-gradient(90deg, rgba(45, 136, 255, 0.14), rgba(168, 85, 247, 0.14))',
+        border: '1px solid rgba(96, 165, 250, 0.35)',
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          minWidth: 0,
+          flex: '1 1 200px',
+        }}
+      >
+        <span style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center' }}>
+          {renderReminderIcon(activeReminder.type)}
+        </span>
+        <div
+          style={{
+            minWidth: 0,
+            flex: 1,
+            fontSize: 12.5,
+            lineHeight: 1.35,
+            color: 'var(--text-primary)',
+            wordBreak: 'break-word',
+          }}
+        >
+          <strong style={{ marginRight: 6 }}>{activeReminder.title}:</strong>
+          <span style={{ color: 'var(--text-secondary)' }}>{activeReminder.message}</span>
+          {visibleReminders.length > 1 && (
+            <span
+              className="badge"
+              style={{ marginLeft: 6, fontSize: 10, padding: '1px 5px', verticalAlign: 'middle' }}
+            >
+              <Sparkles size={10} /> +{visibleReminders.length - 1}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, maxWidth: '100%' }}>
+        <button
+          type="button"
+          className="btn"
+          style={{ padding: '5px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+          onClick={() => onNavigateTab(targetTab)}
+        >
+          <span>{getActionLabel(targetTab)}</span>
+          <ArrowRight size={13} />
+        </button>
+        <button
+          type="button"
+          className="ghost-btn"
+          style={{ padding: '5px 6px', color: 'var(--text-secondary)' }}
+          aria-label="Ẩn nhắc nhở"
+          title="Ẩn nhắc nhở"
+          disabled={dismissingId === activeReminder.id}
+          onClick={() => void handleDismiss()}
+        >
+          <X size={15} />
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
   Bell,
@@ -58,6 +58,7 @@ const LiveTab = lazyWithRetry(() => import('./components/LiveTab').then((m) => (
 const ShopLeaderboardTab = lazyWithRetry(() => import('./components/ShopLeaderboardTab').then((m) => ({ default: m.ShopLeaderboardTab })));
 import { AnimatedBg } from './components/AnimatedBg';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { SmartReminderBanner } from './components/SmartReminderBanner';
 import { UserProfileModal } from './components/UserProfileModal';
 import { AuthGate } from './components/AuthGate';
 import { TRANSLATIONS, type Lang } from './i18n';
@@ -69,6 +70,7 @@ import {
   isWebPushSupported,
   registerServiceWorker,
   subscribeWebPush,
+  unsubscribeWebPush,
 } from './utils/notifications';
 
 const VALID_TABS: TabId[] = [
@@ -147,10 +149,10 @@ export default function App() {
   const [userStatus, setUserStatus] = useState(() => localStorage.getItem('omni_status') || 'Đang rảnh');
   const [apiSettings, setApiSettings] = useState<ApiSettings>(loadApiSettings);
 
-  const [token, setToken] = useState(() => localStorage.getItem('omni_token') || '');
+  const [token, setToken] = useState(() => localStorage.getItem('omni_token') || localStorage.getItem('omni_auth_token') || '');
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isGuest, setIsGuest] = useState(() => localStorage.getItem('omni_guest_active') === '1');
-  const [authChecking, setAuthChecking] = useState(() => !!localStorage.getItem('omni_token'));
+  const [authChecking, setAuthChecking] = useState(() => !!(localStorage.getItem('omni_token') || localStorage.getItem('omni_auth_token')));
 
   const [youtubeId, setYoutubeId] = useState('jfKfPfyJRdk');
   const [miniPlayer, setMiniPlayer] = useState(false);
@@ -165,6 +167,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [pushStatusMsg, setPushStatusMsg] = useState('');
   const [myCosmetics, setMyCosmetics] = useState<UserCosmetics>({ owned: [], activeFrame: '', activeBadge: '' });
   const [globalQuery, setGlobalQuery] = useState('');
@@ -324,6 +327,22 @@ export default function App() {
 
   const username = userProfile?.username || apiSettings.guestName;
   const avatar = userProfile?.avatar || apiSettings.guestAvatar;
+  const guestCollisionHandledRef = useRef(false);
+
+  const rotateCollidingGuestName = useCallback(() => {
+    if (token || userProfile || guestCollisionHandledRef.current) return;
+    if (apiSettings.guestName !== 'Player1') return;
+    guestCollisionHandledRef.current = true;
+    const nextGuest = `Guest_${Math.floor(1000 + Math.random() * 9000)}`;
+    try {
+      localStorage.setItem('omni_user', nextGuest);
+    } catch {
+      // ignore storage errors
+    }
+    setApiSettings((prev) =>
+      prev.guestName === 'Player1' ? { ...prev, guestName: nextGuest } : prev
+    );
+  }, [token, userProfile, apiSettings.guestName]);
 
   useEffect(() => {
     if (!isSessionReady || !username) return;
@@ -333,14 +352,27 @@ export default function App() {
         if (d && typeof d.points === 'number') setUserCoins(d.points);
       })
       .catch(() => {});
-    fetch(`${apiSettings.serverUrl}/api/quests?username=${encodeURIComponent(username)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        const list = d && Array.isArray(d.quests) ? d.quests : [];
-        const readyCount = list.filter((q: any) => (q.progress || 0) >= (q.target || 1) && !q.claimed).length;
-        setUnclaimedQuests(readyCount);
-      })
-      .catch(() => {});
+    Promise.all([
+      fetch(`${apiSettings.serverUrl}/api/quests?username=${encodeURIComponent(username)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`${apiSettings.serverUrl}/api/battlepass/state?username=${encodeURIComponent(username)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([qData, bpData]) => {
+      const qList = qData && Array.isArray(qData.quests) ? qData.quests : [];
+      const readyDaily = qList.filter((q: any) => (q.progress || 0) >= (q.target || 1) && !q.claimed).length;
+      const bpTiers = Array.isArray(bpData?.tiers) ? bpData.tiers : [];
+      const readyTiers = bpTiers.filter(
+        (t: any) => t.unlocked && (!t.freeClaimed || (bpData?.premiumUnlocked && !t.premiumClaimed))
+      ).length;
+      const wkQuests = Array.isArray(bpData?.weekly?.quests) ? bpData.weekly.quests : [];
+      const readyWeekly = wkQuests.filter((q: any) => (q.progress || 0) >= (q.target || 1) && !q.claimed).length;
+      const readyAch = (Array.isArray(bpData?.achievements) ? bpData.achievements : []).filter(
+        (a: any) => a.unlocked && !a.claimed
+      ).length;
+      setUnclaimedQuests(readyDaily + readyTiers + readyWeekly + readyAch);
+    });
   }, [apiSettings.serverUrl, username, activeTab, isSessionReady]);
 
   useEffect(() => {
@@ -348,14 +380,20 @@ export default function App() {
     fetch(`${apiSettings.serverUrl}/api/notifications?username=${encodeURIComponent(username)}`, {
       headers: getAuthHeaders(false),
     })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (r.status === 401 && !token && !userProfile && username === 'Player1') {
+          rotateCollidingGuestName();
+          return null;
+        }
+        return r.ok ? r.json() : null;
+      })
       .then((data) => {
         if (data && Array.isArray(data.notifications)) {
           setNotifications(data.notifications.slice(0, 50));
         }
       })
       .catch(() => {});
-  }, [apiSettings.serverUrl, username, isSessionReady, token]);
+  }, [apiSettings.serverUrl, username, isSessionReady, token, userProfile, rotateCollidingGuestName]);
 
   useEffect(() => {
     const onEconomyUpdated = (e: Event) => {
@@ -389,7 +427,19 @@ export default function App() {
       .finally(() => setAuthChecking(false));
   }, [token, apiSettings.serverUrl]);
 
-  const socket = useMemo(() => io(apiSettings.serverUrl, { autoConnect: false }), [apiSettings.serverUrl]);
+  const socket = useMemo(
+    () =>
+      io(apiSettings.serverUrl, {
+        autoConnect: false,
+        auth: {
+          token: localStorage.getItem('omni_token') || localStorage.getItem('omni_auth_token') || undefined,
+        },
+      }),
+    [apiSettings.serverUrl]
+  );
+  const socketTokenRef = useRef<string>(
+    localStorage.getItem('omni_token') || localStorage.getItem('omni_auth_token') || ''
+  );
   const activeTabRef = useRef<TabId>(activeTab);
   activeTabRef.current = activeTab;
   const incomingCallRef = useRef<IncomingCallPayload | null>(null);
@@ -398,12 +448,24 @@ export default function App() {
   pendingAcceptedCallRef.current = pendingAcceptedCall;
 
   useEffect(() => {
-    if (isSessionReady) {
-      if (!socket.connected) socket.connect();
-    } else {
-      if (socket.connected) socket.disconnect();
+    const currentToken = token || '';
+    socket.auth = { token: currentToken || undefined };
+    if (!isSessionReady) {
+      socketTokenRef.current = currentToken;
+      if (socket.connected || socket.active) socket.disconnect();
+      return;
     }
-  }, [isSessionReady, socket]);
+    if ((socket.connected || socket.active) && socketTokenRef.current !== currentToken) {
+      socketTokenRef.current = currentToken;
+      socket.disconnect();
+      socket.connect();
+    } else {
+      socketTokenRef.current = currentToken;
+      if (!socket.connected) {
+        socket.connect();
+      }
+    }
+  }, [isSessionReady, socket, token]);
 
   useEffect(() => {
     return () => {
@@ -545,6 +607,11 @@ export default function App() {
       stopRingtone();
       setIncomingCall(null);
     };
+    const onAuthError = () => {
+      if (!token && !userProfile && username === 'Player1') {
+        rotateCollidingGuestName();
+      }
+    };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
@@ -558,6 +625,7 @@ export default function App() {
     socket.on('points-updated', onPointsUpdated);
     socket.on('incoming-call', onIncomingCall);
     socket.on('call-ended', onCallEnded);
+    socket.on('auth-error', onAuthError);
     window.addEventListener('omni-call-handled', onCallHandled);
 
     if (socket.connected) onConnect();
@@ -575,9 +643,10 @@ export default function App() {
       socket.off('points-updated', onPointsUpdated);
       socket.off('incoming-call', onIncomingCall);
       socket.off('call-ended', onCallEnded);
+      socket.off('auth-error', onAuthError);
       window.removeEventListener('omni-call-handled', onCallHandled);
     };
-  }, [socket, username, avatar, userStatus, userProfile, token, isSessionReady]);
+  }, [socket, username, avatar, userStatus, userProfile, token, isSessionReady, rotateCollidingGuestName]);
 
   useEffect(() => {
     if (activeTab === 'chat') setUnreadChat(0);
@@ -625,13 +694,17 @@ export default function App() {
       return;
     }
     const timer = window.setTimeout(() => {
-      fetch(`${apiSettings.serverUrl}/api/search?q=${encodeURIComponent(q)}`)
-        .then((r) => r.json())
-        .then((data) => setGlobalResults(data))
+      fetch(`${apiSettings.serverUrl}/api/search?q=${encodeURIComponent(q)}`, {
+        headers: getAuthHeaders(false),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data) setGlobalResults(data);
+        })
         .catch(() => {});
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [globalQuery, apiSettings.serverUrl]);
+  }, [globalQuery, apiSettings.serverUrl, token]);
 
   const markNotificationsRead = async (id?: string) => {
     setNotifications((prev) => prev.map((n) => (!id || n.id === id ? { ...n, read: true } : n)));
@@ -652,18 +725,32 @@ export default function App() {
     }).catch(() => {});
   };
 
-  const handleEnableWebPush = async () => {
+  const handleToggleWebPush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
     setPushStatusMsg('');
-    const res = await subscribeWebPush(apiSettings.serverUrl, username, token);
-    if (res.ok) {
-      setPushSubscribed(true);
-      setPushStatusMsg('Đã bật thông báo đẩy!');
-    } else {
-      setPushStatusMsg(res.error || 'Không thể bật Web Push.');
+    try {
+      if (pushSubscribed) {
+        await unsubscribeWebPush(apiSettings.serverUrl, username, token);
+        setPushSubscribed(false);
+        setPushStatusMsg('Đã tắt Web Push trên thiết bị này.');
+      } else {
+        const res = await subscribeWebPush(apiSettings.serverUrl, username, token);
+        if (res.ok) {
+          setPushSubscribed(true);
+          setPushStatusMsg('Đã bật thông báo đẩy!');
+        } else {
+          setPushStatusMsg(res.error || 'Không thể bật Web Push.');
+        }
+      }
+    } finally {
+      setPushBusy(false);
     }
   };
 
   const handleSendTestPush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
     setPushStatusMsg('');
     try {
       const res = await fetch(`${apiSettings.serverUrl}/api/push/test`, {
@@ -671,10 +758,12 @@ export default function App() {
         headers: getAuthHeaders(true),
         body: JSON.stringify({ username }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       setPushStatusMsg(res.ok ? 'Đã gửi thông báo thử nghiệm!' : data.error || 'Không gửi được.');
     } catch {
       setPushStatusMsg('Lỗi kết nối.');
+    } finally {
+      setPushBusy(false);
     }
   };
 
@@ -980,17 +1069,24 @@ export default function App() {
                     <button
                       className={`btn ${pushSubscribed ? 'btn-success' : 'btn-secondary'}`}
                       style={{ fontSize: 11, padding: '4px 8px', flex: 1 }}
-                      onClick={() => void handleEnableWebPush()}
+                      disabled={pushBusy}
+                      onClick={() => void handleToggleWebPush()}
                     >
-                      <BellRing size={12} /> {pushSubscribed ? notifCopy.pushEnabled : notifCopy.enablePush}
+                      <BellRing size={12} />{' '}
+                      {pushBusy
+                        ? notifCopy.pushPending
+                        : pushSubscribed
+                          ? notifCopy.pushEnabled
+                          : notifCopy.enablePush}
                     </button>
                   )}
                   <button
                     className="btn btn-secondary"
                     style={{ fontSize: 11, padding: '4px 8px' }}
+                    disabled={pushBusy}
                     onClick={() => void handleSendTestPush()}
                   >
-                    {notifCopy.testPush}
+                    {pushBusy ? notifCopy.pushPending : notifCopy.testPush}
                   </button>
                 </div>
                 {pushStatusMsg && (
@@ -1119,6 +1215,13 @@ export default function App() {
               Đang kết nối máy chủ... (Nếu server vừa ngủ đông có thể mất 15–40 giây để thức dậy)
             </div>
           )}
+          <SmartReminderBanner
+            username={username}
+            serverUrl={apiSettings.serverUrl}
+            socket={socket}
+            activeTab={activeTab}
+            onNavigateTab={setActiveTab}
+          />
           <ErrorBoundary resetKey={activeTab}>
           <Suspense fallback={<div className="card" style={{ textAlign: 'center', padding: 24, color: 'var(--text-secondary)' }}>Đang tải...</div>}>
           {activeTab === 'chat' && (
@@ -1172,6 +1275,7 @@ export default function App() {
             <AiChatTab
               apiSettings={apiSettings}
               serverAiReady={serverAiReady}
+              username={username}
               onOpenApiHub={() => setShowApiHub(true)}
               onShareToChat={async (text) => {
                 socket.emit('send-message', { room: 'chung', sender: username, text });
@@ -1194,7 +1298,13 @@ export default function App() {
               username={username}
               avatar={avatar}
               socket={socket}
+              lang={lang}
+              isRegistered={Boolean(token && userProfile)}
               onCosmeticsChanged={setMyCosmetics}
+              onCosmeticsUpdated={setMyCosmetics}
+              onPointsUpdated={setUserCoins}
+              onNavigateTab={setActiveTab}
+              onRequireLogin={() => setActiveTab('account')}
             />
           )}
           {activeTab === 'account' && (
@@ -1213,6 +1323,11 @@ export default function App() {
               token={token}
               user={userProfile}
               serverAiReady={serverAiReady}
+              pushBusy={pushBusy}
+              pushSubscribed={pushSubscribed}
+              pushStatusMsg={pushStatusMsg}
+              onToggleWebPush={handleToggleWebPush}
+              onSendTestPush={handleSendTestPush}
               onAuthSuccess={(newToken, newUser) => {
                 setToken(newToken);
                 setUserProfile(newUser);
@@ -1231,6 +1346,7 @@ export default function App() {
                 setUserProfile(null);
                 setIsGuest(false);
                 localStorage.removeItem('omni_token');
+                localStorage.removeItem('omni_auth_token');
                 localStorage.removeItem('omni_guest_active');
               }}
               onSaveSettings={saveApiSettings}

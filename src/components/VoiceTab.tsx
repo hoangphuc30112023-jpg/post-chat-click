@@ -7,6 +7,7 @@ import {
   Mic,
   MicOff,
   MonitorUp,
+  Music,
   Phone,
   PhoneCall,
   PhoneOff,
@@ -18,14 +19,17 @@ import {
   Wifi,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import type { OnlineUser, VoicePeer } from '../types';
+import type { OnlineUser, RemoteScreenState, VoicePeer } from '../types';
 import { AvatarView } from './AvatarView';
+import { KaraokePanel } from './KaraokePanel';
 import { startRingtone, stopRingtone } from '../utils/sound';
 import {
+  applyAudioSinkId,
   createPeerManager,
   fetchIceServers,
   isPolitePeer,
   supportsDisplayMedia,
+  supportsSetSinkId,
   type PeerConnectionStatus,
 } from '../utils/webrtc';
 
@@ -113,27 +117,35 @@ export function VoiceTab({
   const [micLevel, setMicLevel] = useState(0);
   const [sharingScreen, setSharingScreen] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState('');
+  const [selectedOutputId, setSelectedOutputId] = useState('');
   const [incomingCall, setIncomingCall] = useState<IncomingCallPayload | null>(propIncomingCall ?? null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [localScreenStream, setLocalScreenStream] = useState<MediaStream | null>(null);
   const [remotePeers, setRemotePeers] = useState<Record<string, { stream: MediaStream; version: number }>>({});
+  const [remoteScreenStates, setRemoteScreenStates] = useState<Record<string, RemoteScreenState>>({});
   const [peerStatuses, setPeerStatuses] = useState<Record<string, PeerConnectionStatus>>({});
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Upgraded Call features: reactions + collapsible chat
+  // Upgraded Call features: reactions + collapsible chat + karaoke drawer
   const [floatingReacts, setFloatingReacts] = useState<VoiceFloatingReact[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
+  const [karaokeOpen, setKaraokeOpen] = useState(false);
   const [voiceChats, setVoiceChats] = useState<VoiceChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [unreadVoiceChat, setUnreadVoiceChat] = useState(0);
 
   const canShareScreen = supportsDisplayMedia();
+  const sinkIdSupported = supportsSetSinkId();
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localScreenVideoRef = useRef<HTMLVideoElement | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const peerManagerRef = useRef(createPeerManager());
   const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
+  const remoteTrackStreamIdsRef = useRef<Record<string, string>>({});
   const activeRoomRef = useRef<string | null>(null);
   const activeCallPeerRef = useRef<string | null>(null);
   const joiningRoomRef = useRef<string | null>(null);
@@ -158,11 +170,24 @@ export function VoiceTab({
     }
   }, []);
 
+  const setLocalScreenVideoEl = useCallback((el: HTMLVideoElement | null) => {
+    localScreenVideoRef.current = el;
+    if (el && screenStreamRef.current && el.srcObject !== screenStreamRef.current) {
+      el.srcObject = screenStreamRef.current;
+    }
+  }, []);
+
   useEffect(() => {
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = localStream;
     }
   }, [localStream, callMode, activeRoom]);
+
+  useEffect(() => {
+    if (localScreenVideoRef.current) {
+      localScreenVideoRef.current.srcObject = localScreenStream;
+    }
+  }, [localScreenStream, callMode, activeRoom]);
 
   useEffect(() => {
     let active = true;
@@ -177,10 +202,23 @@ export function VoiceTab({
   }, [resolvedServerUrl]);
 
   useEffect(() => {
-    navigator.mediaDevices
-      ?.enumerateDevices()
-      .then((list) => setDevices(list.filter((d) => d.kind === 'audioinput')))
-      .catch(() => {});
+    const refreshDevices = () => {
+      navigator.mediaDevices
+        ?.enumerateDevices()
+        .then((list) => {
+          setDevices(list.filter((d) => d.kind === 'audioinput'));
+          setOutputDevices(list.filter((d) => d.kind === 'audiooutput'));
+        })
+        .catch(() => {});
+    };
+    refreshDevices();
+    const md = navigator.mediaDevices;
+    if (md && typeof md.addEventListener === 'function') {
+      md.addEventListener('devicechange', refreshDevices);
+      return () => {
+        md.removeEventListener('devicechange', refreshDevices);
+      };
+    }
   }, []);
 
   const startMicMeter = (stream: MediaStream) => {
@@ -228,24 +266,30 @@ export function VoiceTab({
             targetStream = new MediaStream();
             remoteStreamsRef.current[peerId] = targetStream;
           }
-          const incomingTracks =
-            event.streams && event.streams[0]
-              ? [...event.streams[0].getTracks(), event.track]
-              : [event.track];
+          const incomingStream = event.streams && event.streams[0] ? event.streams[0] : null;
+          const incomingStreamId = incomingStream?.id || '';
+          const incomingTracks = incomingStream
+            ? [...incomingStream.getTracks(), event.track]
+            : [event.track];
           const existingIds = new Set(targetStream.getTracks().map((t) => t.id));
           for (const tr of incomingTracks) {
+            if (tr && incomingStreamId) {
+              remoteTrackStreamIdsRef.current[tr.id] = incomingStreamId;
+            }
             if (tr && !existingIds.has(tr.id)) {
               targetStream.addTrack(tr);
               existingIds.add(tr.id);
               tr.onended = () => {
+                delete remoteTrackStreamIdsRef.current[tr.id];
                 targetStream.removeTrack(tr);
                 syncRemoteStream(peerId, targetStream);
               };
             }
           }
-          if (event.streams && event.streams[0]) {
-            event.streams[0].onremovetrack = (ev) => {
+          if (incomingStream) {
+            incomingStream.onremovetrack = (ev) => {
               if (ev.track) {
+                delete remoteTrackStreamIdsRef.current[ev.track.id];
                 targetStream.removeTrack(ev.track);
                 syncRemoteStream(peerId, targetStream);
               }
@@ -266,10 +310,10 @@ export function VoiceTab({
       });
 
       if (localStreamRef.current) {
-        session.addTracks(localStreamRef.current);
+        session.addStreamTracks(localStreamRef.current);
       }
       if (screenStreamRef.current) {
-        session.addTracks(screenStreamRef.current);
+        session.addStreamTracks(screenStreamRef.current);
       }
 
       if (created && initiator) {
@@ -293,6 +337,13 @@ export function VoiceTab({
       const prevRoom = activeRoomRef.current;
       const prevPeer = activeCallPeerRef.current;
       if (prevRoom) {
+        if (screenStreamRef.current) {
+          socket.emit('voice-screen-state', {
+            roomId: prevRoom,
+            sharing: false,
+            streamId: '',
+          });
+        }
         if (notifyCallEnd && prevRoom.startsWith('call-')) {
           socket.emit('call-ended', {
             toSocketId: prevPeer || undefined,
@@ -305,6 +356,7 @@ export function VoiceTab({
 
       peerManagerRef.current.closeAll();
       remoteStreamsRef.current = {};
+      remoteTrackStreamIdsRef.current = {};
 
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -315,12 +367,15 @@ export function VoiceTab({
       joiningRoomRef.current = null;
 
       setLocalStream(null);
+      setLocalScreenStream(null);
       setActiveRoom(null);
       setSharingScreen(false);
       setRemotePeers({});
+      setRemoteScreenStates({});
       setPeerStatuses({});
       setMuted(false);
       setCamOff(false);
+      setKaraokeOpen(false);
       setVoiceChats([]);
       setUnreadVoiceChat(0);
       setFloatingReacts([]);
@@ -435,7 +490,16 @@ export function VoiceTab({
 
   const stopScreenShare = useCallback(() => {
     const screenStream = screenStreamRef.current;
+    const prevRoom = activeRoomRef.current;
+    if (prevRoom) {
+      socket.emit('voice-screen-state', {
+        roomId: prevRoom,
+        sharing: false,
+        streamId: '',
+      });
+    }
     if (!screenStream) {
+      setLocalScreenStream(null);
       setSharingScreen(false);
       return;
     }
@@ -451,8 +515,9 @@ export function VoiceTab({
       void peerManagerRef.current.renegotiateAll();
     }
     screenStreamRef.current = null;
+    setLocalScreenStream(null);
     setSharingScreen(false);
-  }, []);
+  }, [socket]);
 
   const toggleScreenShare = async () => {
     if (sharingScreen) {
@@ -464,17 +529,32 @@ export function VoiceTab({
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      } catch {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      }
+      if (!activeRoomRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       screenStreamRef.current = stream;
+      setLocalScreenStream(stream);
       setSharingScreen(true);
       const vTrack = stream.getVideoTracks()[0];
       if (vTrack) {
         vTrack.onended = () => stopScreenShare();
       }
       for (const session of peerManagerRef.current.values()) {
-        session.addTracks(stream);
+        session.addStreamTracks(stream);
         void session.sendOffer();
       }
+      socket.emit('voice-screen-state', {
+        roomId: activeRoomRef.current,
+        sharing: true,
+        streamId: stream.id,
+      });
     } catch {
       setErrorMsg('Đã hủy chia sẻ màn hình.');
     }
@@ -493,7 +573,19 @@ export function VoiceTab({
   useEffect(() => {
     const onRoomsState = (state: Record<string, VoicePeer[]>) => setRoomsState(state);
 
-    const onExistingPeers = ({ peers }: { roomId: string; peers: VoicePeer[] }) => {
+    const onExistingPeers = ({ roomId, peers }: { roomId: string; peers: VoicePeer[] }) => {
+      if (roomId && activeRoomRef.current && roomId !== activeRoomRef.current) return;
+      setRemoteScreenStates((prev) => {
+        const next = { ...prev };
+        for (const p of peers) {
+          if (p.screenSharing) {
+            next[p.socketId] = { sharing: true, streamId: p.screenStreamId || '' };
+          } else {
+            delete next[p.socketId];
+          }
+        }
+        return next;
+      });
       peers.forEach((p) => {
         if (!peerManagerRef.current.has(p.socketId)) {
           createPeerConnection(p.socketId, true);
@@ -515,9 +607,39 @@ export function VoiceTab({
         delete next[socketId];
         return next;
       });
+      setRemoteScreenStates((prev) => {
+        if (!prev[socketId]) return prev;
+        const next = { ...prev };
+        delete next[socketId];
+        return next;
+      });
       setPeerStatuses((prev) => {
         const next = { ...prev };
         delete next[socketId];
+        return next;
+      });
+    };
+
+    const onVoiceScreenState = ({
+      roomId,
+      socketId,
+      sharing,
+      streamId,
+    }: {
+      roomId?: string;
+      socketId: string;
+      sharing: boolean;
+      streamId?: string;
+    }) => {
+      if (roomId && activeRoomRef.current && roomId !== activeRoomRef.current) return;
+      if (!socketId || socketId === socket.id) return;
+      setRemoteScreenStates((prev) => {
+        const next = { ...prev };
+        if (sharing) {
+          next[socketId] = { sharing: true, streamId: String(streamId || '') };
+        } else {
+          delete next[socketId];
+        }
         return next;
       });
     };
@@ -604,6 +726,7 @@ export function VoiceTab({
     socket.on('voice-existing-peers', onExistingPeers);
     socket.on('voice-peer-joined', onPeerJoined);
     socket.on('voice-peer-left', onPeerLeft);
+    socket.on('voice-screen-state', onVoiceScreenState);
     socket.on('voice-signal', onSignal);
     socket.on('incoming-call', onIncomingCall);
     socket.on('call-answered', onCallAnswered);
@@ -619,6 +742,7 @@ export function VoiceTab({
       socket.off('voice-existing-peers', onExistingPeers);
       socket.off('voice-peer-joined', onPeerJoined);
       socket.off('voice-peer-left', onPeerLeft);
+      socket.off('voice-screen-state', onVoiceScreenState);
       socket.off('voice-signal', onSignal);
       socket.off('incoming-call', onIncomingCall);
       socket.off('call-answered', onCallAnswered);
@@ -674,26 +798,72 @@ export function VoiceTab({
     return `Người dùng ${socketId.slice(0, 4)}`;
   };
 
+  const hasAnyRemoteVideo = Object.values(remotePeers).some((entry) =>
+    entry.stream.getVideoTracks().some((t) => t.readyState !== 'ended')
+  );
+  const showVisualStage = callMode === 'video' || Boolean(localScreenStream) || hasAnyRemoteVideo;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 980, margin: '0 auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 980, width: '100%', minWidth: 0, margin: '0 auto', overflowX: 'hidden' }}>
       {errorMsg && (
         <div className="card" style={{ borderColor: 'var(--danger)', color: '#fca5a5' }}>
           ⚠️ {errorMsg}
         </div>
       )}
 
-      {devices.length > 0 && (
-        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <Headphones size={16} color="var(--text-secondary)" />
-          <span style={{ fontSize: 13 }}>Thiết bị Micro / Tai nghe:</span>
-          <select className="select" style={{ maxWidth: 320 }} value={selectedMicId} onChange={(e) => setSelectedMicId(e.target.value)}>
-            <option value="">Mặc định hệ thống</option>
-            {devices.map((d) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || `Micro ${d.deviceId.slice(0, 6)}`}
-              </option>
-            ))}
-          </select>
+      {(devices.length > 0 || outputDevices.length > 0 || !sinkIdSupported) && (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+          {devices.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+              <Headphones size={16} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
+              <span style={{ fontSize: 13 }}>Thiết bị Micro / Tai nghe:</span>
+              <select
+                className="select"
+                style={{ flex: '1 1 200px', maxWidth: 320, minWidth: 0 }}
+                value={selectedMicId}
+                onChange={(e) => setSelectedMicId(e.target.value)}
+              >
+                <option value="">Mặc định hệ thống</option>
+                {devices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || `Micro ${d.deviceId.slice(0, 6)}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {outputDevices.length > 0 ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+              <Volume2 size={16} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
+              <span style={{ fontSize: 13 }}>Loa / Tai nghe:</span>
+              <select
+                aria-label="Chọn loa / tai nghe đầu ra"
+                className="select"
+                style={{ flex: '1 1 200px', maxWidth: 320, minWidth: 0 }}
+                value={selectedOutputId}
+                disabled={!sinkIdSupported}
+                onChange={(e) => setSelectedOutputId(e.target.value)}
+              >
+                <option value="">Mặc định hệ thống</option>
+                {outputDevices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || `Loa ${d.deviceId.slice(0, 6)}`}
+                  </option>
+                ))}
+              </select>
+              {!sinkIdSupported && (
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Trình duyệt không hỗ trợ đổi loa đầu ra
+                </span>
+              )}
+            </div>
+          ) : !sinkIdSupported ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
+              <Volume2 size={15} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
+              <span>Trình duyệt không hỗ trợ đổi loa đầu ra (dùng loa mặc định hệ thống).</span>
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -768,6 +938,13 @@ export function VoiceTab({
                 <MonitorUp size={15} /> {sharingScreen ? 'Dừng share' : canShareScreen ? 'Share màn hình' : 'Không hỗ trợ share'}
               </button>
               <button
+                className={`btn ${karaokeOpen ? 'btn-success' : 'btn-secondary'}`}
+                onClick={() => setKaraokeOpen((v) => !v)}
+              >
+                <Music size={15} /> 🎤 Karaoke Phòng
+                {karaokeOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+              <button
                 className="btn btn-secondary"
                 onClick={() => {
                   setChatOpen((v) => !v);
@@ -804,12 +981,22 @@ export function VoiceTab({
             ))}
           </div>
 
-          {callMode === 'video' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-              <div style={{ position: 'relative', background: '#020617', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
-                <video ref={setLocalVideoEl} autoPlay muted playsInline style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }} />
-                <span className="badge" style={{ position: 'absolute', bottom: 8, left: 8 }}>Bạn ({username})</span>
-              </div>
+          {showVisualStage && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 10 }}>
+              {callMode === 'video' && (
+                <div style={{ position: 'relative', background: '#020617', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
+                  <video ref={setLocalVideoEl} autoPlay muted playsInline style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }} />
+                  <span className="badge" style={{ position: 'absolute', bottom: 8, left: 8 }}>Bạn ({username})</span>
+                </div>
+              )}
+              {localScreenStream && (
+                <div style={{ position: 'relative', background: '#020617', borderRadius: 10, overflow: 'hidden', border: '1px solid rgba(56,189,248,0.45)' }}>
+                  <video ref={setLocalScreenVideoEl} autoPlay muted playsInline style={{ width: '100%', maxHeight: 240, objectFit: 'contain', display: 'block' }} />
+                  <span className="badge" style={{ position: 'absolute', bottom: 8, left: 8, background: 'rgba(0,0,0,0.75)', color: '#38bdf8' }}>
+                    Bạn ({username}) (Màn hình)
+                  </span>
+                </div>
+              )}
               {Object.entries(remotePeers).map(([peerId, entry]) => (
                 <RemoteMedia
                   key={peerId}
@@ -817,9 +1004,25 @@ export function VoiceTab({
                   version={entry.version}
                   peerLabel={getPeerLabel(peerId)}
                   status={peerStatuses[peerId] || 'connecting'}
-                  isGrid
+                  isGrid={callMode === 'video'}
+                  screenState={remoteScreenStates[peerId]}
+                  trackStreamIds={remoteTrackStreamIdsRef.current}
+                  selectedOutputId={selectedOutputId}
                 />
               ))}
+            </div>
+          )}
+
+          {/* Collapsible Room Karaoke Drawer */}
+          {karaokeOpen && (
+            <div style={{ minWidth: 0, maxWidth: '100%' }}>
+              <KaraokePanel
+                roomId={activeRoom}
+                username={username}
+                serverUrl={resolvedServerUrl}
+                socket={socket}
+                compact
+              />
             </div>
           )}
 
@@ -948,7 +1151,7 @@ export function VoiceTab({
         </div>
       </div>
 
-      {callMode === 'audio' &&
+      {!showVisualStage &&
         Object.entries(remotePeers).map(([peerId, entry]) => (
           <RemoteMedia
             key={peerId}
@@ -956,6 +1159,9 @@ export function VoiceTab({
             version={entry.version}
             peerLabel={getPeerLabel(peerId)}
             status={peerStatuses[peerId] || 'connecting'}
+            screenState={remoteScreenStates[peerId]}
+            trackStreamIds={remoteTrackStreamIdsRef.current}
+            selectedOutputId={selectedOutputId}
           />
         ))}
     </div>
@@ -968,12 +1174,18 @@ function RemoteMedia({
   peerLabel,
   status,
   isGrid,
+  screenState,
+  trackStreamIds,
+  selectedOutputId,
 }: {
   stream: MediaStream;
   version: number;
   peerLabel: string;
   status: PeerConnectionStatus;
   isGrid?: boolean;
+  screenState?: RemoteScreenState;
+  trackStreamIds?: Record<string, string>;
+  selectedOutputId?: string;
 }) {
   const audioTracks = stream.getAudioTracks();
   const videoTracks = stream.getVideoTracks().filter((t) => t.readyState !== 'ended');
@@ -981,17 +1193,30 @@ function RemoteMedia({
 
   return (
     <>
-      {audioTracks.length > 0 && <AudioTrackPlayer tracks={audioTracks} version={version} />}
-      {videoTracks.map((track, idx) => (
-        <VideoTrackPlayer
-          key={track.id}
-          track={track}
-          version={version}
-          label={idx > 0 ? `${peerLabel} (Màn hình)` : peerLabel}
-          badge={badge}
-          isGrid={isGrid}
-        />
-      ))}
+      {audioTracks.length > 0 && (
+        <AudioTrackPlayer tracks={audioTracks} version={version} selectedOutputId={selectedOutputId} />
+      )}
+      {videoTracks.map((track, idx) => {
+        const trackStreamId = trackStreamIds?.[track.id] || '';
+        const matchesScreenStream = Boolean(
+          screenState?.sharing && screenState.streamId && trackStreamId === screenState.streamId
+        );
+        const isScreen =
+          matchesScreenStream ||
+          Boolean(screenState?.sharing && videoTracks.length === 1) ||
+          idx > 0;
+        return (
+          <VideoTrackPlayer
+            key={track.id}
+            track={track}
+            version={version}
+            label={isScreen ? `${peerLabel} (Màn hình)` : peerLabel}
+            badge={badge}
+            isGrid={isGrid}
+            selectedOutputId={selectedOutputId}
+          />
+        );
+      })}
       {isGrid && videoTracks.length === 0 && (
         <div
           style={{
@@ -1016,7 +1241,15 @@ function RemoteMedia({
   );
 }
 
-function AudioTrackPlayer({ tracks, version }: { tracks: MediaStreamTrack[]; version: number }) {
+function AudioTrackPlayer({
+  tracks,
+  version,
+  selectedOutputId,
+}: {
+  tracks: MediaStreamTrack[];
+  version: number;
+  selectedOutputId?: string;
+}) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackKey = tracks.map((t) => t.id).join(',');
 
@@ -1024,8 +1257,11 @@ function AudioTrackPlayer({ tracks, version }: { tracks: MediaStreamTrack[]; ver
     const el = audioRef.current;
     if (!el) return;
     el.srcObject = new MediaStream(tracks);
+    if (selectedOutputId) {
+      void applyAudioSinkId(el, selectedOutputId);
+    }
     el.play().catch(() => {});
-  }, [trackKey, version]);
+  }, [trackKey, version, selectedOutputId]);
 
   return <audio ref={audioRef} autoPlay playsInline />;
 }
@@ -1036,12 +1272,14 @@ function VideoTrackPlayer({
   label,
   badge,
   isGrid,
+  selectedOutputId,
 }: {
   track: MediaStreamTrack;
   version: number;
   label: string;
   badge: { text: string; color: string; bg: string };
   isGrid?: boolean;
+  selectedOutputId?: string;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -1049,8 +1287,11 @@ function VideoTrackPlayer({
     const el = videoRef.current;
     if (!el) return;
     el.srcObject = new MediaStream([track]);
+    if (selectedOutputId) {
+      void applyAudioSinkId(el, selectedOutputId);
+    }
     el.play().catch(() => {});
-  }, [track, track.id, version]);
+  }, [track, track.id, version, selectedOutputId]);
 
   return (
     <div style={{ position: 'relative', background: '#020617', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>

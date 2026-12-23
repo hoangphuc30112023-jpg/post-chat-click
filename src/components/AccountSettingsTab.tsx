@@ -9,6 +9,7 @@ import {
   ImagePlus,
   KeyRound,
   Link2,
+  Loader2,
   LogOut,
   Phone,
   QrCode,
@@ -19,7 +20,7 @@ import {
   User,
   Webhook,
 } from 'lucide-react';
-import type { Lang } from '../i18n';
+import { TRANSLATIONS, type Lang } from '../i18n';
 import type { MascotState, NotificationPrefs, UserProfile } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView, ANIMATED_AVATAR_PRESETS } from './AvatarView';
@@ -33,7 +34,7 @@ import {
   unsubscribeWebPush,
 } from '../utils/notifications';
 
-interface Props {
+export interface AccountSettingsTabProps {
   apiSettings: ApiSettings;
   lang: Lang;
   theme: 'dark' | 'light';
@@ -51,6 +52,11 @@ interface Props {
   onAuthSuccess: (token: string, user: UserProfile) => void;
   onLogout: () => void;
   onSaveSettings: (next: ApiSettings) => void;
+  pushBusy?: boolean;
+  pushSubscribed?: boolean;
+  pushStatusMsg?: string;
+  onToggleWebPush?: () => Promise<void> | void;
+  onSendTestPush?: () => Promise<void> | void;
 }
 
 function resizeImageToAvatar(file: File): Promise<string> {
@@ -101,7 +107,12 @@ export function AccountSettingsTab({
   onAuthSuccess,
   onLogout,
   onSaveSettings,
-}: Props) {
+  pushBusy,
+  pushSubscribed: pushSubscribedProp,
+  pushStatusMsg,
+  onToggleWebPush,
+  onSendTestPush,
+}: AccountSettingsTabProps) {
   const [section, setSection] = useState<'account' | 'settings' | 'admin'>('account');
   const [gamification, setGamification] = useState({ points: 0, streak: 0, checkedInToday: false, badge: 'Tân thủ' });
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem('omni_sound') !== 'off');
@@ -146,7 +157,13 @@ export function AccountSettingsTab({
     sound: true,
     desktopPush: true,
   });
-  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [localPushSubscribed, setLocalPushSubscribed] = useState(false);
+  const [localPushBusy, setLocalPushBusy] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
+  const notifCopy = TRANSLATIONS[lang].notifications;
+  const effectivePushSubscribed = typeof pushSubscribedProp === 'boolean' ? pushSubscribedProp : localPushSubscribed;
+  const isPushBusy = Boolean(pushBusy || localPushBusy);
 
   const authHeaders = (includeJson = false): Record<string, string> => {
     const headers: Record<string, string> = {};
@@ -203,7 +220,7 @@ export function AccountSettingsTab({
         if (prefs && typeof prefs === 'object') setNotifPrefs(prefs);
       })
       .catch(() => {});
-    void getWebPushSubscriptionState().then(setPushSubscribed);
+    void getWebPushSubscriptionState().then(setLocalPushSubscribed).catch(() => {});
   }, [user?.username, apiSettings.guestName, apiSettings.serverUrl, token]);
 
   const loadAdminReports = () => {
@@ -304,36 +321,130 @@ export function AccountSettingsTab({
   };
 
   const toggleWebPush = async () => {
+    if (isPushBusy) return;
     setError('');
     setStatus('');
-    const targetName = user?.username || draft.guestName;
-    if (pushSubscribed) {
-      await unsubscribeWebPush(draft.serverUrl, targetName, token);
-      setPushSubscribed(false);
-      setStatus('Đã tắt Web Push trên thiết bị này.');
-    } else {
-      const res = await subscribeWebPush(draft.serverUrl, targetName, token);
-      if (res.ok) {
-        setPushSubscribed(true);
-        setStatus('Đã bật thông báo đẩy (Web Push)!');
+    setPushFeedback(null);
+    setLocalPushBusy(true);
+    try {
+      if (onToggleWebPush) {
+        await onToggleWebPush();
+        if (typeof pushSubscribedProp !== 'boolean') {
+          void getWebPushSubscriptionState().then(setLocalPushSubscribed).catch(() => {});
+        }
       } else {
-        setError(res.error || 'Không thể bật Web Push.');
+        const targetName = user?.username || draft.guestName;
+        if (effectivePushSubscribed) {
+          const unsubRes = await unsubscribeWebPush(draft.serverUrl, targetName, token);
+          if (!unsubRes.ok) {
+            const msg = 'Không thể tắt Web Push trên thiết bị này.';
+            setError(msg);
+            setPushFeedback({ type: 'error', text: msg });
+            return;
+          }
+          setLocalPushSubscribed(false);
+          const okMsg = 'Đã tắt Web Push trên thiết bị này.';
+          setStatus(okMsg);
+          setPushFeedback({ type: 'success', text: okMsg });
+        } else {
+          const res = await subscribeWebPush(draft.serverUrl, targetName, token);
+          if (res.ok) {
+            setLocalPushSubscribed(true);
+            const okMsg = 'Đã bật thông báo đẩy (Web Push)!';
+            setStatus(okMsg);
+            setPushFeedback({ type: 'success', text: okMsg });
+          } else {
+            const msg = res.error || 'Không thể bật Web Push.';
+            setError(msg);
+            setPushFeedback({ type: 'error', text: msg });
+          }
+        }
       }
+    } catch (err: any) {
+      const msg = err?.message || 'Lỗi khi xử lý Web Push.';
+      setError(msg);
+      setPushFeedback({ type: 'error', text: msg });
+    } finally {
+      setLocalPushBusy(false);
+    }
+  };
+
+  const requestBasicNotificationPermission = async () => {
+    if (isPushBusy) return;
+    setError('');
+    setStatus('');
+    setPushFeedback(null);
+    if (!('Notification' in window)) {
+      const msg = 'Trình duyệt không hỗ trợ thông báo.';
+      setError(msg);
+      setPushFeedback({ type: 'error', text: msg });
+      return;
+    }
+    setLocalPushBusy(true);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        const okMsg = 'Đã bật thông báo!';
+        setStatus(okMsg);
+        setPushFeedback({ type: 'success', text: okMsg });
+      } else {
+        const msg = 'Trình duyệt đang chặn thông báo.';
+        setError(msg);
+        setPushFeedback({ type: 'error', text: msg });
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Không thể yêu cầu quyền thông báo.';
+      setError(msg);
+      setPushFeedback({ type: 'error', text: msg });
+    } finally {
+      setLocalPushBusy(false);
     }
   };
 
   const sendTestPush = async () => {
+    if (isPushBusy) return;
     setError('');
     setStatus('');
-    const targetName = user?.username || draft.guestName;
-    const res = await fetch(`${draft.serverUrl}/api/push/test`, {
-      method: 'POST',
-      headers: authHeaders(true),
-      body: JSON.stringify({ username: targetName }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) return setError(data.error || 'Không thể gửi thông báo thử.');
-    setStatus('Đã gửi thông báo thử nghiệm!');
+    setPushFeedback(null);
+    setLocalPushBusy(true);
+    try {
+      if (onSendTestPush) {
+        await onSendTestPush();
+      } else {
+        const targetName = user?.username || draft.guestName;
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 15_000);
+        try {
+          const res = await fetch(`${draft.serverUrl}/api/push/test`, {
+            method: 'POST',
+            headers: authHeaders(true),
+            body: JSON.stringify({ username: targetName }),
+            signal: controller.signal,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            const msg = data.error || 'Không thể gửi thông báo thử.';
+            setError(msg);
+            setPushFeedback({ type: 'error', text: msg });
+            return;
+          }
+          const okMsg = 'Đã gửi thông báo thử nghiệm!';
+          setStatus(okMsg);
+          setPushFeedback({ type: 'success', text: okMsg });
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
+    } catch (err: any) {
+      const msg =
+        err?.name === 'AbortError'
+          ? 'Hết thời gian gửi thông báo thử nghiệm.'
+          : err?.message || 'Không thể gửi thông báo thử nghiệm.';
+      setError(msg);
+      setPushFeedback({ type: 'error', text: msg });
+    } finally {
+      setLocalPushBusy(false);
+    }
   };
 
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -360,6 +471,13 @@ export function AccountSettingsTab({
     streamRef.current = null;
     setCameraOpen(false);
   };
+
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const openCamera = async () => {
     setError('');
@@ -529,7 +647,7 @@ export function AccountSettingsTab({
   };
 
   return (
-    <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ width: '100%', maxWidth: 860, minWidth: 0, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Sub-navigation */}
       <div className="card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <button className={`btn ${section === 'account' ? '' : 'btn-secondary'}`} onClick={() => setSection('account')}>
@@ -551,13 +669,13 @@ export function AccountSettingsTab({
       </div>
 
       {error && (
-        <div className="badge badge-red" style={{ padding: '10px 14px', borderRadius: 10 }}>
-          <AlertCircle size={14} /> {error}
+        <div className="badge badge-red" style={{ padding: '10px 14px', borderRadius: 10, maxWidth: '100%', whiteSpace: 'normal', wordBreak: 'break-word' }}>
+          <AlertCircle size={14} style={{ flexShrink: 0 }} /> <span>{error}</span>
         </div>
       )}
       {status && (
-        <div className="badge badge-green" style={{ padding: '10px 14px', borderRadius: 10 }}>
-          <CheckCircle2 size={14} /> {status}
+        <div className="badge badge-green" style={{ padding: '10px 14px', borderRadius: 10, maxWidth: '100%', whiteSpace: 'normal', wordBreak: 'break-word' }}>
+          <CheckCircle2 size={14} style={{ flexShrink: 0 }} /> <span>{status}</span>
         </div>
       )}
 
@@ -567,7 +685,7 @@ export function AccountSettingsTab({
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
               <AvatarView avatar={user?.avatar || avatar} name={user ? user.username : draft.guestName} size={64} />
-              <div style={{ flex: 1 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: 16 }}>
                   {user ? user.username : draft.guestName}
                 </div>
@@ -636,7 +754,7 @@ export function AccountSettingsTab({
             </div>
 
             {/* Profile Stats */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12, textAlign: 'center' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12, textAlign: 'center' }}>
               <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.postsCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Bài viết</div></div>
               <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.followersCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Theo dõi</div></div>
               <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.friendsCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Bạn bè</div></div>
@@ -658,9 +776,10 @@ export function AccountSettingsTab({
             </div>
 
             {user && (
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <input
                   className="input"
+                  style={{ flex: 1, minWidth: 160 }}
                   placeholder="Viết tiểu sử (Bio) giới thiệu bản thân..."
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
@@ -752,15 +871,15 @@ export function AccountSettingsTab({
 
               {authMode === 'phone' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input className="input" placeholder="Nhập số điện thoại (vd: 0912345678)" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Nhập số điện thoại (vd: 0912345678)" value={phone} onChange={(e) => setPhone(e.target.value)} />
                     <button className="btn" onClick={sendOtp}>
                       <Phone size={14} /> Gửi OTP
                     </button>
                   </div>
                   {otpSent && (
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <input className="input" placeholder="Nhập mã OTP 6 số" value={otp} onChange={(e) => setOtp(e.target.value)} />
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Nhập mã OTP 6 số" value={otp} onChange={(e) => setOtp(e.target.value)} />
                       <button className="btn btn-success" onClick={verifyOtp}>Xác nhận</button>
                     </div>
                   )}
@@ -793,8 +912,8 @@ export function AccountSettingsTab({
               <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Shield size={16} color="#6ee7b7" /> Liên kết tài khoản ngoài
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input className="input" placeholder="Google Email" value={googleEmail} onChange={(e) => setGoogleEmail(e.target.value)} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Google Email" value={googleEmail} onChange={(e) => setGoogleEmail(e.target.value)} />
                 <button className="btn" onClick={() => linkAccount('google', googleEmail.trim() ? { email: googleEmail.trim() } : null)}>
                   <Link2 size={14} /> Google
                 </button>
@@ -804,16 +923,16 @@ export function AccountSettingsTab({
                   </button>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input className="input" placeholder="Kênh YouTube (@...)" value={youtubeHandle} onChange={(e) => setYoutubeHandle(e.target.value)} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Kênh YouTube (@...)" value={youtubeHandle} onChange={(e) => setYoutubeHandle(e.target.value)} />
                 <button className="btn" onClick={() => linkAccount('youtube', youtubeHandle)}>Lưu</button>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input className="input" placeholder="Discord (user#0000)" value={discordTag} onChange={(e) => setDiscordTag(e.target.value)} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Discord (user#0000)" value={discordTag} onChange={(e) => setDiscordTag(e.target.value)} />
                 <button className="btn" onClick={() => linkAccount('discord', discordTag)}>Lưu</button>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input className="input" placeholder="Steam / Riot / Game ID" value={gameId} onChange={(e) => setGameId(e.target.value)} />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Steam / Riot / Game ID" value={gameId} onChange={(e) => setGameId(e.target.value)} />
                 <button className="btn" onClick={() => linkAccount('gameId', gameId)}>Lưu</button>
               </div>
               {user.linkedAccounts?.google && (
@@ -858,7 +977,7 @@ export function AccountSettingsTab({
       ) : section === 'admin' ? (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontWeight: 700, fontSize: 16 }}>Trang Quản trị (Admin Panel)</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, textAlign: 'center' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, textAlign: 'center' }}>
             <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
               <div style={{ fontWeight: 700, fontSize: 18 }}>{adminData.summary.users}</div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Tài khoản</div>
@@ -908,7 +1027,7 @@ export function AccountSettingsTab({
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 10 }}>
             <div>
               <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
                 <Globe size={12} /> Ngôn ngữ / Language
@@ -963,42 +1082,98 @@ export function AccountSettingsTab({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-input)', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 13 }}>Thông báo & Âm thanh cuộc gọi</span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                className={`btn ${soundOn ? 'btn-success' : 'btn-secondary'}`}
-                onClick={() => {
-                  const next = !soundOn;
-                  setSoundOn(next);
-                  localStorage.setItem('omni_sound', next ? 'on' : 'off');
-                  void saveNotifPrefs({ ...notifPrefs, sound: next });
-                }}
-              >
-                {soundOn ? 'Âm thanh: Bật' : 'Âm thanh: Tắt'}
-              </button>
-              {isWebPushSupported() ? (
-                <button className={`btn ${pushSubscribed ? 'btn-success' : 'btn-secondary'}`} onClick={() => void toggleWebPush()}>
-                  <BellRing size={14} /> {pushSubscribed ? 'Đã bật Web Push' : 'Bật Web Push'}
-                </button>
-              ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--bg-input)', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13 }}>Thông báo & Âm thanh cuộc gọi</span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', maxWidth: '100%' }}>
                 <button
-                  className="btn btn-secondary"
+                  className={`btn ${soundOn ? 'btn-success' : 'btn-secondary'}`}
                   onClick={() => {
-                    if ('Notification' in window) {
-                      Notification.requestPermission().then((p) => {
-                        setStatus(p === 'granted' ? 'Đã bật thông báo!' : 'Trình duyệt đang chặn thông báo.');
-                      });
-                    }
+                    const next = !soundOn;
+                    setSoundOn(next);
+                    localStorage.setItem('omni_sound', next ? 'on' : 'off');
+                    void saveNotifPrefs({ ...notifPrefs, sound: next });
                   }}
                 >
-                  <Bell size={14} /> Bật thông báo
+                  {soundOn ? 'Âm thanh: Bật' : 'Âm thanh: Tắt'}
                 </button>
-              )}
-              <button className="btn btn-secondary" onClick={() => void sendTestPush()}>
-                Gửi thử thông báo
-              </button>
+                {isWebPushSupported() ? (
+                  <button
+                    className={`btn ${effectivePushSubscribed ? 'btn-success' : 'btn-secondary'}`}
+                    disabled={isPushBusy}
+                    aria-busy={isPushBusy}
+                    onClick={() => void toggleWebPush()}
+                  >
+                    <BellRing size={14} />{' '}
+                    {isPushBusy
+                      ? notifCopy.pushPending
+                      : effectivePushSubscribed
+                        ? notifCopy.pushEnabled
+                        : notifCopy.enablePush}
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-secondary"
+                    disabled={isPushBusy}
+                    aria-busy={isPushBusy}
+                    onClick={() => void requestBasicNotificationPermission()}
+                  >
+                    <Bell size={14} /> {isPushBusy ? notifCopy.pushPending : 'Bật thông báo'}
+                  </button>
+                )}
+                <button
+                  className="btn btn-secondary"
+                  disabled={isPushBusy}
+                  aria-busy={isPushBusy}
+                  onClick={() => void sendTestPush()}
+                >
+                  {isPushBusy ? notifCopy.pushPending : 'Gửi thử thông báo'}
+                </button>
+              </div>
             </div>
+            {isPushBusy && (
+              <div
+                role="status"
+                aria-live="polite"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12.5,
+                  color: '#93c5fd',
+                  wordBreak: 'break-word',
+                }}
+              >
+                <Loader2 size={14} style={{ flexShrink: 0 }} />
+                <span>{lang === 'en' ? `Processing Web Push... (${notifCopy.pushPending})` : 'Đang xử lý Web Push...'}</span>
+              </div>
+            )}
+            {!isPushBusy && (pushFeedback || (pushStatusMsg && pushStatusMsg.trim())) && (() => {
+              const feedback = pushFeedback ?? {
+                type: /không|lỗi|từ chối|chặn|hết thời gian|failed|error/i.test(pushStatusMsg || '') ? ('error' as const) : ('success' as const),
+                text: (pushStatusMsg || '').trim(),
+              };
+              return (
+                <div
+                  role={feedback.type === 'error' ? 'alert' : 'status'}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 12.5,
+                    color: feedback.type === 'error' ? '#f87171' : '#4ade80',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {feedback.type === 'error' ? (
+                    <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                  ) : (
+                    <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+                  )}
+                  <span>{feedback.text}</span>
+                </div>
+              );
+            })()}
           </div>
 
           <div style={{ background: 'var(--bg-input)', padding: '12px', borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1041,10 +1216,11 @@ export function AccountSettingsTab({
             <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               Google / Gemini API Key {serverAiReady && '(Server đã cấu hình sẵn)'}
             </label>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <input
                 type="password"
                 className="input"
+                style={{ flex: 1, minWidth: 160 }}
                 placeholder={serverAiReady ? 'Đã có sẵn trên Server (nhập mới nếu muốn đổi)' : 'AIza... / AQ...'}
                 value={draft.googleApiKey}
                 onChange={(e) => setDraft({ ...draft, googleApiKey: e.target.value })}
@@ -1053,7 +1229,7 @@ export function AccountSettingsTab({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: 10 }}>
             <div>
               <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>OpenAI API Key</label>
               <input type="password" className="input" placeholder="sk-..." value={draft.openaiApiKey} onChange={(e) => setDraft({ ...draft, openaiApiKey: e.target.value })} />

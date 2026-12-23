@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Award, Check, CheckCircle2, Coins, Crown, Flame, Gift, RotateCw, ShoppingBag, Sparkles, Target, Trophy } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { AvatarView } from './AvatarView';
-import type { UserCosmetics } from '../types';
+import { BattlePassPanel } from './BattlePassPanel';
+import { MarketplacePanel } from './MarketplacePanel';
+import type { TabId, UserCosmetics } from '../types';
 import { getAuthHeaders } from '../utils/notifications';
 
 interface ShopItem {
@@ -40,20 +42,100 @@ interface Props {
   username: string;
   avatar: string;
   socket: Socket;
+  lang?: 'vi' | 'en';
+  isRegistered?: boolean;
   onCosmeticsChanged?: (cosmetics: UserCosmetics) => void;
+  onCosmeticsUpdated?: (cosmetics: UserCosmetics) => void;
+  onPointsUpdated?: (points: number) => void;
+  onNavigateTab?: (tab: TabId) => void;
+  onRequireLogin?: () => void;
 }
 
 const BADGE_LABELS: Record<string, string> = {
   'badge-vip': 'VIP',
   'badge-streamer': 'Idol Live',
   'badge-legend': 'Huyền Thoại',
+  'badge-bp-challenger': 'Chiến Binh S1',
+  'badge-bp-vip1': 'Royal Pass',
+  'badge-bp-maestro': 'Nhạc Trưởng',
 };
+
+const BATTLEPASS_COLLECTIBLES_META: ShopItem[] = [
+  {
+    id: 'frame-bp-cyber',
+    type: 'frame',
+    name: 'Khung BP Cyber S1',
+    price: 0,
+    desc: 'Phần thưởng Battle Pass Mùa 1 (Miễn phí Tầng 5)',
+    previewColor: '#06b6d4',
+  },
+  {
+    id: 'badge-bp-challenger',
+    type: 'badge',
+    name: 'Huy hiệu Chiến Binh S1',
+    price: 0,
+    desc: 'Phần thưởng Battle Pass Mùa 1 (Miễn phí Tầng 10)',
+    previewColor: '#3b82f6',
+  },
+  {
+    id: 'frame-bp-aurora',
+    type: 'frame',
+    name: 'Khung BP Cực Quang',
+    price: 0,
+    desc: 'Phần thưởng Battle Pass Mùa 1 (Miễn phí Tầng 15)',
+    previewColor: '#22d3ee',
+  },
+  {
+    id: 'badge-bp-vip1',
+    type: 'badge',
+    name: 'Huy hiệu Royal Pass',
+    price: 0,
+    desc: 'Phần thưởng Battle Pass Mùa 1 (Premium Tầng 3)',
+    previewColor: '#f59e0b',
+  },
+  {
+    id: 'frame-bp-dragon',
+    type: 'frame',
+    name: 'Khung Rồng Vàng S1',
+    price: 0,
+    desc: 'Phần thưởng Battle Pass Mùa 1 (Premium Tầng 7)',
+    previewColor: '#f97316',
+  },
+  {
+    id: 'badge-bp-maestro',
+    type: 'badge',
+    name: 'Huy hiệu Nhạc Trưởng',
+    price: 0,
+    desc: 'Phần thưởng Battle Pass Mùa 1 (Premium Tầng 12)',
+    previewColor: '#a855f7',
+  },
+  {
+    id: 'frame-bp-celestial',
+    type: 'frame',
+    name: 'Khung Thiên Hà Tối Thượng',
+    price: 0,
+    desc: 'Phần thưởng Battle Pass Mùa 1 (Premium Tầng 15)',
+    previewColor: '#6366f1',
+  },
+];
 
 const WHEEL_LABELS = ['0 xu', '+10 xu', '+5 xu', '+25 xu', '0 xu', '+50 xu', '+15 xu', '+100 xu'];
 const WHEEL_COLORS = ['#334155', '#6366f1', '#0ea5e9', '#a855f7', '#475569', '#ec4899', '#10b981', '#eab308'];
 
-export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosmeticsChanged }: Props) {
-  const [subTab, setSubTab] = useState<'shop' | 'quests' | 'wheel' | 'leaderboard'>('shop');
+export function ShopLeaderboardTab({
+  serverUrl,
+  username,
+  avatar,
+  socket,
+  lang = 'vi',
+  isRegistered,
+  onCosmeticsChanged,
+  onCosmeticsUpdated,
+  onPointsUpdated,
+  onNavigateTab,
+  onRequireLogin,
+}: Props) {
+  const [subTab, setSubTab] = useState<'shop' | 'battlepass' | 'market' | 'quests' | 'wheel' | 'leaderboard'>('shop');
   const [items, setItems] = useState<ShopItem[]>([]);
   const [quests, setQuests] = useState<QuestItem[]>([]);
   const [points, setPoints] = useState(0);
@@ -66,6 +148,32 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
   const [notice, setNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const spinTimerRef = useRef<number | null>(null);
+
+  const effectiveIsRegistered = useMemo(() => {
+    if (typeof isRegistered === 'boolean') return isRegistered;
+    try {
+      return Boolean(localStorage.getItem('omni_token') || localStorage.getItem('omni_auth_token'));
+    } catch {
+      return false;
+    }
+  }, [isRegistered]);
+
+  const emitCosmetics = useCallback(
+    (next: UserCosmetics) => {
+      setCosmetics(next);
+      onCosmeticsChanged?.(next);
+      onCosmeticsUpdated?.(next);
+    },
+    [onCosmeticsChanged, onCosmeticsUpdated]
+  );
+
+  const emitPoints = useCallback(
+    (nextPts: number) => {
+      setPoints(nextPts);
+      onPointsUpdated?.(nextPts);
+    },
+    [onPointsUpdated]
+  );
 
   useEffect(() => {
     return () => {
@@ -81,11 +189,10 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
       if (!res.ok) return;
       const data = await res.json();
       setItems(data.items || []);
-      setPoints(data.points || 0);
+      emitPoints(data.points || 0);
       setFreeSpinAvailable(Boolean(data.freeSpinAvailable));
       if (data.cosmetics) {
-        setCosmetics(data.cosmetics);
-        onCosmeticsChanged?.(data.cosmetics);
+        emitCosmetics(data.cosmetics);
       }
     } catch {}
   };
@@ -106,7 +213,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
       if (!res.ok) return;
       const data = await res.json();
       setQuests(data.quests || []);
-      if (typeof data.points === 'number') setPoints(data.points);
+      if (typeof data.points === 'number') emitPoints(data.points);
     } catch {}
   };
 
@@ -119,16 +226,30 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
   useEffect(() => {
     const onCosmetics = (payload: { username: string; cosmetics: UserCosmetics }) => {
       if (payload.username === username) {
-        setCosmetics(payload.cosmetics);
-        onCosmeticsChanged?.(payload.cosmetics);
+        emitCosmetics(payload.cosmetics);
       }
       loadLeaderboard();
     };
+    const onPoints = (payload: { username?: string; points?: number }) => {
+      if (payload?.username === username && typeof payload.points === 'number') {
+        emitPoints(payload.points);
+      }
+    };
+    const onEconomyEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ points?: number }>).detail;
+      if (typeof detail?.points === 'number') {
+        emitPoints(detail.points);
+      }
+    };
     socket.on('cosmetics-updated', onCosmetics);
+    socket.on('points-updated', onPoints);
+    window.addEventListener('omni-economy-updated', onEconomyEvent);
     return () => {
       socket.off('cosmetics-updated', onCosmetics);
+      socket.off('points-updated', onPoints);
+      window.removeEventListener('omni-economy-updated', onEconomyEvent);
     };
-  }, [socket, username]);
+  }, [socket, username, emitCosmetics, emitPoints]);
 
   const buyItem = async (itemId: string) => {
     setErrorMsg('');
@@ -144,10 +265,9 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
         setErrorMsg(data.error || 'Không thể mua vật phẩm.');
         return;
       }
-      setPoints(data.points);
+      emitPoints(data.points);
       window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
-      setCosmetics(data.cosmetics);
-      onCosmeticsChanged?.(data.cosmetics);
+      emitCosmetics(data.cosmetics);
       setNotice('Đã mua và trang bị vật phẩm thành công!');
       loadLeaderboard();
     } catch {
@@ -169,8 +289,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
         setErrorMsg(data.error || 'Không thể trang bị.');
         return;
       }
-      setCosmetics(data.cosmetics);
-      onCosmeticsChanged?.(data.cosmetics);
+      emitCosmetics(data.cosmetics);
       setNotice(itemId ? 'Đã trang bị vật phẩm!' : 'Đã gỡ trang bị.');
     } catch {
       setErrorMsg('Lỗi kết nối máy chủ.');
@@ -199,7 +318,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
       if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
       spinTimerRef.current = window.setTimeout(() => {
         setSpinning(false);
-        setPoints(data.points);
+        emitPoints(data.points);
         window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
         setFreeSpinAvailable(Boolean(data.freeSpinAvailable));
         setNotice(
@@ -228,7 +347,7 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
         setErrorMsg(data.error || 'Chưa thể nhận thưởng.');
         return;
       }
-      setPoints(data.points);
+      emitPoints(data.points);
       window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
       setQuests(data.quests || []);
       setNotice(`Đã nhận +${data.reward} xu từ Nhiệm vụ hàng ngày!`);
@@ -242,15 +361,19 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
     window.dispatchEvent(new CustomEvent('omni-open-profile', { detail: name }));
   };
 
+  const ownedBpCollectibles = BATTLEPASS_COLLECTIBLES_META.filter((item) =>
+    cosmetics.owned.includes(item.id)
+  );
+
   return (
-    <div style={{ maxWidth: 1020, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ maxWidth: 1020, width: '100%', minWidth: 0, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Header Card */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
           <AvatarView avatar={avatar} name={username} size={46} frameId={cosmetics.activeFrame} />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span>{username}</span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ overflowWrap: 'anywhere' }}>{username}</span>
               {cosmetics.activeBadge && BADGE_LABELS[cosmetics.activeBadge] && (
                 <span className="badge" style={{ background: 'linear-gradient(135deg, #f59e0b, #ec4899)', color: '#fff', fontSize: 11 }}>
                   <Crown size={11} /> {BADGE_LABELS[cosmetics.activeBadge]}
@@ -258,16 +381,22 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
               )}
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              Đổi Xu lấy Khung Avatar, Quay thưởng &amp; Xếp hạng
+              Đổi Xu lấy Khung Avatar, Battle Pass, Chợ P2P &amp; Xếp hạng
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', maxWidth: '100%' }}>
           <span className="badge" style={{ background: 'rgba(234,179,8,0.18)', color: '#facc15', padding: '7px 12px', fontSize: 13, fontWeight: 700 }}>
             <Coins size={15} /> {points} xu
           </span>
           <button className={`btn ${subTab === 'shop' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('shop')}>
             <ShoppingBag size={15} /> Xu Shop
+          </button>
+          <button className={`btn ${subTab === 'battlepass' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('battlepass')}>
+            🎖️ Battle Pass &amp; Nhiệm vụ
+          </button>
+          <button className={`btn ${subTab === 'market' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('market')}>
+            ⚖️ Chợ P2P &amp; Đấu giá
           </button>
           <button
             className={`btn ${subTab === 'quests' ? '' : 'btn-secondary'}`}
@@ -291,15 +420,41 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
         </div>
       </div>
 
-      {notice && <div className="badge badge-green" style={{ padding: '8px 12px' }}>{notice}</div>}
-      {errorMsg && <div className="badge badge-red" style={{ padding: '8px 12px' }}>{errorMsg}</div>}
+      {notice && <div className="badge badge-green" style={{ padding: '8px 12px', whiteSpace: 'normal' }}>{notice}</div>}
+      {errorMsg && <div className="badge badge-red" style={{ padding: '8px 12px', whiteSpace: 'normal' }}>{errorMsg}</div>}
+
+      {subTab === 'battlepass' && (
+        <BattlePassPanel
+          username={username}
+          serverUrl={serverUrl}
+          userPoints={points}
+          socket={socket}
+          onPointsUpdated={emitPoints}
+          onNavigateTab={onNavigateTab}
+          lang={lang}
+        />
+      )}
+
+      {subTab === 'market' && (
+        <MarketplacePanel
+          username={username}
+          isRegistered={effectiveIsRegistered}
+          serverUrl={serverUrl}
+          userPoints={points}
+          socket={socket}
+          onPointsUpdated={emitPoints}
+          onCosmeticsUpdated={emitCosmetics}
+          onRequireLogin={onRequireLogin}
+        />
+      )}
 
       {subTab === 'shop' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
             <Sparkles size={17} color="#a855f7" /> Vật phẩm nổi bật (Khung Avatar &amp; Huy hiệu VIP)
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 230px), 1fr))', gap: 12 }}>
             {items.map((item) => {
               const owned = cosmetics.owned.includes(item.id);
               const equipped = cosmetics.activeFrame === item.id || cosmetics.activeBadge === item.id;
@@ -368,6 +523,70 @@ export function ShopLeaderboardTab({ serverUrl, username, avatar, socket, onCosm
               );
             })}
           </div>
+        </div>
+
+          {ownedBpCollectibles.length > 0 && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Crown size={17} color="#facc15" /> Vật phẩm Battle Pass &amp; P2P đã sở hữu
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 230px), 1fr))', gap: 12 }}>
+                {ownedBpCollectibles.map((item) => {
+                  const equipped = cosmetics.activeFrame === item.id || cosmetics.activeBadge === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        background: 'var(--bg-input)',
+                        border: equipped ? `1.5px solid ${item.previewColor}` : '1px solid var(--border)',
+                        borderRadius: 12,
+                        padding: 14,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {item.type === 'frame' ? (
+                          <AvatarView avatar={avatar} name={username} size={40} frameId={item.id} />
+                        ) : (
+                          <div
+                            style={{
+                              width: 40,
+                              height: 40,
+                              borderRadius: 10,
+                              background: item.previewColor,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: '#fff',
+                            }}
+                          >
+                            <Award size={20} />
+                          </div>
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13.5 }}>{item.name}</div>
+                          <div style={{ fontSize: 11.5, color: '#a855f7', fontWeight: 600 }}>Battle Pass Mùa 1</div>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.4 }}>{item.desc}</div>
+                      {equipped ? (
+                        <button className="btn btn-secondary" onClick={() => equipItem('', item.type)}>
+                          <Check size={14} /> Đang dùng (Gỡ)
+                        </button>
+                      ) : (
+                        <button className="btn" onClick={() => equipItem(item.id, item.type)}>
+                          Trang bị ngay
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

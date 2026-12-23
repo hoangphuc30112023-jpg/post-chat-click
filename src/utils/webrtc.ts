@@ -14,6 +14,28 @@ export function supportsDisplayMedia(): boolean {
   );
 }
 
+export function supportsSetSinkId(el?: HTMLMediaElement | null): boolean {
+  if (el) {
+    return typeof (el as HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> }).setSinkId === 'function';
+  }
+  return (
+    typeof HTMLMediaElement !== 'undefined' &&
+    typeof (HTMLMediaElement.prototype as HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> }).setSinkId === 'function'
+  );
+}
+
+export async function applyAudioSinkId(el: HTMLMediaElement | null, sinkId: string): Promise<boolean> {
+  if (!el || !sinkId) return false;
+  const target = el as HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> };
+  if (typeof target.setSinkId !== 'function') return false;
+  try {
+    await target.setSinkId(sinkId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchIceServers(serverUrl?: string): Promise<RTCIceServer[]> {
   const base = (serverUrl || '').trim().replace(/\/$/, '');
   if (!base) return DEFAULT_ICE_SERVERS;
@@ -177,23 +199,36 @@ export class PeerSession {
   }
 
   addTracks(stream: MediaStream) {
-    if (this.closed) return;
+    this.addStreamTracks(stream);
+  }
+
+  addStreamTracks(stream: MediaStream | null | undefined): boolean {
+    if (this.closed || !stream) return false;
     const existingTrackIds = new Set(
       this.pc
         .getSenders()
         .map((s) => s.track?.id)
         .filter((id): id is string => Boolean(id))
     );
+    let added = false;
     for (const track of stream.getTracks()) {
       if (!existingTrackIds.has(track.id)) {
-        this.pc.addTrack(track, stream);
+        try {
+          this.pc.addTrack(track, stream);
+          existingTrackIds.add(track.id);
+          added = true;
+        } catch {
+          // ignore track add error on closing/renegotiating connection
+        }
       }
     }
+    return added;
   }
 
-  removeStreamTracks(stream: MediaStream): boolean {
-    if (this.closed) return false;
+  removeStreamTracks(stream: MediaStream | null | undefined): boolean {
+    if (this.closed || !stream) return false;
     const trackIds = new Set(stream.getTracks().map((t) => t.id));
+    if (trackIds.size === 0) return false;
     let removed = false;
     for (const sender of this.pc.getSenders()) {
       if (sender.track && trackIds.has(sender.track.id)) {

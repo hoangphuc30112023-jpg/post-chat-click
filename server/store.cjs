@@ -59,6 +59,12 @@ function createDefaultData() {
     notificationPrefs: {},
     pushSubscriptions: {},
     vapidKeys: null,
+    battlePass: {},
+    inventory: {},
+    inventoryBackfilled: {},
+    marketListings: [],
+    marketAuctions: [],
+    marketHistory: [],
     posts: [
       {
         id: 'post-1',
@@ -135,6 +141,12 @@ function mergeStoreDefaults(parsed) {
     notificationPrefs: isPlainObject(parsed.notificationPrefs) ? parsed.notificationPrefs : defaults.notificationPrefs,
     pushSubscriptions: isPlainObject(parsed.pushSubscriptions) ? parsed.pushSubscriptions : defaults.pushSubscriptions,
     vapidKeys: isPlainObject(parsed.vapidKeys) ? parsed.vapidKeys : null,
+    battlePass: isPlainObject(parsed.battlePass) ? parsed.battlePass : defaults.battlePass,
+    inventory: isPlainObject(parsed.inventory) ? parsed.inventory : defaults.inventory,
+    inventoryBackfilled: isPlainObject(parsed.inventoryBackfilled) ? parsed.inventoryBackfilled : defaults.inventoryBackfilled,
+    marketListings: Array.isArray(parsed.marketListings) ? parsed.marketListings : defaults.marketListings,
+    marketAuctions: Array.isArray(parsed.marketAuctions) ? parsed.marketAuctions : defaults.marketAuctions,
+    marketHistory: Array.isArray(parsed.marketHistory) ? parsed.marketHistory : defaults.marketHistory,
     posts: Array.isArray(parsed.posts) ? parsed.posts : defaults.posts,
     messages: isPlainObject(parsed.messages) ? parsed.messages : defaults.messages,
   };

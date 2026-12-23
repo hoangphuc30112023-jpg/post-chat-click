@@ -188,6 +188,266 @@ export interface VoicePeer {
   socketId: string;
   username: string;
   muted: boolean;
+  screenSharing?: boolean;
+  screenStreamId?: string;
+}
+
+// ============================================================================
+// R2: Battle Pass, Weekly Quests, Achievements & Smart Reminders
+// ============================================================================
+
+export interface BattlePassRewardSpec {
+  type: 'xu' | 'collectible';
+  amount?: number;
+  itemId?: string;
+  label: string;
+  rarity?: string;
+}
+
+export interface BattlePassTierReward {
+  tier: number;
+  xpRequired: number;
+  unlocked: boolean;
+  freeReward: BattlePassRewardSpec;
+  premiumReward: BattlePassRewardSpec;
+  freeClaimed: boolean;
+  premiumClaimed: boolean;
+}
+
+export interface WeeklyQuestProgress {
+  id: string;
+  title: string;
+  field: string;
+  progress: number;
+  target: number;
+  rewardXu: number;
+  rewardXp: number;
+  claimed: boolean;
+}
+
+export interface AchievementItem {
+  id: string;
+  title: string;
+  description: string;
+  metric: string;
+  current: number;
+  target: number;
+  rewardXu: number;
+  rewardXp: number;
+  unlocked: boolean;
+  claimed: boolean;
+}
+
+export interface SmartReminder {
+  id: string;
+  type: 'checkin' | 'daily_quest' | 'weekly_quest' | 'battlepass' | 'streak' | string;
+  title: string;
+  message: string;
+  actionTab: TabId;
+  priority: 'high' | 'medium' | 'low';
+  dismissKey: string;
+}
+
+export interface BattlePassState {
+  seasonId: string;
+  seasonName: string;
+  xp: number;
+  tier: number;
+  maxTier: number;
+  xpPerTier: number;
+  premiumUnlocked: boolean;
+  premiumCostXu: number;
+  points: number;
+  tiers: BattlePassTierReward[];
+  weekly: {
+    weekKey: string;
+    quests: WeeklyQuestProgress[];
+    chainCompleted: boolean;
+    chainBonusClaimed: boolean;
+    chainBonusXu: number;
+    chainBonusXp: number;
+  };
+  achievements: AchievementItem[];
+  reminders: SmartReminder[];
+  unclaimedCount: number;
+}
+
+// ============================================================================
+// R3: Karaoke Room & WebRTC Screen Share
+// ============================================================================
+
+export interface KaraokeLyricLine {
+  timeSec: number;
+  text: string;
+}
+
+export interface KaraokeTrack {
+  id: string;
+  title: string;
+  artist: string;
+  audioUrl: string;
+  youtubeId?: string;
+  lyrics: KaraokeLyricLine[];
+  durationSec: number;
+  addedBy?: string;
+}
+
+export interface KaraokeRoomState {
+  roomId: string;
+  hostSocketId: string | null;
+  hostName: string;
+  lockControlsToHost: boolean;
+  currentTrack: KaraokeTrack | null;
+  queue: KaraokeTrack[];
+  playing: boolean;
+  basePositionSec: number;
+  updatedAtMs: number;
+  serverNowMs?: number;
+  singers: string[];
+  scores: Record<string, number>;
+}
+
+export interface RemoteScreenState {
+  sharing: boolean;
+  streamId: string;
+}
+
+// ============================================================================
+// R4: Advanced AI Companion
+// ============================================================================
+
+export interface AiChatSummaryResponse {
+  summary: string;
+  keyTopics: string[];
+  actionItems: string[];
+  messageCount: number;
+  mode: 'live-ai' | 'local-fallback' | string;
+}
+
+export interface AiFeedSummaryResponse {
+  summary: string;
+  highlights: string[];
+  postCount: number;
+  mode: 'live-ai' | 'local-fallback' | string;
+}
+
+export interface AiTranslateResponse {
+  translatedText: string;
+  detectedLang: string;
+  targetLang: string;
+  mode: 'live-ai' | 'local-fallback' | string;
+}
+
+export interface AiPetState {
+  pet: MascotState['pet'];
+  mood: MascotState['mood'];
+  affection: number;
+  energy: number;
+  lastInteractionAt: number;
+  lastLine: string;
+  username?: string;
+  stats?: {
+    points: number;
+    streak: number;
+    wins: number;
+    bpTier: number;
+  };
+}
+
+// ============================================================================
+// R5: P2P Marketplace, Gifting & Item Auctions
+// ============================================================================
+
+export interface CollectibleCatalogItem {
+  id: string;
+  name: string;
+  type: 'frame' | 'badge' | 'collectible' | string;
+  rarity: 'common' | 'rare' | 'epic' | 'legendary' | string;
+  price?: number;
+  source?: string;
+  desc?: string;
+  previewColor?: string;
+  tradable?: boolean;
+}
+
+export interface InventoryItem {
+  instanceId: string;
+  itemId: string;
+  name: string;
+  type: 'frame' | 'badge' | 'collectible' | string;
+  rarity: 'common' | 'rare' | 'epic' | 'legendary' | string;
+  acquiredFrom: string;
+  acquiredAt: number;
+  escrowRef: string | null;
+}
+
+export interface MarketListing {
+  id: string;
+  seller: string;
+  instanceId: string;
+  itemId: string;
+  itemName: string;
+  itemType: string;
+  rarity: string;
+  priceXu: number;
+  feeRate?: number;
+  status: 'active' | 'sold' | 'cancelled' | string;
+  buyer?: string | null;
+  createdAt: number;
+  soldAt?: number | null;
+}
+
+export interface MarketAuctionBid {
+  bidder: string;
+  amountXu: number;
+  at: number;
+}
+
+export interface MarketAuction {
+  id: string;
+  seller: string;
+  instanceId: string;
+  itemId: string;
+  itemName: string;
+  itemType: string;
+  rarity: string;
+  startPriceXu: number;
+  minIncrementXu: number;
+  currentBidXu: number;
+  highestBidder: string | null;
+  bids: MarketAuctionBid[];
+  endsAt: number;
+  status: 'active' | 'settled' | 'cancelled' | string;
+  winner: string | null;
+  feeXu?: number;
+  createdAt: number;
+  settledAt?: number | null;
+}
+
+export interface MarketHistoryEntry {
+  id: string;
+  kind: 'gift' | 'sale' | 'auction' | string;
+  itemId: string;
+  itemName: string;
+  instanceId: string;
+  from: string;
+  to: string;
+  priceXu: number;
+  feeXu: number;
+  message?: string;
+  at: number;
+}
+
+export interface MarketState {
+  points: number;
+  feeRate: number;
+  isAuthenticated?: boolean;
+  catalog: CollectibleCatalogItem[];
+  inventory: InventoryItem[];
+  listings: MarketListing[];
+  auctions: MarketAuction[];
+  history: MarketHistoryEntry[];
+  onlineUsers?: string[];
 }
 
 export interface YouTubeSearchItem {

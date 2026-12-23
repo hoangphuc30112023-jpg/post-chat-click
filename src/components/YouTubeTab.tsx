@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Film, Flame, Heart, ListMusic, MessageCircle, Music, PictureInPicture2, Play, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
+import { Film, Flame, Heart, ListMusic, MessageCircle, Mic, Music, PictureInPicture2, Play, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, YouTubeSearchItem } from '../types';
 import { playNotificationChime } from '../utils/sound';
+import { KaraokePanel } from './KaraokePanel';
 
 interface Props {
   socket: Socket;
@@ -45,7 +46,7 @@ export function YouTubeTab({
   const [ytMessages, setYtMessages] = useState<ChatMessage[]>([]);
   const [ytInput, setYtInput] = useState('');
   const [floatingReacts, setFloatingReacts] = useState<{ id: string; type: string; left: number }[]>([]);
-  const [mediaMode, setMediaMode] = useState<'youtube' | 'music' | 'video'>('youtube');
+  const [mediaMode, setMediaMode] = useState<'youtube' | 'music' | 'video' | 'karaoke'>('youtube');
   const [musicState, setMusicState] = useState<{ current: any; queue: any[]; playing: boolean }>({ current: null, queue: [], playing: false });
   const [videoRoom, setVideoRoom] = useState<{ url: string; title: string; playing: boolean; currentTime: number; updatedBy?: string }>({
     url: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
@@ -281,6 +282,9 @@ export function YouTubeTab({
         <button className={`btn ${mediaMode === 'youtube' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('youtube')}>
           <Youtube size={15} /> Xem YouTube Chung
         </button>
+        <button className={`btn ${mediaMode === 'karaoke' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('karaoke')}>
+          <Mic size={15} /> Phòng Karaoke
+        </button>
         <button className={`btn ${mediaMode === 'music' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('music')}>
           <Music size={15} /> Phòng Nghe Nhạc Chung
         </button>
@@ -289,7 +293,9 @@ export function YouTubeTab({
         </button>
       </div>
 
-      {mediaMode === 'video' ? (
+      {mediaMode === 'karaoke' ? (
+        <KaraokePanel roomId="global" username={username} serverUrl={serverUrl} socket={socket} />
+      ) : mediaMode === 'video' ? (
         <div className="live-stage-grid">
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontWeight: 700, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>

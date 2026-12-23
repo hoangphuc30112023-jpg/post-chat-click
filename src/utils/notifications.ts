@@ -54,12 +54,29 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+const WEB_PUSH_TIMEOUT_MS = 10_000;
+const WEB_PUSH_TIMEOUT_ERROR = 'Hết thời gian đăng ký Web Push (trình duyệt hoặc FCM không phản hồi)';
+
+function withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(errorMessage)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
 export async function getWebPushSubscriptionState(): Promise<boolean> {
   if (!isWebPushSupported()) return false;
   try {
     const reg = await registerServiceWorker();
     if (!reg) return false;
-    const sub = await reg.pushManager.getSubscription();
+    const sub = await withTimeout(
+      reg.pushManager.getSubscription(),
+      WEB_PUSH_TIMEOUT_MS,
+      WEB_PUSH_TIMEOUT_ERROR
+    );
     return Boolean(sub);
   } catch {
     return false;
@@ -88,13 +105,21 @@ export async function subscribeWebPush(
     if (!keyResp.ok || !keyData?.publicKey) {
       return { ok: false, error: 'Không lấy được VAPID Public Key.' };
     }
-    let sub = await reg.pushManager.getSubscription();
+    let sub = await withTimeout(
+      reg.pushManager.getSubscription(),
+      WEB_PUSH_TIMEOUT_MS,
+      WEB_PUSH_TIMEOUT_ERROR
+    );
     if (!sub) {
       const appServerKey = urlBase64ToUint8Array(keyData.publicKey);
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey.buffer as ArrayBuffer,
-      });
+      sub = await withTimeout(
+        reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey.buffer as ArrayBuffer,
+        }),
+        WEB_PUSH_TIMEOUT_MS,
+        WEB_PUSH_TIMEOUT_ERROR
+      );
     }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const authToken = token || localStorage.getItem('omni_token') || '';

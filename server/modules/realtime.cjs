@@ -24,7 +24,109 @@ function findViewerSocketByName(stream, onlineUsers, targetName) {
 }
 
 function initRealtimeModule(_app, io, ctx) {
+  if (ctx && !(ctx.voiceScreenShares instanceof Map)) {
+    ctx.voiceScreenShares = new Map();
+  }
+
+  function getVoiceScreenSharesMap() {
+    if (ctx) {
+      if (!(ctx.voiceScreenShares instanceof Map)) {
+        ctx.voiceScreenShares = new Map();
+      }
+      return ctx.voiceScreenShares;
+    }
+    return null;
+  }
+
+  function clearSocketScreenShare(socket, specificRoomId = '') {
+    const screenMap = getVoiceScreenSharesMap();
+    if (!screenMap) return;
+    const roomsToCheck = specificRoomId ? [specificRoomId] : Array.from(screenMap.keys());
+    for (const rId of roomsToCheck) {
+      const roomShares = screenMap.get(rId);
+      if (!roomShares || !roomShares.has(socket.id)) continue;
+      roomShares.delete(socket.id);
+      if (roomShares.size === 0) {
+        screenMap.delete(rId);
+      }
+      io.to(`voice:${rId}`).except(socket.id).emit('voice-screen-state', {
+        roomId: rId,
+        socketId: socket.id,
+        sharing: false,
+        streamId: '',
+      });
+    }
+  }
+
   function attachSocket(socket) {
+    socket.on('voice-screen-state', ({ roomId, sharing, streamId } = {}) => {
+      const cleanRoom = String(roomId || '').trim();
+      if (!cleanRoom) return;
+      if (!socket.rooms || !socket.rooms.has(`voice:${cleanRoom}`)) return;
+
+      let actor = String(socket.data?.username || '').trim();
+      if (actor && typeof ctx?.requireSocketOwnerOrGuest === 'function') {
+        const guard = ctx.requireSocketOwnerOrGuest(socket, actor);
+        if (!guard.ok) return;
+        actor = guard.canonicalUsername;
+      } else if (!actor) {
+        actor = String(ctx?.onlineUsers?.get(socket.id)?.username || '').trim();
+      }
+
+      const isSharing = Boolean(sharing);
+      const cleanStreamId = isSharing ? String(streamId || '').trim() : '';
+      const screenMap = getVoiceScreenSharesMap();
+      if (screenMap) {
+        if (isSharing) {
+          if (!screenMap.has(cleanRoom)) {
+            screenMap.set(cleanRoom, new Map());
+          }
+          screenMap.get(cleanRoom).set(socket.id, {
+            sharing: true,
+            streamId: cleanStreamId,
+            username: actor,
+          });
+        } else {
+          const roomShares = screenMap.get(cleanRoom);
+          if (roomShares) {
+            roomShares.delete(socket.id);
+            if (roomShares.size === 0) {
+              screenMap.delete(cleanRoom);
+            }
+          }
+        }
+      }
+
+      io.to(`voice:${cleanRoom}`).emit('voice-screen-state', {
+        roomId: cleanRoom,
+        socketId: socket.id,
+        username: actor,
+        sharing: isSharing,
+        streamId: cleanStreamId,
+      });
+    });
+
+    socket.on('voice-join', ({ roomId } = {}) => {
+      const cleanRoom = String(roomId || '').trim();
+      const screenMap = getVoiceScreenSharesMap();
+      if (!screenMap) return;
+      for (const otherRoomId of Array.from(screenMap.keys())) {
+        if (otherRoomId !== cleanRoom) {
+          clearSocketScreenShare(socket, otherRoomId);
+        }
+      }
+    });
+
+    socket.on('voice-leave', ({ roomId } = {}) => {
+      const cleanRoom = String(roomId || '').trim();
+      if (!cleanRoom) return;
+      clearSocketScreenShare(socket, cleanRoom);
+    });
+
+    socket.on('disconnect', () => {
+      clearSocketScreenShare(socket);
+    });
+
     socket.on('voice-react', ({ roomId, type, sender } = {}) => {
       const cleanRoom = String(roomId || '').trim();
       const cleanType = String(type || '').trim();

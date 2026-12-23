@@ -31,6 +31,7 @@ import {
   supportsDisplayMedia,
   type PeerConnectionStatus,
 } from '../utils/webrtc';
+import { getAuthHeaders } from '../utils/notifications';
 
 interface LiveStreamInfo {
   hostSocketId: string;
@@ -796,7 +797,7 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
                         const base = serverUrl.replace(/\/$/, '');
                         const res = await fetch(`${base}/api/reports`, {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
+                          headers: getAuthHeaders(true),
                           body: JSON.stringify({
                             targetType: 'live',
                             targetId: currentHostId || '',

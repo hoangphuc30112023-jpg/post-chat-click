@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, BarChart3, Check, Flag, Flame, Heart, Hash, ImagePlus, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import { AtSign, BarChart3, Check, Flag, Flame, Heart, Hash, ImagePlus, Languages, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import type { ChatMessage, OnlineUser } from '../types';
+import type { AiChatSummaryResponse, AiTranslateResponse, ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
 import { MoodMascot } from './MoodMascot';
 import { getCurrentLocationTag } from '../utils/location';
 import { getAuthHeaders } from '../utils/notifications';
+
+interface AiSettingsOverride {
+  provider?: string;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+}
 
 interface Props {
   socket: Socket;
@@ -13,6 +20,45 @@ interface Props {
   username: string;
   onlineUsers: OnlineUser[];
   onOpenVoice?: () => void;
+  aiSettings?: AiSettingsOverride;
+}
+
+const TRANSLATE_LANGS = [
+  { code: 'vi', label: '🇻🇳 Tiếng Việt' },
+  { code: 'en', label: '🇺🇸 English' },
+  { code: 'ja', label: '🇯🇵 日本語' },
+  { code: 'ko', label: '🇰🇷 한국어' },
+  { code: 'zh', label: '🇨🇳 中文' },
+  { code: 'fr', label: '🇫🇷 Français' },
+  { code: 'es', label: '🇪🇸 Español' },
+];
+
+function resolveAiConfig(aiSettings?: AiSettingsOverride): AiSettingsOverride {
+  if (aiSettings && (aiSettings.provider || aiSettings.apiKey || aiSettings.model || aiSettings.baseUrl)) {
+    return {
+      provider: aiSettings.provider,
+      apiKey: aiSettings.apiKey,
+      model: aiSettings.model,
+      baseUrl: aiSettings.baseUrl,
+    };
+  }
+  try {
+    const raw = localStorage.getItem('omni_ai_settings');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          provider: typeof parsed.provider === 'string' ? parsed.provider : undefined,
+          apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : undefined,
+          model: typeof parsed.model === 'string' ? parsed.model : undefined,
+          baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : undefined,
+        };
+      }
+    }
+  } catch {
+    // ignore malformed storage
+  }
+  return {};
 }
 
 const STICKERS = [
@@ -62,7 +108,7 @@ function resizeChatImage(file: File): Promise<string> {
   });
 }
 
-export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice }: Props) {
+export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice, aiSettings }: Props) {
   const [rooms, setRooms] = useState<string[]>(['chung', 'game', 'youtube']);
   const [groups, setGroups] = useState<ChatGroup[]>([]);
   const [friends, setFriends] = useState<string[]>([]);
@@ -94,6 +140,18 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   const [typingUser, setTypingUser] = useState('');
   const [recording, setRecording] = useState(false);
   const [recordSecs, setRecordSecs] = useState(0);
+
+  // R4: AI Chat Summary & Realtime Multi-Language Translation
+  const [chatSummary, setChatSummary] = useState<AiChatSummaryResponse | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState('');
+  const [targetLang, setTargetLang] = useState<string>('vi');
+  const [autoTranslate, setAutoTranslate] = useState(false);
+  const [translations, setTranslations] = useState<Record<string, AiTranslateResponse>>({});
+  const [translatingKeys, setTranslatingKeys] = useState<Record<string, boolean>>({});
+  const [hiddenTranslations, setHiddenTranslations] = useState<Record<string, boolean>>({});
+  const inFlightTranslationsRef = useRef<Set<string>>(new Set());
+
   const recordTimerRef = useRef<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
@@ -185,6 +243,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
     setPinnedMsg(null);
     setSeenBy([]);
     setRoomError('');
+    setChatSummary(null);
+    setSummaryError('');
     joinCurrentRoom();
 
     const onHistory = ({ room, messages: hist, pinned }: { room: string; messages: ChatMessage[]; pinned?: ChatMessage | null }) => {
@@ -259,6 +319,102 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  const summarizeChat = async () => {
+    if (summaryLoading) return;
+    setSummaryLoading(true);
+    setSummaryError('');
+    const cfg = resolveAiConfig(aiSettings);
+    try {
+      const res = await fetch(`${serverUrl}/api/ai/summarize-chat`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          room: activeRoom,
+          username,
+          limit: 35,
+          ...(cfg.provider ? { provider: cfg.provider } : {}),
+          ...(cfg.apiKey ? { apiKey: cfg.apiKey } : {}),
+          ...(cfg.model ? { model: cfg.model } : {}),
+          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSummaryError(data.error || 'Không thể tóm tắt cuộc trò chuyện.');
+        return;
+      }
+      setChatSummary(data as AiChatSummaryResponse);
+    } catch {
+      setSummaryError('Lỗi kết nối khi tóm tắt bằng AI.');
+    } finally {
+      setSummaryLoading(false);
+    }
+  };
+
+  const translateMessage = async (msg: ChatMessage, langOverride?: string, toggleIfCached = false) => {
+    const cleanText = String(msg.text || '').trim();
+    if (!cleanText) return;
+    const lang = langOverride || targetLang;
+    const key = `${msg.id}:${lang}`;
+
+    if (translations[key]) {
+      if (toggleIfCached) {
+        setHiddenTranslations((prev) => ({ ...prev, [key]: !prev[key] }));
+      }
+      return;
+    }
+    if (inFlightTranslationsRef.current.has(key)) return;
+
+    inFlightTranslationsRef.current.add(key);
+    setTranslatingKeys((prev) => ({ ...prev, [key]: true }));
+    const cfg = resolveAiConfig(aiSettings);
+    try {
+      const res = await fetch(`${serverUrl}/api/ai/translate`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          text: cleanText,
+          targetLang: lang,
+          ...(cfg.provider ? { provider: cfg.provider } : {}),
+          ...(cfg.apiKey ? { apiKey: cfg.apiKey } : {}),
+          ...(cfg.model ? { model: cfg.model } : {}),
+          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.translatedText) {
+        setTranslations((prev) => ({ ...prev, [key]: data as AiTranslateResponse }));
+        setHiddenTranslations((prev) => ({ ...prev, [key]: false }));
+      }
+    } catch {
+      // ignore transient translate error
+    } finally {
+      inFlightTranslationsRef.current.delete(key);
+      setTranslatingKeys((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!autoTranslate) return;
+    const candidates = messages
+      .filter((m) => {
+        if (!m.text || !m.text.trim()) return false;
+        if (m.sender === 'System' || m.sender === 'Hệ thống') return false;
+        if (blockedUsers.includes(m.sender)) return false;
+        const key = `${m.id}:${targetLang}`;
+        return !translations[key] && !inFlightTranslationsRef.current.has(key);
+      })
+      .slice(-15);
+
+    for (const msg of candidates) {
+      void translateMessage(msg, targetLang);
+    }
+  }, [autoTranslate, targetLang, messages, blockedUsers, translations]);
 
   const [locSending, setLocSending] = useState(false);
 
@@ -695,39 +851,149 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
       </div>
 
       {/* Chat Pane */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
-        <div style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button
-              className="btn btn-secondary mobile-only"
-              style={{ padding: '4px 8px', fontSize: 12 }}
-              onClick={() => setMobileDrawerOpen(true)}
-              aria-label="Mở danh sách kênh và bạn bè"
-            >
-              <Users size={14} /> Kênh
-            </button>
-            <span style={{ fontWeight: 700 }}>{activeTitle}</span>
-            {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc', marginLeft: 4 }}>{typingUser} đang nhập...</span>}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, minWidth: 0, maxWidth: '100%' }}>
+        <div style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <button
+                className="btn btn-secondary mobile-only"
+                style={{ padding: '4px 8px', fontSize: 12 }}
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-label="Mở danh sách kênh và bạn bè"
+              >
+                <Users size={14} /> Kênh
+              </button>
+              <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeTitle}</span>
+              {typingUser && <span style={{ fontSize: 12, color: '#a5b4fc', marginLeft: 4 }}>{typingUser} đang nhập...</span>}
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', maxWidth: '100%' }}>
+              <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px', minWidth: 0, flex: '1 1 110px', maxWidth: 165 }}>
+                <Search size={13} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
+                <input
+                  className="input"
+                  style={{ border: 'none', background: 'transparent', padding: '4px 6px', fontSize: 12, minWidth: 0, width: '100%' }}
+                  placeholder="Tìm tin nhắn..."
+                  value={msgSearch}
+                  onChange={(e) => setMsgSearch(e.target.value)}
+                />
+              </div>
+              {onOpenVoice && (
+                <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={onOpenVoice} title="Gọi nhanh Audio/Video">
+                  <PhoneCall size={13} /> Gọi
+                </button>
+              )}
+            </div>
           </div>
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 8px' }}>
-              <Search size={13} color="var(--text-secondary)" />
-              <input
-                className="input"
-                style={{ border: 'none', background: 'transparent', padding: '4px 6px', fontSize: 12, width: 120 }}
-                placeholder="Tìm tin nhắn..."
-                value={msgSearch}
-                onChange={(e) => setMsgSearch(e.target.value)}
-              />
-            </div>
-            {onOpenVoice && (
-              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={onOpenVoice} title="Gọi nhanh Audio/Video">
-                <PhoneCall size={13} /> Gọi
+          {/* R4 AI Toolbar: Summary & Realtime Translation */}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-secondary"
+              style={{ padding: '4px 9px', fontSize: 12 }}
+              disabled={summaryLoading}
+              onClick={() => void summarizeChat()}
+              title="Tóm tắt hội thoại phòng chat bằng AI"
+            >
+              <Sparkles size={13} color="#a5b4fc" /> {summaryLoading ? 'Đang tóm tắt...' : '✨ Tóm tắt AI'}
+            </button>
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', maxWidth: '100%' }}>
+              <Languages size={13} color="var(--text-secondary)" />
+              <select
+                className="select"
+                aria-label="Ngôn ngữ đích dịch tin nhắn"
+                value={targetLang}
+                onChange={(e) => setTargetLang(e.target.value)}
+                style={{ width: 'auto', maxWidth: '100%', padding: '4px 8px', fontSize: 12 }}
+              >
+                {TRANSLATE_LANGS.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                className={`btn ${autoTranslate ? '' : 'btn-secondary'}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setAutoTranslate((v) => !v)}
+                aria-pressed={autoTranslate}
+              >
+                {autoTranslate ? 'Tự động dịch: Bật' : 'Tự động dịch'}
               </button>
-            )}
+            </div>
           </div>
         </div>
+
+        {(chatSummary || summaryError) && (
+          <div
+            style={{
+              background: 'rgba(99, 102, 241, 0.12)',
+              border: '1px solid rgba(99, 102, 241, 0.35)',
+              borderRadius: 10,
+              padding: '10px 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              fontSize: 12.5,
+              wordBreak: 'break-word',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <Sparkles size={14} color="#a5b4fc" />
+                <strong>Tóm tắt AI ({activeTitle})</strong>
+                {chatSummary && (
+                  <span
+                    className={`badge ${chatSummary.mode === 'local-fallback' ? '' : 'badge-green'}`}
+                    style={{ fontSize: 10.5 }}
+                  >
+                    {chatSummary.mode === 'local-fallback' ? 'local-fallback' : 'AI'}
+                  </span>
+                )}
+              </div>
+              <button
+                className="ghost-btn"
+                style={{ padding: 2 }}
+                aria-label="Đóng tóm tắt AI"
+                onClick={() => {
+                  setChatSummary(null);
+                  setSummaryError('');
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            {summaryError && <div style={{ color: '#fca5a5' }}>⚠️ {summaryError}</div>}
+
+            {chatSummary && (
+              <>
+                <div style={{ lineHeight: 1.45 }}>{chatSummary.summary}</div>
+                {Array.isArray(chatSummary.keyTopics) && chatSummary.keyTopics.length > 0 && (
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Chủ đề:</span>
+                    {chatSummary.keyTopics.map((topic, idx) => (
+                      <span key={idx} className="badge" style={{ fontSize: 11 }}>
+                        #{topic}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {Array.isArray(chatSummary.actionItems) && chatSummary.actionItems.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>Việc cần chú ý:</span>
+                    {chatSummary.actionItems.map((item, idx) => (
+                      <div key={idx} style={{ fontSize: 12, paddingLeft: 8, borderLeft: '2px solid rgba(165, 180, 252, 0.5)' }}>
+                        • {item}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {pinnedMsg && (
           <div style={{ background: 'rgba(45, 136, 255, 0.1)', border: '1px solid rgba(45, 136, 255, 0.3)', borderRadius: 8, padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
@@ -781,8 +1047,12 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
             .map((m) => {
             const isMe = m.sender === username;
             const stickerObj = m.sticker ? STICKERS.find((s) => s.id === m.sticker) : undefined;
+            const tKey = `${m.id}:${targetLang}`;
+            const cachedTranslation = translations[tKey];
+            const isTranslating = Boolean(translatingKeys[tKey]);
+            const isTranslationHidden = Boolean(hiddenTranslations[tKey]);
             return (
-              <div key={m.id} className={`msg-bubble ${isMe ? 'me' : ''}`}>
+              <div key={m.id} className={`msg-bubble ${isMe ? 'me' : ''}`} style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
                 <div style={{ fontSize: 11, opacity: 0.75, marginBottom: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <span>
                     {m.sender} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
@@ -928,7 +1198,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                   </a>
                 )}
                 {m.poll && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, minWidth: 210 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, width: '100%', maxWidth: 260, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 13.5 }}>{m.poll.question}</div>
                     {m.poll.options.map((opt, idx) => {
                       const voted = opt.votes.includes(username);
@@ -950,11 +1220,30 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                   <img
                     src={m.imageUrl}
                     alt="chat"
-                    style={{ maxWidth: 240, maxHeight: 240, borderRadius: 8, marginTop: 4, display: 'block' }}
+                    style={{ maxWidth: '100%', width: 240, maxHeight: 240, objectFit: 'cover', borderRadius: 8, marginTop: 4, display: 'block' }}
                   />
                 )}
                 {m.audioUrl && (
-                  <audio src={m.audioUrl} controls style={{ maxWidth: 220, height: 34, marginTop: 4 }} />
+                  <audio src={m.audioUrl} controls style={{ maxWidth: '100%', width: 220, height: 34, marginTop: 4 }} />
+                )}
+                {cachedTranslation && !isTranslationHidden && (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      padding: '5px 8px',
+                      borderRadius: 8,
+                      background: isMe ? 'rgba(0,0,0,0.22)' : 'rgba(99, 102, 241, 0.14)',
+                      border: '1px solid rgba(255,255,255,0.16)',
+                      fontSize: 12.5,
+                      lineHeight: 1.4,
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    <div style={{ fontSize: 10.5, opacity: 0.78, marginBottom: 2 }}>
+                      🌐 {cachedTranslation.detectedLang.toUpperCase()} → {cachedTranslation.targetLang.toUpperCase()}
+                    </div>
+                    <div>{cachedTranslation.translatedText}</div>
+                  </div>
                 )}
                 <div style={{ display: 'flex', gap: 4, marginTop: 5, alignItems: 'center', flexWrap: 'wrap' }}>
                   {[
@@ -986,6 +1275,28 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
                       </button>
                     );
                   })}
+                  {m.text && m.text.trim() && (
+                    <button
+                      onClick={() => void translateMessage(m, targetLang, true)}
+                      disabled={isTranslating}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                        fontSize: 11,
+                        padding: '2px 7px',
+                        borderRadius: 99,
+                        border: '1px solid rgba(255,255,255,0.28)',
+                        background: cachedTranslation && !isTranslationHidden ? 'rgba(99,102,241,0.45)' : 'rgba(15,23,42,0.36)',
+                        color: '#fff',
+                        cursor: 'pointer',
+                      }}
+                      title={`Dịch sang ${targetLang}`}
+                    >
+                      <Languages size={11} />
+                      {isTranslating ? '...' : cachedTranslation && !isTranslationHidden ? 'Ẩn dịch' : 'Dịch'}
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -1135,7 +1446,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice 
           </button>
           <input
             className="input"
-            style={{ flex: '1 1 160px', minWidth: 160 }}
+            style={{ flex: '1 1 120px', minWidth: 0 }}
             placeholder={recording ? `Đang ghi âm ${Math.floor(recordSecs / 60)}:${String(recordSecs % 60).padStart(2, '0')}... Bấm nút đỏ để gửi` : 'Nhập tin nhắn...'}
             value={input}
             onChange={(e) => {

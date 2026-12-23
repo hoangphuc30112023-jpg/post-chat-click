@@ -15,6 +15,7 @@ const {
   flushSaveSync,
   initPgStore,
 } = require('./store.cjs');
+const { createCollectiblesService } = require('./modules/collectibles.cjs');
 
 loadEnvFile();
 
@@ -1206,6 +1207,7 @@ app.post('/api/gamification/checkin', (req, res) => {
   g.points = (g.points || 0) + 20 + Math.min(g.streak * 2, 20);
   g.lastCheckIn = today;
   store.gamification[username] = g;
+  moduleCtx.trackProgress?.(username, 'checkins', 1);
   saveData(store);
   io.emit('points-updated', { username, points: g.points });
   res.json({
@@ -1396,17 +1398,19 @@ app.post('/api/shop/buy', (req, res) => {
     return res.status(400).json({ error: `Không đủ xu! Cần ${item.price} xu, bạn có ${g.points || 0} xu.` });
   }
 
+  collectibles.ensureUserInventory(username);
   g.points -= item.price;
-  cos.owned.push(item.id);
   if (item.type === 'frame') cos.activeFrame = item.id;
   if (item.type === 'badge') cos.activeBadge = item.id;
 
   store.gamification[username] = g;
   store.cosmetics[username] = cos;
+  collectibles.grantCollectibleToUser(username, item.id, 'shop');
+  const updatedCos = store.cosmetics[username];
   saveData(store);
-  io.emit('cosmetics-updated', { username, cosmetics: cos });
+  io.emit('cosmetics-updated', { username, cosmetics: updatedCos });
   io.emit('points-updated', { username, points: g.points });
-  res.json({ ok: true, points: g.points, cosmetics: cos });
+  res.json({ ok: true, points: g.points, cosmetics: updatedCos });
 });
 
 app.post('/api/shop/equip', (req, res) => {
@@ -1518,6 +1522,7 @@ app.post('/api/quests/claim', (req, res) => {
   g.points = (g.points || 0) + def.reward;
   store.gamification[username] = g;
   q.claimed.push(def.id);
+  moduleCtx.trackProgress?.(username, 'dailyQuest', 1);
   saveData(store);
   io.emit('points-updated', { username, points: g.points });
   res.json({
@@ -1670,7 +1675,7 @@ app.post('/api/posts', (req, res) => {
   }
   const cosBadge = store.cosmetics?.[canonicalAuthor]?.activeBadge;
   if (cosBadge) {
-    const item = SHOP_ITEMS.find((i) => i.id === cosBadge);
+    const item = collectibles.getCollectibleById(cosBadge) || SHOP_ITEMS.find((i) => i.id === cosBadge);
     if (item) serverBadges.push(item.name);
   }
 
@@ -1712,6 +1717,7 @@ app.post('/api/posts', (req, res) => {
   store.posts.unshift(newPost);
   capPosts();
   trackQuest(newPost.author, 'posts');
+  moduleCtx.trackProgress?.(newPost.author, 'posts', 1);
   saveData(store);
   io.emit('new-post', newPost);
   res.status(201).json(newPost);
@@ -1769,7 +1775,10 @@ app.post('/api/posts/:id/like', (req, res) => {
   }
   post.likedBy = Object.keys(post.reactions);
   post.likes = post.likedBy.length;
-  if (post.reactions[user]) trackQuest(user, 'reactions');
+  if (post.reactions[user]) {
+    trackQuest(user, 'reactions');
+    moduleCtx.trackProgress?.(user, 'reactions', 1);
+  }
   saveData(store);
   io.emit('post-updated', post);
   if (post.author && post.author !== user && post.reactions[user]) {
@@ -1862,6 +1871,7 @@ app.post('/api/stories', (req, res) => {
   };
   if (!store.stories) store.stories = [];
   store.stories.unshift(story);
+  moduleCtx.trackProgress?.(cleanAuthor, 'posts', 1);
   saveData(store);
   io.emit('stories-updated');
   res.status(201).json(story);
@@ -2101,7 +2111,7 @@ function checkRestRoomAccess(req, room, claimedActor = '') {
     const hasRegistered = participants.some((p) => isRegisteredUsername(p));
     const authUser = getAuthUser(req);
     if (authUser) {
-      if (isAdminUser(authUser) || participantsLower.includes(String(authUser.username || '').toLowerCase())) {
+      if (participantsLower.includes(String(authUser.username || '').toLowerCase())) {
         return { ok: true };
       }
       return { ok: false, status: 403, error: 'Bạn không có quyền truy cập cuộc trò chuyện riêng tư này.' };
@@ -2356,6 +2366,9 @@ app.post('/api/integrations/telegram', async (req, res) => {
   }
 });
 
+const DEFAULT_AI_SYSTEM_PROMPT =
+  'Bạn là trợ lý AI thông minh, thân thiện trong ứng dụng OmniHub. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.';
+
 // Multi-Provider AI Chat API (Google Gemini, OpenAI, Groq, Ollama/Custom)
 app.post('/api/ai/chat', async (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
@@ -2373,9 +2386,7 @@ app.post('/api/ai/chat', async (req, res) => {
 
   const resolvedGoogleModel = model === 'gemini-2.5-flash' ? 'gemini-3.5-flash-lite' : model;
 
-  const sysText =
-    systemPrompt ||
-    'Bạn là trợ lý AI thông minh, thân thiện trong ứng dụng OmniHub. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng.';
+  const sysText = systemPrompt || DEFAULT_AI_SYSTEM_PROMPT;
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
 
   if (provider === 'google') {
@@ -2519,21 +2530,38 @@ function broadcastVoiceRooms() {
   io.emit('voice-rooms-state', summary);
 }
 
+const voiceScreenShares = new Map(); // Map<roomId, Map<socketId, { sharing, streamId, username }>>
+const collectibles = createCollectiblesService({
+  store,
+  saveData,
+  io,
+  resolveCanonicalUsername,
+  SHOP_ITEMS,
+});
+let battlePassHooks = null;
+
 const moduleCtx = {
   store,
   saveData,
   onlineUsers,
   liveStreams,
   voiceRooms,
+  voiceScreenShares,
   activeCallPeers,
   getAuthUser,
   isAdminUser,
   resolveCanonicalUsername,
   requireOwnerOrGuest,
   requireSocketOwnerOrGuest,
+  checkRestRoomAccess,
+  validateAiBaseUrl,
+  DEFAULT_AI_SYSTEM_PROMPT,
   checkRateLimit,
   emitAppNotification,
+  createNotification: emitAppNotification,
   trackQuest,
+  trackProgress: (...args) => battlePassHooks?.trackProgress?.(...args),
+  collectibles,
   broadcastOnlineUsers,
   isSafeHttpOrDataUrl,
   LIVE_GIFTS,
@@ -2550,8 +2578,10 @@ function mountModule(relPath, ...args) {
       if (res && typeof res.attachSocket === 'function') {
         socketAttachHooks.push(res.attachSocket);
       }
+      return res;
     }
   }
+  return null;
 }
 
 function checkSocketRoomAccess(socket, roomName) {
@@ -2609,16 +2639,32 @@ function getRestrictedRoomAllowedSet(roomName) {
 
 io.on('connection', (socket) => {
   socket.data = socket.data || {};
+  const handshakeToken =
+    socket.handshake?.auth?.token ||
+    (String(socket.handshake?.headers?.authorization || '').startsWith('Bearer ')
+      ? String(socket.handshake.headers.authorization).slice(7)
+      : '');
+  if (handshakeToken) {
+    const decodedHandshake = verifyToken(String(handshakeToken));
+    if (decodedHandshake) {
+      const handshakeUser = store.users.find((u) => u.id === decodedHandshake.userId) || null;
+      if (handshakeUser) {
+        socket.data.authUser = handshakeUser;
+        socket.data.username = handshakeUser.username;
+      }
+    }
+  }
 
   socket.on('register-user', (payload) => {
     const data = typeof payload === 'string' ? { username: payload } : payload && typeof payload === 'object' ? payload : {};
     const { username, avatar, status, linkedAccounts } = data;
     const rawToken =
-      data.token ||
-      socket.handshake?.auth?.token ||
-      (String(socket.handshake?.headers?.authorization || '').startsWith('Bearer ')
-        ? String(socket.handshake.headers.authorization).slice(7)
-        : '');
+      data.token !== undefined
+        ? data.token || ''
+        : socket.handshake?.auth?.token ||
+          (String(socket.handshake?.headers?.authorization || '').startsWith('Bearer ')
+            ? String(socket.handshake.headers.authorization).slice(7)
+            : '');
 
     let authUser = null;
     if (rawToken) {
@@ -2856,6 +2902,7 @@ io.on('connection', (socket) => {
     if (store.messages[roomName].length > 200) store.messages[roomName] = store.messages[roomName].slice(-200);
     roomSeenBy.set(roomName, new Set([senderName]));
     trackQuest(senderName, 'messages');
+    moduleCtx.trackProgress?.(senderName, 'messages', 1);
     saveData(store);
     io.to(`chat:${roomName}`).emit('room-seen-update', { room: roomName, seenBy: [senderName] });
     io.to(`chat:${roomName}`).emit('new-message', msg);
@@ -3002,7 +3049,17 @@ io.on('connection', (socket) => {
     }
     if (!voiceRooms.has(cleanRoom)) voiceRooms.set(cleanRoom, new Map());
     const members = voiceRooms.get(cleanRoom);
-    const existingPeers = Array.from(members.values()).filter((p) => p.socketId !== socket.id);
+    const roomShares = voiceScreenShares.get(cleanRoom);
+    const existingPeers = Array.from(members.values())
+      .filter((p) => p.socketId !== socket.id)
+      .map((p) => {
+        const share = roomShares?.get(p.socketId);
+        return {
+          ...p,
+          screenSharing: Boolean(share?.sharing),
+          screenStreamId: share?.streamId || '',
+        };
+      });
     members.set(socket.id, { socketId: socket.id, username: actor, muted: false });
     socket.join(`voice:${cleanRoom}`);
     socket.emit('voice-existing-peers', { roomId: cleanRoom, peers: existingPeers });
@@ -3305,6 +3362,7 @@ io.on('connection', (socket) => {
         tab: 'live',
       });
     }
+    moduleCtx.trackProgress?.(senderKey, 'giftsSent', 1);
     saveData(store);
 
     socket.emit('live-points-updated', { points: senderStats.points });
@@ -3408,6 +3466,13 @@ async function startServer() {
   mountModule('./modules/reels.cjs', app, io, moduleCtx);
   mountModule('./modules/games.cjs', app, io, moduleCtx);
   mountModule('./modules/realtime.cjs', app, io, moduleCtx);
+  battlePassHooks = mountModule('./modules/battlepass.cjs', app, io, moduleCtx) || null;
+  mountModule('./modules/karaoke.cjs', app, io, moduleCtx);
+  mountModule('./modules/ai-companion.cjs', app, io, moduleCtx);
+  const marketHooks = mountModule('./modules/marketplace.cjs', app, io, moduleCtx);
+  if (marketHooks && typeof marketHooks.stopBackgroundTimers === 'function') {
+    server.on('close', () => marketHooks.stopBackgroundTimers());
+  }
 
   server.listen(PORT, () => {
     const addr = server.address();

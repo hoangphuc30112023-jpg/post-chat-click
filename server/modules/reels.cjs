@@ -141,6 +141,7 @@ function initReelsModule(app, io, ctx) {
 
     if (!st.reactions || typeof st.reactions !== 'object') st.reactions = {};
     st.reactions[actor] = reaction;
+    ctx.trackProgress?.(actor, 'reactions', 1);
     saveData(store);
     io.emit('stories-updated');
 
@@ -220,6 +221,7 @@ function initReelsModule(app, io, ctx) {
     if (typeof trackQuest === 'function') {
       trackQuest(canonicalAuthor, 'posts');
     }
+    ctx.trackProgress?.(canonicalAuthor, 'posts', 1);
     saveData(store);
     io.emit('reels-updated', store.reels);
     res.status(201).json(newReel);
@@ -263,6 +265,9 @@ function initReelsModule(app, io, ctx) {
 
     if (liked && typeof trackQuest === 'function') {
       trackQuest(actor, 'reactions');
+    }
+    if (liked) {
+      ctx.trackProgress?.(actor, 'reactions', 1);
     }
     saveData(store);
     io.emit('reel-updated', reel);

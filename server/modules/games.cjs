@@ -440,6 +440,7 @@ function initGamesModule(app, io, ctx) {
       if (winnerName !== BOT_NAME) {
         const winStats = getUserStats(winnerName);
         winStats.wins += 1;
+        ctx.trackProgress?.(winnerName, 'gamesWon', 1);
 
         if (room.vsBot) {
           const escrowed = room.escrow[winnerName] || 0;
@@ -716,6 +717,9 @@ function initGamesModule(app, io, ctx) {
 
     const reward = awardDailyCappedXu(canonicalUser, rawReward);
     const g = getOrInitGamification(canonicalUser);
+    if (reward > 0) {
+      ctx.trackProgress?.(canonicalUser, 'gamesWon', 1);
+    }
     saveData(store);
 
     res.json({

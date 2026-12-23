@@ -18,6 +18,7 @@ import {
   Search,
   Share2,
   Smile,
+  Sparkles,
   Square,
   Flame,
   ThumbsUp,
@@ -29,10 +30,11 @@ import {
   Youtube,
 } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
-import type { LinkedAccounts, LocationTag, Post, Story } from '../types';
+import type { AiFeedSummaryResponse, LinkedAccounts, LocationTag, Post, Story } from '../types';
 import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
 import { getCurrentLocationTag } from '../utils/location';
+import { getAuthHeaders } from '../utils/notifications';
 
 const ReelsPanel = lazy(() => import('./ReelsPanel').then((m) => ({ default: m.ReelsPanel })));
 
@@ -43,18 +45,6 @@ interface StoryItem extends Story {
 }
 
 const STORY_REACTIONS = ['❤️', '😂', '😮', '🔥', '👏'];
-
-function getAuthHeaders(includeJson = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (includeJson) headers['Content-Type'] = 'application/json';
-  try {
-    const token = localStorage.getItem('omni_token');
-    if (token) headers.Authorization = `Bearer ${token}`;
-  } catch {
-    // ignore storage access issues
-  }
-  return headers;
-}
 
 function normalizeReaction(r?: string): string {
   if (!r) return '';
@@ -177,6 +167,13 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [viewingStory, setViewingStory] = useState<StoryItem | null>(null);
   const [storyReply, setStoryReply] = useState('');
   const [storyNotice, setStoryNotice] = useState('');
+
+  // R4: Feed & Per-Post AI Summary
+  const [feedSummary, setFeedSummary] = useState<AiFeedSummaryResponse | null>(null);
+  const [feedSummaryLoading, setFeedSummaryLoading] = useState(false);
+  const [feedSummaryError, setFeedSummaryError] = useState('');
+  const [postSummaries, setPostSummaries] = useState<Record<string, AiFeedSummaryResponse>>({});
+  const [postSummaryLoading, setPostSummaryLoading] = useState<Record<string, boolean>>({});
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -552,22 +549,85 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     }
   };
 
+  const summarizeFeed = async () => {
+    if (feedSummaryLoading) return;
+    setFeedSummaryLoading(true);
+    setFeedSummaryError('');
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/ai/summarize-feed`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ username, limit: 10 }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedSummaryError(data.error || 'Không thể tóm tắt bảng tin.');
+        return;
+      }
+      setFeedSummary(data as AiFeedSummaryResponse);
+    } catch {
+      setFeedSummaryError('Lỗi kết nối khi tóm tắt bảng tin.');
+    } finally {
+      setFeedSummaryLoading(false);
+    }
+  };
+
+  const summarizePost = async (postId: string) => {
+    if (postSummaryLoading[postId]) return;
+    setPostSummaryLoading((prev) => ({ ...prev, [postId]: true }));
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/ai/summarize-feed`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ postId, username }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.summary) {
+        setPostSummaries((prev) => ({ ...prev, [postId]: data as AiFeedSummaryResponse }));
+      } else {
+        setShareMsg(data.error || 'Không thể tóm tắt bài viết.');
+        setTimeout(() => setShareMsg(''), 2500);
+      }
+    } catch {
+      setShareMsg('Lỗi kết nối khi tóm tắt bài viết.');
+      setTimeout(() => setShareMsg(''), 2500);
+    } finally {
+      setPostSummaryLoading((prev) => {
+        const next = { ...prev };
+        delete next[postId];
+        return next;
+      });
+    }
+  };
+
   return (
-    <div style={{ maxWidth: 640, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ width: '100%', maxWidth: 640, minWidth: 0, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Feed Section Sub-switcher: Bài viết | Reels */}
-      <div className="tab-strip" style={{ justifyContent: 'center' }}>
-        <button
-          className={`tab-item ${feedSection === 'posts' ? 'active' : ''}`}
-          onClick={() => setFeedSection('posts')}
-        >
-          <Newspaper size={15} /> Bài viết
-        </button>
-        <button
-          className={`tab-item ${feedSection === 'reels' ? 'active' : ''}`}
-          onClick={() => setFeedSection('reels')}
-        >
-          <Film size={15} /> Reels
-        </button>
+      <div className="tab-strip" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            className={`tab-item ${feedSection === 'posts' ? 'active' : ''}`}
+            onClick={() => setFeedSection('posts')}
+          >
+            <Newspaper size={15} /> Bài viết
+          </button>
+          <button
+            className={`tab-item ${feedSection === 'reels' ? 'active' : ''}`}
+            onClick={() => setFeedSection('reels')}
+          >
+            <Film size={15} /> Reels
+          </button>
+        </div>
+        {feedSection === 'posts' && (
+          <button
+            className="btn btn-secondary"
+            style={{ padding: '5px 10px', fontSize: 12, marginBottom: 4 }}
+            disabled={feedSummaryLoading}
+            onClick={() => void summarizeFeed()}
+          >
+            <Sparkles size={13} color="#a5b4fc" /> {feedSummaryLoading ? 'Đang tóm tắt...' : '✨ Tóm tắt Bảng tin'}
+          </button>
+        )}
       </div>
 
       {feedSection === 'reels' ? (
@@ -589,6 +649,59 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       ) : (
         <>
       {shareMsg && <div className="badge badge-green">{shareMsg}</div>}
+
+      {(feedSummary || feedSummaryError) && (
+        <div
+          className="card"
+          style={{
+            background: 'rgba(99, 102, 241, 0.12)',
+            border: '1px solid rgba(99, 102, 241, 0.35)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            wordBreak: 'break-word',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Sparkles size={15} color="#a5b4fc" />
+              <strong style={{ fontSize: 13.5 }}>Tóm tắt Bảng tin AI</strong>
+              {feedSummary && (
+                <span className={`badge ${feedSummary.mode === 'local-fallback' ? '' : 'badge-green'}`} style={{ fontSize: 10.5 }}>
+                  {feedSummary.mode === 'local-fallback' ? 'local-fallback' : 'AI'} · {feedSummary.postCount} bài
+                </span>
+              )}
+            </div>
+            <button
+              className="ghost-btn"
+              style={{ padding: 3 }}
+              aria-label="Đóng tóm tắt bảng tin"
+              onClick={() => {
+                setFeedSummary(null);
+                setFeedSummaryError('');
+              }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          {feedSummaryError && <div style={{ fontSize: 12.5, color: '#fca5a5' }}>⚠️ {feedSummaryError}</div>}
+          {feedSummary && (
+            <>
+              <div style={{ fontSize: 13, lineHeight: 1.5 }}>{feedSummary.summary}</div>
+              {Array.isArray(feedSummary.highlights) && feedSummary.highlights.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-secondary)' }}>Điểm nhấn nổi bật:</div>
+                  {feedSummary.highlights.map((h, idx) => (
+                    <div key={idx} style={{ fontSize: 12.5, paddingLeft: 8, borderLeft: '2px solid rgba(165, 180, 252, 0.5)' }}>
+                      • {h}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Stories 24h Strip */}
       <div style={{ display: 'flex', gap: 10, overflowX: 'auto', paddingBottom: 4 }}>
@@ -1118,11 +1231,11 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
             Xếp hạng
           </button>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 170 }}>
-          <Search size={14} color="var(--text-secondary)" />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 150px', minWidth: 0, maxWidth: 240 }}>
+          <Search size={14} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
           <input
             className="input"
-            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            style={{ padding: '6px 10px', fontSize: 12.5, minWidth: 0 }}
             placeholder="Tìm kiếm..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -1172,10 +1285,10 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         const ytId = post.videoUrl ? extractYouTubeId(post.videoUrl) : null;
 
         return (
-          <div key={post.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+          <div key={post.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
               <div
-                style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', minWidth: 0, flex: '1 1 180px' }}
                 onClick={() => setSelectedAuthor(post.author)}
                 title="Bấm để xem tất cả bài của tác giả này"
               >
@@ -1229,7 +1342,57 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
               </div>
             </div>
 
-            {post.content && <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{post.content}</div>}
+            {post.content && <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{post.content}</div>}
+
+            {postSummaries[post.id] && (
+              <div
+                style={{
+                  background: 'rgba(99, 102, 241, 0.1)',
+                  border: '1px solid rgba(99, 102, 241, 0.32)',
+                  borderRadius: 10,
+                  padding: '8px 10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                  fontSize: 12.5,
+                  wordBreak: 'break-word',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <Sparkles size={13} color="#a5b4fc" />
+                    <strong>Tóm tắt bài viết</strong>
+                    <span className={`badge ${postSummaries[post.id].mode === 'local-fallback' ? '' : 'badge-green'}`} style={{ fontSize: 10 }}>
+                      {postSummaries[post.id].mode === 'local-fallback' ? 'local-fallback' : 'AI'}
+                    </span>
+                  </div>
+                  <button
+                    className="ghost-btn"
+                    style={{ padding: 2 }}
+                    aria-label="Đóng tóm tắt bài viết"
+                    onClick={() =>
+                      setPostSummaries((prev) => {
+                        const next = { ...prev };
+                        delete next[post.id];
+                        return next;
+                      })
+                    }
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div style={{ lineHeight: 1.45 }}>{postSummaries[post.id].summary}</div>
+                {Array.isArray(postSummaries[post.id].highlights) && postSummaries[post.id].highlights.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {postSummaries[post.id].highlights.map((h, i) => (
+                      <div key={i} style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        • {h}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {post.location && (
               <a
@@ -1336,6 +1499,14 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 onClick={() => toggleBookmark(post.id)}
               >
                 <Bookmark size={14} /> {bookmarks.includes(post.id) ? 'Đã lưu' : 'Lưu'}
+              </button>
+              <button
+                className="ghost-btn"
+                disabled={Boolean(postSummaryLoading[post.id])}
+                onClick={() => void summarizePost(post.id)}
+                title="Tóm tắt bài viết bằng AI"
+              >
+                <Sparkles size={14} color="#a5b4fc" /> {postSummaryLoading[post.id] ? 'Đang tóm tắt...' : '✨ Tóm tắt'}
               </button>
               <button
                 className="ghost-btn"

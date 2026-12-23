@@ -6,6 +6,34 @@ import { startTestServer, jsonFetch, TMP_DIR } from './helpers/test-server.mjs';
 
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 
+const EXEMPT_THIRD_PARTY_HOSTS = [
+  'youtube.com',
+  'youtube-nocookie.com',
+  'googlevideo.com',
+  'ytimg.com',
+  'youtu.be',
+];
+
+function isExemptYoutubeSubrequest(rawUrl) {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    return EXEMPT_THIRD_PARTY_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
+function isExemptYoutubeConsoleError(params, msg) {
+  const frames = params?.stackTrace?.callFrames || [];
+  if (frames.some((f) => f?.url && isExemptYoutubeSubrequest(f.url))) {
+    return true;
+  }
+  const urls = String(msg || '').match(/https?:\/\/[^\s)'"<>]+/gi) || [];
+  return urls.length > 0 && urls.every((u) => isExemptYoutubeSubrequest(u));
+}
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -198,6 +226,38 @@ async function clickByText(cdp, selector, texts) {
   );
 }
 
+const TAB_CONFIG = {
+  feed: { primaryMobile: true, desktopLabels: ['đăng bài', 'feed'], mobileLabels: ['bài viết', 'feed'] },
+  youtube: { primaryMobile: true, desktopLabels: ['xem youtube', 'youtube'], mobileLabels: ['youtube'] },
+  live: { primaryMobile: true, desktopLabels: ['live stream', 'live'], mobileLabels: ['live'] },
+  voice: { primaryMobile: false, desktopLabels: ['voice & gọi điện', 'voice'], mobileLabels: ['gọi', 'call'] },
+  games: { primaryMobile: false, desktopLabels: ['mini-games', 'mini-game'], mobileLabels: ['game', 'games'] },
+  ai: { primaryMobile: false, desktopLabels: ['nhắn tin với ai', 'ai assistant'], mobileLabels: ['ai'] },
+  automation: { primaryMobile: false, desktopLabels: ['auto click & treo game', 'auto click'], mobileLabels: ['auto'] },
+  shop: { primaryMobile: false, desktopLabels: ['xu shop & xếp hạng', 'xu shop'], mobileLabels: ['shop'] },
+  account: { primaryMobile: false, desktopLabels: ['tài khoản & cài đặt', 'account'], mobileLabels: ['tôi', 'me'] },
+  chat: { primaryMobile: true, desktopLabels: ['nhắn tin', 'chat'], mobileLabels: ['chat'] },
+};
+
+async function switchToTab(cdp, viewportName, isMobile, tabKey) {
+  const tab = TAB_CONFIG[tabKey];
+  assert.ok(tab, `Unknown tab key: ${tabKey}`);
+  if (!isMobile) {
+    const clicked = await clickByText(cdp, '.sidebar .nav-btn', tab.desktopLabels);
+    assert.ok(clicked, `${viewportName}: could not find desktop nav button for ${tabKey}`);
+  } else if (tab.primaryMobile) {
+    const clicked = await clickByText(cdp, '.mobile-nav .mobile-nav-btn', tab.mobileLabels);
+    assert.ok(clicked, `${viewportName}: could not find mobile primary nav button for ${tabKey}`);
+  } else {
+    const openedMore = await clickByText(cdp, '.mobile-nav .mobile-nav-btn', ['thêm', 'more']);
+    assert.ok(openedMore, `${viewportName}: could not open mobile More drawer`);
+    await sleep(150);
+    const clicked = await clickByText(cdp, '.mobile-only button', tab.mobileLabels);
+    assert.ok(clicked, `${viewportName}: could not find mobile drawer button for ${tabKey}`);
+  }
+  await sleep(300);
+}
+
 async function checkViewport(baseUrl, { name, width, height, isMobile }) {
   console.log(`\n[browser-e2e] Running ${name} (${width}x${height})...`);
   const userDataDir = path.join(TMP_DIR, `chrome-e2e-${name.toLowerCase()}-${process.pid}-${Date.now()}`);
@@ -211,6 +271,8 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
 
     const pageErrors = [];
     const consoleErrors = [];
+    const failedNetworkRequests = [];
+    const requestsById = new Map();
 
     cdp.on('Runtime.exceptionThrown', (params) => {
       const desc =
@@ -223,9 +285,31 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
     cdp.on('Runtime.consoleAPICalled', (params) => {
       if (params.type === 'error') {
         const msg = (params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
-        if (!msg.includes('favicon.ico') && !msg.includes('youtube.com')) {
+        if (!msg.includes('favicon.ico') && !isExemptYoutubeConsoleError(params, msg)) {
           consoleErrors.push(msg);
         }
+      }
+    });
+
+    cdp.on('Network.requestWillBeSent', (params) => {
+      if (params?.requestId && params?.request?.url) {
+        requestsById.set(params.requestId, params.request.url);
+      }
+    });
+
+    cdp.on('Network.responseReceived', (params) => {
+      const status = params?.response?.status;
+      const url = params?.response?.url || requestsById.get(params.requestId) || '';
+      if (typeof status === 'number' && status >= 400 && !isExemptYoutubeSubrequest(url)) {
+        failedNetworkRequests.push(`HTTP ${status} ${url}`);
+      }
+    });
+
+    cdp.on('Network.loadingFailed', (params) => {
+      if (params?.canceled) return;
+      const url = requestsById.get(params.requestId) || '';
+      if (!isExemptYoutubeSubrequest(url)) {
+        failedNetworkRequests.push(`FAILED(${params.errorText || 'unknown'}) ${url}`);
       }
     });
 
@@ -246,6 +330,7 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
 
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
+    await cdp.send('Network.enable');
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width,
       height,
@@ -317,39 +402,15 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
 
     await assertNoOverflow('initial app-shell');
 
-    const tabMatchers = [
-      { key: 'feed', primaryMobile: true, desktopLabels: ['đăng bài', 'feed'], mobileLabels: ['bài viết', 'feed'] },
-      { key: 'youtube', primaryMobile: true, desktopLabels: ['xem youtube', 'youtube'], mobileLabels: ['youtube'] },
-      { key: 'live', primaryMobile: true, desktopLabels: ['live stream', 'live'], mobileLabels: ['live'] },
-      { key: 'voice', primaryMobile: false, desktopLabels: ['voice & gọi điện', 'voice'], mobileLabels: ['gọi', 'call'] },
-      { key: 'games', primaryMobile: false, desktopLabels: ['mini-games', 'mini-game'], mobileLabels: ['game', 'games'] },
-      { key: 'ai', primaryMobile: false, desktopLabels: ['nhắn tin với ai', 'ai assistant'], mobileLabels: ['ai'] },
-      { key: 'automation', primaryMobile: false, desktopLabels: ['auto click & treo game', 'auto click'], mobileLabels: ['auto'] },
-      { key: 'shop', primaryMobile: false, desktopLabels: ['xu shop & xếp hạng', 'xu shop'], mobileLabels: ['shop'] },
-      { key: 'account', primaryMobile: false, desktopLabels: ['tài khoản & cài đặt', 'account'], mobileLabels: ['tôi', 'me'] },
-      { key: 'chat', primaryMobile: true, desktopLabels: ['nhắn tin', 'chat'], mobileLabels: ['chat'] },
-    ];
+    // Verify all primary tabs mount cleanly with 0 crash and 0 overflow
+    const tabOrder = ['feed', 'youtube', 'live', 'voice', 'games', 'ai', 'automation', 'shop', 'account', 'chat'];
+    for (const tabKey of tabOrder) {
+      console.log(`[browser-e2e] ${name}: switching to ${tabKey}`);
+      await switchToTab(cdp, name, isMobile, tabKey);
+      await assertNoCrash(tabKey);
+      await assertNoOverflow(tabKey);
 
-    for (const tab of tabMatchers) {
-      console.log(`[browser-e2e] ${name}: switching to ${tab.key}`);
-      if (!isMobile) {
-        const clicked = await clickByText(cdp, '.sidebar .nav-btn', tab.desktopLabels);
-        assert.ok(clicked, `${name}: could not find desktop nav button for ${tab.key}`);
-      } else if (tab.primaryMobile) {
-        const clicked = await clickByText(cdp, '.mobile-nav .mobile-nav-btn', tab.mobileLabels);
-        assert.ok(clicked, `${name}: could not find mobile primary nav button for ${tab.key}`);
-      } else {
-        const openedMore = await clickByText(cdp, '.mobile-nav .mobile-nav-btn', ['thêm', 'more']);
-        assert.ok(openedMore, `${name}: could not open mobile More drawer`);
-        await sleep(150);
-        const clicked = await clickByText(cdp, '.mobile-only button', tab.mobileLabels);
-        assert.ok(clicked, `${name}: could not find mobile drawer button for ${tab.key}`);
-      }
-      await sleep(350);
-      await assertNoCrash(tab.key);
-      await assertNoOverflow(tab.key);
-
-      if (tab.key === 'feed') {
+      if (tabKey === 'feed') {
         const hasStoryBtn = await evalJs(
           cdp,
           `(document.body.innerText || '').includes('Tạo tin 24h') || (document.body.innerText || '').includes('Story')`
@@ -363,13 +424,202 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
       }
     }
 
-    // Notification Bell + test push
+    // R1: VoiceTab speaker/mic selectors check
+    console.log(`[browser-e2e] ${name}: checking VoiceTab selectors & channels`);
+    await switchToTab(cdp, name, isMobile, 'voice');
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Phòng Voice Game')`,
+      'VoiceTab channels rendered',
+      6000
+    );
+    await assertNoCrash('voice-controls');
+    await assertNoOverflow('voice-controls');
+
+    // R2 + R5: Shop -> Battle Pass / Weekly Quests / Achievements + SmartReminderBanner + Marketplace P2P
+    console.log(`[browser-e2e] ${name}: testing R2 Battle Pass, SmartReminderBanner & R5 Marketplace`);
+    await switchToTab(cdp, name, isMobile, 'shop');
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Xu Shop')`,
+      'ShopLeaderboardTab rendered',
+      6000
+    );
+    await assertNoOverflow('shop-smart-reminder');
+
+    const bpTabBtn = await clickByText(cdp, 'button', ['battle pass & nhiệm vụ', 'battle pass']);
+    assert.ok(bpTabBtn, `${name}: failed to click Battle Pass sub-tab`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Battle Pass Mùa 1')`,
+      'BattlePassPanel rendered',
+      6000
+    );
+    await assertNoCrash('shop-battlepass');
+    await assertNoOverflow('shop-battlepass');
+
+    const weeklyBtn = await clickByText(cdp, 'button', ['chuỗi nhiệm vụ tuần']);
+    assert.ok(weeklyBtn, `${name}: failed to click Weekly Quests sub-tab`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Hoàn thành')`,
+      'Weekly Quests panel rendered',
+      5000
+    );
+    await assertNoCrash('shop-weekly');
+    await assertNoOverflow('shop-weekly');
+
+    const achBtn = await clickByText(cdp, 'button', ['huy hiệu thành tựu']);
+    assert.ok(achBtn, `${name}: failed to click Achievements sub-tab`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Huy hiệu Thành tựu')`,
+      'Achievements panel rendered',
+      5000
+    );
+    await assertNoCrash('shop-achievements');
+    await assertNoOverflow('shop-achievements');
+
+    const marketBtn = await clickByText(cdp, 'button', ['chợ p2p & đấu giá', 'chợ p2p']);
+    assert.ok(marketBtn, `${name}: failed to click Marketplace P2P sub-tab`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Chợ P2P, Đấu giá Xu')`,
+      'MarketplacePanel rendered',
+      6000
+    );
+    await assertNoCrash('shop-marketplace');
+    await assertNoOverflow('shop-marketplace');
+
+    for (const mTab of ['đấu giá xu', 'kho & đăng bán', 'lịch sử', 'chợ niêm yết']) {
+      const clicked = await clickByText(cdp, '.tab-strip .tab-item', [mTab]);
+      assert.ok(clicked, `${name}: failed to click Marketplace sub-tab ${mTab}`);
+      await sleep(200);
+      await assertNoCrash(`market-${mTab}`);
+      await assertNoOverflow(`market-${mTab}`);
+    }
+
+    // R3: YouTube -> Karaoke Room -> select & play preset track
+    console.log(`[browser-e2e] ${name}: testing R3 Karaoke Room`);
+    await switchToTab(cdp, name, isMobile, 'youtube');
+    const karaokeModeBtn = await clickByText(cdp, 'button', ['phòng karaoke']);
+    assert.ok(karaokeModeBtn, `${name}: failed to switch to Karaoke mode`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Phòng Karaoke Đồng Bộ') && (document.body.innerText || '').includes('Cực Quang Đêm')`,
+      'KaraokePanel presets loaded',
+      8000
+    );
+    await assertNoCrash('youtube-karaoke');
+    await assertNoOverflow('youtube-karaoke');
+
+    const selectPresetBtn = await clickByText(cdp, 'button', ['chọn']);
+    assert.ok(selectPresetBtn, `${name}: failed to select Karaoke preset track`);
+    await waitForCondition(
+      cdp,
+      `!(document.body.innerText || '').includes('Chưa có bài hát đang phát')`,
+      'Karaoke track selected',
+      6000
+    );
+    const playKaraokeBtn = await clickByText(cdp, 'button', ['phát']);
+    assert.ok(playKaraokeBtn, `${name}: failed to click Karaoke Play`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Đang phát đồng bộ')`,
+      'Karaoke playing state synced',
+      6000
+    );
+    await assertNoCrash('youtube-karaoke-playing');
+    await assertNoOverflow('youtube-karaoke-playing');
+
+    // R4: AI Companion (Chat AI summary & translate, Feed AI summary, AI Pet interact)
+    console.log(`[browser-e2e] ${name}: testing R4 AI Companion (Chat, Feed, AI Pet)`);
+    await switchToTab(cdp, name, isMobile, 'chat');
+    await waitForCondition(
+      cdp,
+      `Boolean(document.querySelector('input[placeholder="Nhập tin nhắn..."]'))`,
+      'ChatTab input rendered',
+      6000
+    );
+    const chatSummaryBtn = await clickByText(cdp, 'button', ['✨ tóm tắt ai', 'tóm tắt ai']);
+    assert.ok(chatSummaryBtn, `${name}: failed to click Chat AI summary`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Tóm tắt AI (')`,
+      'Chat AI summary card rendered',
+      6000
+    );
+
+    const chatSent = await evalJs(
+      cdp,
+      `(() => {
+        const input = document.querySelector('input[placeholder="Nhập tin nhắn..."]');
+        if (!input) return false;
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'Hello AI translation test');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`
+    );
+    assert.ok(chatSent, `${name}: failed to type chat message`);
+    await clickByText(cdp, 'button', ['gửi']);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Hello AI translation test')`,
+      'Chat message appeared',
+      6000
+    );
+    const translateBtn = await clickByText(cdp, '.msg-bubble button', ['dịch']);
+    assert.ok(translateBtn, `${name}: failed to click message Translate button`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('🌐')`,
+      'Chat message translation rendered',
+      6000
+    );
+    await assertNoCrash('chat-ai-companion');
+    await assertNoOverflow('chat-ai-companion');
+
+    await switchToTab(cdp, name, isMobile, 'feed');
+    await clickByText(cdp, '.tab-strip .tab-item', ['bài viết']);
+    await sleep(200);
+    const feedSummaryBtn = await clickByText(cdp, 'button', ['✨ tóm tắt bảng tin', 'tóm tắt bảng tin']);
+    assert.ok(feedSummaryBtn, `${name}: failed to click Feed AI summary`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Tóm tắt Bảng tin AI')`,
+      'Feed AI summary card rendered',
+      6000
+    );
+    await assertNoCrash('feed-ai-summary');
+    await assertNoOverflow('feed-ai-summary');
+
+    await switchToTab(cdp, name, isMobile, 'ai');
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Thiện cảm') && (document.body.innerText || '').includes('Năng lượng')`,
+      'AiChatTab Pet Companion rendered',
+      6000
+    );
+    const petBtn = await clickByText(cdp, 'button', ['vuốt ve']);
+    assert.ok(petBtn, `${name}: failed to click AI Pet Vuốt ve`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('💬')`,
+      'AI Pet reply rendered',
+      6000
+    );
+    await assertNoCrash('ai-pet-companion');
+    await assertNoOverflow('ai-pet-companion');
+
+    // Notification Bell + dynamic guest username for /api/push/test
     console.log(`[browser-e2e] ${name}: testing notification bell & /api/push/test`);
+    const activeGuestName = (await evalJs(cdp, `localStorage.getItem('omni_user') || 'Player1'`)) || 'Player1';
     const notifTestRes = await jsonFetch(`${baseUrl}/api/push/test`, {
       method: 'POST',
-      body: { username: 'Player1' },
+      body: { username: activeGuestName },
     });
-    assert.equal(notifTestRes.status, 200, 'POST /api/push/test failed');
+    assert.equal(notifTestRes.status, 200, `POST /api/push/test failed for ${activeGuestName}`);
     await sleep(400);
 
     const bellClicked = await clickByText(cdp, 'header.topbar button', ['thông báo', 'notifications']);
@@ -385,13 +635,7 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
 
     // Switch to Games tab and play a Caro 3x3 vs Bot round
     console.log(`[browser-e2e] ${name}: playing Mini-Game Caro 3x3 vs Bot`);
-    if (!isMobile) {
-      await clickByText(cdp, '.sidebar .nav-btn', ['mini-games', 'mini-game']);
-    } else {
-      await clickByText(cdp, '.mobile-nav .mobile-nav-btn', ['thêm', 'more']);
-      await sleep(150);
-      await clickByText(cdp, '.mobile-only button', ['game', 'games']);
-    }
+    await switchToTab(cdp, name, isMobile, 'games');
     await waitForCondition(
       cdp,
       `(() => {
@@ -439,7 +683,12 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
 
     assert.deepEqual(pageErrors, [], `${name} had uncaught page errors: ${pageErrors.join(' | ')}`);
     assert.deepEqual(consoleErrors, [], `${name} had console.error logs: ${consoleErrors.join(' | ')}`);
-    console.log(`[browser-e2e] ${name} PASSED!`);
+    assert.deepEqual(
+      failedNetworkRequests,
+      [],
+      `${name} had failed app/media network requests: ${failedNetworkRequests.join(' | ')}`
+    );
+    console.log(`[browser-e2e] ${name} PASSED (0 errors, 0 failed network requests)!`);
   } finally {
     if (cdp) cdp.close();
     if (chrome?.proc && !chrome.proc.killed) {
@@ -467,7 +716,9 @@ async function checkRenderHealth() {
     clearTimeout(timer);
     const data = await res.json().catch(() => null);
     console.log(`[browser-e2e] Render health (${url}): HTTP ${res.status}`, data);
+    assert.equal(res.status, 200, `Render /api/health returned HTTP ${res.status}`);
   } catch (err) {
+    if (err?.name === 'AssertionError') throw err;
     console.warn(`[browser-e2e] Render health check skipped/unreachable: ${err.message}`);
   }
 }

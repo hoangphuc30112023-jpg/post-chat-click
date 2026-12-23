@@ -32,6 +32,9 @@ const BADGE_LABELS: Record<string, string> = {
   'badge-vip': 'VIP',
   'badge-streamer': 'Idol Live',
   'badge-legend': 'Huyền Thoại',
+  'badge-bp-challenger': 'Chiến Binh S1',
+  'badge-bp-vip1': 'Royal Pass',
+  'badge-bp-maestro': 'Nhạc Trưởng',
 };
 
 export function UserProfileModal({ serverUrl, currentUser, targetUser, onClose, onOpenChat }: Props) {

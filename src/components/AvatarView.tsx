@@ -42,6 +42,22 @@ const FRAME_STYLES: Record<string, { border: string; boxShadow: string }> = {
     border: '2.5px solid #10b981',
     boxShadow: '0 0 12px rgba(16,185,129,0.8), 0 0 4px rgba(52,211,153,0.9)',
   },
+  'frame-bp-cyber': {
+    border: '2.5px solid #06b6d4',
+    boxShadow: '0 0 13px rgba(6,182,212,0.85), 0 0 5px rgba(59,130,246,0.9)',
+  },
+  'frame-bp-aurora': {
+    border: '2.5px solid #22d3ee',
+    boxShadow: '0 0 14px rgba(34,211,238,0.85), 0 0 6px rgba(16,185,129,0.85)',
+  },
+  'frame-bp-dragon': {
+    border: '2.5px solid #f97316',
+    boxShadow: '0 0 14px rgba(249,115,22,0.9), 0 0 6px rgba(234,179,8,0.9)',
+  },
+  'frame-bp-celestial': {
+    border: '2.5px solid #6366f1',
+    boxShadow: '0 0 15px rgba(99,102,241,0.9), 0 0 7px rgba(236,72,153,0.85)',
+  },
 };
 
 export function AvatarView({
