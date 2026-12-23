@@ -3652,6 +3652,17 @@ io.on('connection', (socket) => {
     });
   });
 
+  socket.on('whiteboard:draw', ({ room, stroke } = {}) => {
+    const cleanRoom = String(room || 'chung').trim() || 'chung';
+    if (!stroke || typeof stroke !== 'object') return;
+    socket.to(`chat:${cleanRoom}`).emit('whiteboard:draw', { room: cleanRoom, stroke });
+  });
+
+  socket.on('whiteboard:clear', ({ room } = {}) => {
+    const cleanRoom = String(room || 'chung').trim() || 'chung';
+    socket.to(`chat:${cleanRoom}`).emit('whiteboard:clear', { room: cleanRoom });
+  });
+
   for (const attachFn of socketAttachHooks) {
     attachFn(socket, io, moduleCtx);
   }
@@ -3701,6 +3712,7 @@ async function startServer() {
   battlePassHooks = mountModule('./modules/battlepass.cjs', app, io, moduleCtx) || null;
   mountModule('./modules/karaoke.cjs', app, io, moduleCtx);
   mountModule('./modules/ai-companion.cjs', app, io, moduleCtx);
+  mountModule('./modules/clans.cjs', app, io, moduleCtx);
   const marketHooks = mountModule('./modules/marketplace.cjs', app, io, moduleCtx);
   if (marketHooks && typeof marketHooks.stopBackgroundTimers === 'function') {
     server.on('close', () => marketHooks.stopBackgroundTimers());

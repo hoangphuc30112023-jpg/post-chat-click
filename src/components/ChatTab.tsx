@@ -7,6 +7,7 @@ import { MoodMascot } from './MoodMascot';
 import { getCurrentLocationTag } from '../utils/location';
 import { getAuthHeaders } from '../utils/notifications';
 import { uploadMediaDataUrl } from '../utils/upload';
+import { WhiteboardModal } from './WhiteboardModal';
 
 interface AiSettingsOverride {
   provider?: string;
@@ -132,6 +133,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [notesMap, setNotesMap] = useState<Record<string, { text: string; expiresAt: number }>>({});
   const [noteInput, setNoteInput] = useState('');
   const [showStickers, setShowStickers] = useState(false);
+  const [showWhiteboard, setShowWhiteboard] = useState(false);
   const [showQuickTools, setShowQuickTools] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [selfDestruct, setSelfDestruct] = useState(false);
@@ -1476,6 +1478,32 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           >
             <Plus size={13} /> Emoji &amp; Lệnh
           </button>
+          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
+            <ImagePlus size={14} />
+          </button>
+          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={sendLocation} disabled={locSending} title="Gửi vị trí đang đứng">
+            <MapPin size={14} color={locSending ? '#facc15' : undefined} />
+          </button>
+          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={sendQuickPoll} title="Tạo bình chọn">
+            <BarChart3 size={14} />
+          </button>
+          <input ref={imgInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageSend} />
+          <button
+            className={`btn ${recording ? 'btn-danger' : 'btn-secondary'}`}
+            style={{ padding: '4px 8px', fontSize: 12 }}
+            onClick={toggleVoiceRecord}
+            title="Ghi âm tin nhắn thoại"
+          >
+            {recording ? <Square size={14} /> : <Mic size={14} />}
+          </button>
+          <button
+            className="btn btn-secondary"
+            style={{ padding: '4px 8px', fontSize: 12 }}
+            onClick={() => setShowWhiteboard(true)}
+            title="Mở bảng vẽ chung realtime"
+          >
+            🎨 Bảng vẽ
+          </button>
         </div>
 
         {showQuickTools && (
@@ -1535,28 +1563,10 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
-            <ImagePlus size={16} />
-          </button>
-          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={sendLocation} disabled={locSending} title="Gửi vị trí đang đứng">
-            <MapPin size={16} color={locSending ? '#facc15' : undefined} />
-          </button>
-          <button className="btn btn-secondary" style={{ padding: '8px 10px' }} onClick={sendQuickPoll} title="Tạo bình chọn">
-            <BarChart3 size={16} />
-          </button>
-          <input ref={imgInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageSend} />
-          <button
-            className={`btn ${recording ? 'btn-danger' : 'btn-secondary'}`}
-            style={{ padding: '8px 10px' }}
-            onClick={toggleVoiceRecord}
-            title="Ghi âm tin nhắn thoại"
-          >
-            {recording ? <Square size={15} /> : <Mic size={16} />}
-          </button>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'nowrap' }}>
           <input
             className="input"
-            style={{ flex: '1 1 80px', minWidth: 0 }}
+            style={{ flex: 1, minWidth: 0 }}
             placeholder={recording ? `Đang ghi âm ${Math.floor(recordSecs / 60)}:${String(recordSecs % 60).padStart(2, '0')}... Bấm nút đỏ để gửi` : 'Nhập tin nhắn...'}
             value={input}
             onChange={(e) => {
@@ -1565,11 +1575,22 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
             }}
             onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
           />
-          <button className="btn" onClick={sendMessage}>
+          <button className="btn" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} onClick={sendMessage}>
             <Send size={15} /> Gửi
           </button>
         </div>
       </div>
+      {showWhiteboard && (
+        <WhiteboardModal
+          socket={socket}
+          room={activeRoom}
+          serverUrl={serverUrl}
+          onSendToChat={(imageUrl) => {
+            socket.emit('send-message', { room: activeRoom, sender: username, text: '🎨 Đã chia sẻ một bức vẽ!', imageUrl });
+          }}
+          onClose={() => setShowWhiteboard(false)}
+        />
+      )}
     </div>
   );
 }

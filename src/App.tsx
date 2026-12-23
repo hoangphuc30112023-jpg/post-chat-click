@@ -183,6 +183,8 @@ export default function App() {
   const [facebookOAuthReady, setFacebookOAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
   const [showOnboarding, setShowOnboarding] = useState(() => localStorage.getItem('omni_onboarding_done') !== '1');
+  const [showMobileSearch, setShowMobileSearch] = useState(false);
+  const [themeToast, setThemeToast] = useState('');
   const [incomingCall, setIncomingCall] = useState<IncomingCallPayload | null>(null);
   const [pendingAcceptedCall, setPendingAcceptedCall] = useState<IncomingCallPayload | null>(null);
 
@@ -201,8 +203,16 @@ export default function App() {
 
   const cycleTheme = () => {
     const order: Array<'dark' | 'neon' | 'emerald' | 'light'> = ['dark', 'neon', 'emerald', 'light'];
+    const labels: Record<'dark' | 'neon' | 'emerald' | 'light', string> = {
+      dark: 'Midnight Dark',
+      neon: 'Cyberpunk Neon',
+      emerald: 'Emerald Gaming',
+      light: 'Clean Light',
+    };
     const next = order[(order.indexOf(theme) + 1) % order.length];
     changeTheme(next);
+    setThemeToast(`Giao diện: ${labels[next]}`);
+    window.setTimeout(() => setThemeToast(''), 1800);
   };
 
   const changeAccent = (hex: string) => {
@@ -930,9 +940,17 @@ export default function App() {
             <span className="topbar-title">{TRANSLATIONS[lang].nav[activeTab]}</span>
           </div>
 
-          {/* Global Search */}
-          <div style={{ position: 'relative', flex: 1, maxWidth: 320, margin: '0 12px', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 10px' }}>
+          {/* Global Search (Desktop inline, Mobile toggle) */}
+          <button
+            className="ghost-btn mobile-only"
+            aria-label="Mở tìm kiếm"
+            style={{ padding: '6px 8px', marginLeft: 'auto', marginRight: 4 }}
+            onClick={() => setShowMobileSearch((v) => !v)}
+          >
+            <Search size={16} />
+          </button>
+          <div className="desktop-only" style={{ position: 'relative', flex: 1, maxWidth: 320, margin: '0 12px', minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '0 10px', width: '100%' }}>
               <Search size={14} color="var(--text-secondary)" />
               <input
                 className="input"
@@ -1182,6 +1200,43 @@ export default function App() {
         </header>
 
         <div className="content-area">
+          {showMobileSearch && (
+            <div className="mobile-only" style={{ flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', background: 'var(--bg-card-solid)', border: '1px solid var(--border-bright)', borderRadius: 10, padding: '4px 10px' }}>
+                <Search size={15} color="var(--text-secondary)" />
+                <input
+                  className="input"
+                  style={{ border: 'none', padding: '6px 8px', fontSize: 13, background: 'transparent' }}
+                  placeholder="Tìm người, nhóm, bài viết..."
+                  value={globalQuery}
+                  onChange={(e) => setGlobalQuery(e.target.value)}
+                />
+                <button aria-label="Đóng tìm kiếm" className="ghost-btn" style={{ padding: 4 }} onClick={() => { setGlobalQuery(''); setGlobalResults(null); setShowMobileSearch(false); }}>
+                  <X size={14} />
+                </button>
+              </div>
+              {globalResults && (
+                <div className="card" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                  {globalResults.users.length === 0 && globalResults.groups.length === 0 && globalResults.posts.length === 0 && (
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Không tìm thấy kết quả nào.</div>
+                  )}
+                  {globalResults.users.map((u) => (
+                    <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, padding: '4px 6px', borderRadius: 6, background: 'var(--bg-input)' }}>
+                      <strong>{u.username}</strong>
+                      <button className="ghost-btn" style={{ padding: '2px 8px', fontSize: 11.5 }} onClick={() => { setProfileTarget(u.username); setShowMobileSearch(false); }}>
+                        Xem
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {themeToast && (
+            <div className="badge" style={{ position: 'fixed', top: 60, right: 16, zIndex: 95, background: 'var(--bg-card-solid)', border: '1px solid var(--accent)', padding: '6px 12px', boxShadow: '0 8px 24px rgba(0,0,0,0.4)' }}>
+              🎨 {themeToast}
+            </div>
+          )}
           {!isOnline && !offlineBannerDismissed && (
             <div className="offline-banner" role="status">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1236,12 +1291,12 @@ export default function App() {
             <div
               className="card"
               style={{
-                marginBottom: 12,
-                padding: '10px 14px',
+                marginBottom: 8,
+                padding: '8px 12px',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                gap: 12,
+                gap: 10,
                 flexWrap: 'wrap',
                 borderColor: 'rgba(139, 92, 246, 0.4)',
                 background: 'linear-gradient(135deg, rgba(139,92,246,0.12), rgba(56,189,248,0.08))',
@@ -1274,13 +1329,15 @@ export default function App() {
               </button>
             </div>
           )}
-          <SmartReminderBanner
-            username={username}
-            serverUrl={apiSettings.serverUrl}
-            socket={socket}
-            activeTab={activeTab}
-            onNavigateTab={setActiveTab}
-          />
+          {activeTab !== 'shop' && (
+            <SmartReminderBanner
+              username={username}
+              serverUrl={apiSettings.serverUrl}
+              socket={socket}
+              activeTab={activeTab}
+              onNavigateTab={setActiveTab}
+            />
+          )}
           <ErrorBoundary resetKey={activeTab}>
           <Suspense fallback={<div className="card" style={{ textAlign: 'center', padding: 24, color: 'var(--text-secondary)' }}>Đang tải...</div>}>
           {activeTab === 'chat' && (

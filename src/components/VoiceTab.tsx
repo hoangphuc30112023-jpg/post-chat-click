@@ -21,6 +21,7 @@ import {
 import type { Socket } from 'socket.io-client';
 import type { OnlineUser, RemoteScreenState, VoicePeer } from '../types';
 import { AvatarView } from './AvatarView';
+import { WhiteboardModal } from './WhiteboardModal';
 import { KaraokePanel } from './KaraokePanel';
 import { startRingtone, stopRingtone } from '../utils/sound';
 import {
@@ -1166,7 +1167,30 @@ export function VoiceTab({
         ))}
 
       <FocusPomodoroCard username={username} serverUrl={serverUrl || ''} />
+      <VoiceWhiteboardButton socket={socket} serverUrl={serverUrl || ''} />
     </div>
+  );
+}
+
+function VoiceWhiteboardButton({ socket, serverUrl }: { socket: Socket; serverUrl: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 14.5 }}>🎨 Bảng vẽ chung (Shared Whiteboard)</div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+            Vẽ tay realtime cùng bạn bè trong khi gọi Voice/Video.
+          </div>
+        </div>
+        <button className="btn btn-secondary" onClick={() => setOpen(true)}>
+          🎨 Mở Bảng vẽ
+        </button>
+      </div>
+      {open && (
+        <WhiteboardModal socket={socket} room="voice-chung" serverUrl={serverUrl} onClose={() => setOpen(false)} />
+      )}
+    </>
   );
 }
 

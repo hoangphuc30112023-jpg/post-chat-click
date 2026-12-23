@@ -3,6 +3,7 @@ import { Award, Check, CheckCircle2, Coins, Crown, Flame, Gift, RotateCw, Shoppi
 import type { Socket } from 'socket.io-client';
 import { AvatarView } from './AvatarView';
 import { BattlePassPanel } from './BattlePassPanel';
+import { ClanPanel } from './ClanPanel';
 import { MarketplacePanel } from './MarketplacePanel';
 import type { TabId, UserCosmetics } from '../types';
 import { getAuthHeaders } from '../utils/notifications';
@@ -135,7 +136,7 @@ export function ShopLeaderboardTab({
   onNavigateTab,
   onRequireLogin,
 }: Props) {
-  const [subTab, setSubTab] = useState<'shop' | 'battlepass' | 'market' | 'quests' | 'wheel' | 'leaderboard'>('shop');
+  const [subTab, setSubTab] = useState<'shop' | 'battlepass' | 'market' | 'clans' | 'quests' | 'wheel' | 'leaderboard'>('shop');
   const [items, setItems] = useState<ShopItem[]>([]);
   const [quests, setQuests] = useState<QuestItem[]>([]);
   const [points, setPoints] = useState(0);
@@ -397,6 +398,9 @@ export function ShopLeaderboardTab({
           </button>
           <button className={`btn ${subTab === 'market' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('market')}>
             ⚖️ Chợ P2P &amp; Đấu giá
+          </button>
+          <button className={`btn ${subTab === 'clans' ? '' : 'btn-secondary'}`} onClick={() => setSubTab('clans')}>
+            🏰 Bang Hội
           </button>
           <button
             className={`btn ${subTab === 'quests' ? '' : 'btn-secondary'}`}
@@ -705,6 +709,17 @@ export function ShopLeaderboardTab({
             {spinning ? 'Đang quay...' : freeSpinAvailable ? 'Quay Miễn Phí Ngay' : 'Quay Tiếp (5 xu)'}
           </button>
         </div>
+      )}
+
+      {subTab === 'clans' && (
+        <ClanPanel
+          serverUrl={serverUrl}
+          username={username}
+          socket={socket}
+          onPointsUpdated={(pts) => {
+            emitPoints(pts);
+          }}
+        />
       )}
 
       {subTab === 'leaderboard' && (
