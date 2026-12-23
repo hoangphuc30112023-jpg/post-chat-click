@@ -10,7 +10,7 @@ export const TRANSLATIONS = {
       voice: 'Voice & Gọi điện',
       games: 'Mini-Games',
       ai: 'Nhắn tin với AI',
-      automation: 'Auto Click & Treo Ứng Dụng',
+      automation: 'Auto & Treo Ứng Dụng',
       shop: 'Xu Shop & Xếp hạng',
       account: 'Tài khoản & Cài đặt',
     },

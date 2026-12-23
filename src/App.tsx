@@ -1407,7 +1407,7 @@ export default function App() {
               }}
             />
           )}
-          {activeTab === 'automation' && <AutomationTab />}
+          {activeTab === 'automation' && <AutomationTab serverUrl={apiSettings.serverUrl} />}
           {activeTab === 'shop' && (
             <ShopLeaderboardTab
               serverUrl={apiSettings.serverUrl}

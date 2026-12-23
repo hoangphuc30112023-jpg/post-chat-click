@@ -38,7 +38,7 @@ const DEFAULT_PROFILES: AutomationProfile[] = [
   },
 ];
 
-export function AutomationTab() {
+export function AutomationTab({ serverUrl }: { serverUrl?: string } = {}) {
   const isElectron = !!window.omniNative?.isElectron;
   const isAndroid = Capacitor.getPlatform() === 'android';
   const [androidCaps, setAndroidCaps] = useState<{
@@ -207,8 +207,10 @@ export function AutomationTab() {
       setAppKeepSeconds((s) => s + 1);
     }, 1000);
     const pingMs = Math.max(10, afkIntervalSec) * 1000;
+    const base = (serverUrl || localStorage.getItem('omni_server') || '').trim().replace(/\/$/, '');
+    const healthUrl = base ? `${base}/api/health` : '/api/health';
     appPingTimerRef.current = window.setInterval(() => {
-      fetch('/api/health', { cache: 'no-store' })
+      fetch(healthUrl, { cache: 'no-store' })
         .then(() => setKeepAlivePings((c) => c + 1))
         .catch(() => {});
     }, pingMs);
@@ -401,6 +403,7 @@ export function AutomationTab() {
               <input
                 type="checkbox"
                 id="useCoords"
+                style={{ accentColor: 'var(--accent)', width: 15, height: 15 }}
                 checked={config.useCoords}
                 onChange={(e) => setConfig({ ...config, useCoords: e.target.checked })}
               />
@@ -430,7 +433,7 @@ export function AutomationTab() {
               <MousePointerClick size={18} color="#a5b4fc" /> Auto Click Windows (Desktop Only)
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Tính năng Auto Click phần cứng sử dụng Win32 API (`user32.dll`) và chỉ hoạt động trên phiên bản <strong>Post Chat Click Desktop (Windows)</strong>.
+              Tính năng Auto Click phần cứng sử dụng Win32 API (<code>user32.dll</code>) và chỉ hoạt động trên phiên bản <strong>Post Chat Click Desktop (Windows)</strong>.
             </div>
           </div>
         )}

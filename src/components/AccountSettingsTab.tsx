@@ -948,7 +948,12 @@ export function AccountSettingsTab({
                   <Link2 size={14} /> Google
                 </button>
                 {user.linkedAccounts?.google && (
-                  <button className="btn btn-secondary" onClick={() => { setGoogleEmail(''); linkAccount('google', null); }}>
+                  <button
+                    className="btn btn-secondary"
+                    aria-label="Hủy liên kết Google"
+                    title="Hủy liên kết Google"
+                    onClick={() => { setGoogleEmail(''); linkAccount('google', null); }}
+                  >
                     <Unlink size={14} />
                   </button>
                 )}
@@ -958,7 +963,7 @@ export function AccountSettingsTab({
                 <button className="btn" onClick={() => linkAccount('youtube', youtubeHandle)}>Lưu</button>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Discord (user#0000)" value={discordTag} onChange={(e) => setDiscordTag(e.target.value)} />
+                <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Discord (@username)" value={discordTag} onChange={(e) => setDiscordTag(e.target.value)} />
                 <button className="btn" onClick={() => linkAccount('discord', discordTag)}>Lưu</button>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
