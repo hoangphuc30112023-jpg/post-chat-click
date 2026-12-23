@@ -181,6 +181,7 @@ export default function App() {
   const [googleOAuthReady, setGoogleOAuthReady] = useState(false);
   const [facebookOAuthReady, setFacebookOAuthReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
+  const [showOnboarding, setShowOnboarding] = useState(() => localStorage.getItem('omni_onboarding_done') !== '1');
   const [incomingCall, setIncomingCall] = useState<IncomingCallPayload | null>(null);
   const [pendingAcceptedCall, setPendingAcceptedCall] = useState<IncomingCallPayload | null>(null);
 
@@ -1213,6 +1214,48 @@ export default function App() {
               }}
             >
               Đang kết nối máy chủ... (Nếu server vừa ngủ đông có thể mất 15–40 giây để thức dậy)
+            </div>
+          )}
+          {showOnboarding && (
+            <div
+              className="card"
+              style={{
+                marginBottom: 12,
+                padding: '10px 14px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+                borderColor: 'rgba(139, 92, 246, 0.4)',
+                background: 'linear-gradient(135deg, rgba(139,92,246,0.12), rgba(56,189,248,0.08))',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 }}>
+                <strong style={{ fontSize: 13.5 }}>Chào mừng đến với Post Chat Click! Bắt đầu nhanh 3 bước:</strong>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button className="ghost-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => setActiveTab('account')}>
+                    1. Chọn Avatar &amp; Linh thú
+                  </button>
+                  <button className="ghost-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => setActiveTab('shop')}>
+                    2. Điểm danh &amp; Battle Pass
+                  </button>
+                  <button className="ghost-btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => setActiveTab('games')}>
+                    3. Chơi Mini-Games kiếm Xu
+                  </button>
+                </div>
+              </div>
+              <button
+                className="ghost-btn"
+                aria-label="Đóng hướng dẫn nhanh"
+                style={{ padding: 5, fontSize: 12 }}
+                onClick={() => {
+                  setShowOnboarding(false);
+                  localStorage.setItem('omni_onboarding_done', '1');
+                }}
+              >
+                <X size={14} /> Đã hiểu
+              </button>
             </div>
           )}
           <SmartReminderBanner

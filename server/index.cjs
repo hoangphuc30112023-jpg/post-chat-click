@@ -16,6 +16,14 @@ const {
   initPgStore,
 } = require('./store.cjs');
 const { createCollectiblesService } = require('./modules/collectibles.cjs');
+const APP_VERSION = (() => {
+  try {
+    return require('../package.json').version || '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+})();
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
 
 loadEnvFile();
 
@@ -40,6 +48,21 @@ setInterval(() => {
   for (const [k, v] of rateBuckets.entries()) {
     if (now > v.resetAt) rateBuckets.delete(k);
   }
+  let pruned = false;
+  if (Array.isArray(store.stories)) {
+    const before = store.stories.length;
+    store.stories = store.stories.filter((s) => !s.expiresAt || s.expiresAt > now);
+    if (store.stories.length !== before) pruned = true;
+  }
+  if (store.notes && typeof store.notes === 'object') {
+    for (const [uname, note] of Object.entries(store.notes)) {
+      if (note?.expiresAt && note.expiresAt <= now) {
+        delete store.notes[uname];
+        pruned = true;
+      }
+    }
+  }
+  if (pruned) saveData(store);
 }, 10 * 60_000).unref();
 
 const store = loadData();
@@ -198,7 +221,9 @@ function getAuthUser(req) {
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   const decoded = verifyToken(token);
   if (!decoded) return null;
-  return store.users.find((u) => u.id === decoded.userId) || null;
+  const user = store.users.find((u) => u.id === decoded.userId) || null;
+  if (user && user.banned) return null;
+  return user;
 }
 
 function resolveCanonicalUsername(name) {
@@ -423,6 +448,53 @@ app.use(
     },
   })
 );
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d' }));
+
+const UPLOAD_MIME_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+};
+
+app.post('/api/upload', (req, res) => {
+  if (!checkRateLimit(`upload:${req.ip}`, 20, 60_000)) {
+    return res.status(429).json({ error: 'Tải lên quá nhanh, vui lòng thử lại sau 1 phút.' });
+  }
+  const user = getAuthUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'Vui lòng đăng nhập để tải tệp lên.' });
+  }
+  const { dataUrl } = req.body || {};
+  if (typeof dataUrl !== 'string') {
+    return res.status(400).json({ error: 'Thiếu dữ liệu tệp tải lên.' });
+  }
+  const match = dataUrl.match(/^data:([a-zA-Z0-9/+.-]+);base64,(.+)$/);
+  if (!match) {
+    return res.status(400).json({ error: 'Định dạng dữ liệu không hợp lệ (cần data URL base64).' });
+  }
+  const mime = match[1].toLowerCase();
+  const ext = UPLOAD_MIME_EXT[mime];
+  if (!ext) {
+    return res.status(400).json({ error: `Loại tệp không được hỗ trợ (${mime}).` });
+  }
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length === 0 || buffer.length > 5 * 1024 * 1024) {
+    return res.status(413).json({ error: 'Dung lượng tệp vượt quá giới hạn 5 MB.' });
+  }
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buffer);
+  res.json({ ok: true, url: `/uploads/${fileName}`, size: buffer.length, mime });
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
@@ -448,6 +520,7 @@ app.get('/api/config/public', (_req, res) => {
     });
   }
   res.json({
+    appVersion: APP_VERSION,
     aiReady: Boolean(gKey || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
     youtubeReady: Boolean(gKey),
     googleOAuthReady: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
@@ -836,6 +909,9 @@ app.post('/api/auth/login', (req, res) => {
   if (!user || !verifyPassword(password || '', user.passwordHash)) {
     return res.status(401).json({ error: 'Sai tên tài khoản/email hoặc mật khẩu.' });
   }
+  if (user.banned) {
+    return res.status(403).json({ error: 'Tài khoản đã bị khóa bởi quản trị viên.' });
+  }
   res.json({ token: signToken(user.id), user: sanitizeUser(user) });
 });
 
@@ -1137,14 +1213,46 @@ app.get('/api/admin/reports', (req, res) => {
       postContent: r.postContent || post?.content || '(Bài viết không còn tồn tại)',
     };
   });
+  const totalCoins = Object.values(store.gamification || {}).reduce((sum, g) => sum + (Number(g?.points) || 0), 0);
+  const activeListings = (store.marketListings || []).filter((l) => l.status === 'active').length;
+  const usersList = (store.users || [])
+    .filter((u) => !String(u.username || '').startsWith('__check_'))
+    .slice(-30)
+    .reverse()
+    .map((u) => ({
+      username: u.username,
+      isAdmin: isAdminUser(u),
+      banned: Boolean(u.banned),
+      points: Number(store.gamification?.[u.username]?.points || 0),
+    }));
   res.json({
     reports: list,
+    users: usersList,
     summary: {
       users: store.users.length,
       posts: store.posts.length,
+      reels: (store.reels || []).length,
+      totalCoins,
+      activeListings,
+      bannedCount: (store.users || []).filter((u) => u.banned).length,
       reports: list.length,
     },
   });
+});
+
+app.post('/api/admin/users/:username/ban', (req, res) => {
+  const admin = getAuthUser(req);
+  if (!isAdminUser(admin)) return res.status(403).json({ error: 'Chỉ Admin mới có quyền khóa tài khoản.' });
+  const targetName = String(req.params.username || '').trim().toLowerCase();
+  const target = (store.users || []).find((u) => String(u.username || '').toLowerCase() === targetName);
+  if (!target) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+  if (isAdminUser(target) || target.id === admin.id) {
+    return res.status(400).json({ error: 'Không thể khóa tài khoản quản trị viên.' });
+  }
+  const nextBanned = typeof req.body?.banned === 'boolean' ? req.body.banned : !target.banned;
+  target.banned = nextBanned;
+  saveData(store);
+  res.json({ ok: true, username: target.username, banned: Boolean(target.banned) });
 });
 
 app.post('/api/admin/reports/:id/resolve', (req, res) => {

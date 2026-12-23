@@ -116,9 +116,22 @@ export function AccountSettingsTab({
   const [section, setSection] = useState<'account' | 'settings' | 'admin'>('account');
   const [gamification, setGamification] = useState({ points: 0, streak: 0, checkedInToday: false, badge: 'Tân thủ' });
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem('omni_sound') !== 'off');
-  const [adminData, setAdminData] = useState<{ reports: any[]; summary: { users: number; posts: number; reports: number } }>({
+  const [adminData, setAdminData] = useState<{
+    reports: any[];
+    users?: Array<{ username: string; isAdmin?: boolean; banned?: boolean; points?: number }>;
+    summary: {
+      users: number;
+      posts: number;
+      reels?: number;
+      totalCoins?: number;
+      activeListings?: number;
+      bannedCount?: number;
+      reports: number;
+    };
+  }>({
     reports: [],
-    summary: { users: 0, posts: 0, reports: 0 },
+    users: [],
+    summary: { users: 0, posts: 0, reels: 0, totalCoins: 0, activeListings: 0, bannedCount: 0, reports: 0 },
   });
   const [authMode, setAuthMode] = useState<'social' | 'phone' | 'password'>('social');
   const [authSubMode, setAuthSubMode] = useState<'login' | 'register'>('register');
@@ -247,6 +260,23 @@ export function AccountSettingsTab({
       window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
       setStatus(data.already ? 'Hôm nay bạn đã điểm danh rồi!' : `Điểm danh thành công! Tổng: ${data.points} điểm (${data.badge})`);
     }
+  };
+
+  const toggleBanUser = async (targetUsername: string, banned: boolean) => {
+    setError('');
+    setStatus('');
+    const res = await fetch(`${draft.serverUrl}/api/admin/users/${encodeURIComponent(targetUsername)}/ban`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({ banned }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(data.error || 'Không thể cập nhật trạng thái tài khoản.');
+      return;
+    }
+    setStatus(`${banned ? 'Đã khóa' : 'Đã mở khóa'} tài khoản ${data.username}.`);
+    loadAdminReports();
   };
 
   const resolveReport = async (id: string, action: 'delete_post' | 'dismiss') => {
@@ -976,8 +1006,13 @@ export function AccountSettingsTab({
         </>
       ) : section === 'admin' ? (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ fontWeight: 700, fontSize: 16 }}>Trang Quản trị (Admin Panel)</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, textAlign: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>Trang Quản trị (Admin Panel)</div>
+            <button className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={loadAdminReports}>
+              Làm mới
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10, textAlign: 'center' }}>
             <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
               <div style={{ fontWeight: 700, fontSize: 18 }}>{adminData.summary.users}</div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Tài khoản</div>
@@ -985,6 +1020,18 @@ export function AccountSettingsTab({
             <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
               <div style={{ fontWeight: 700, fontSize: 18 }}>{adminData.summary.posts}</div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Bài viết</div>
+            </div>
+            <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 18 }}>{adminData.summary.reels ?? 0}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Reels</div>
+            </div>
+            <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 18, color: '#fbbf24' }}>{adminData.summary.totalCoins ?? 0}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Tổng Xu</div>
+            </div>
+            <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 18 }}>{adminData.summary.activeListings ?? 0}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Tin Chợ P2P</div>
             </div>
             <div style={{ background: 'var(--bg-input)', padding: 10, borderRadius: 8 }}>
               <div style={{ fontWeight: 700, fontSize: 18, color: adminData.summary.reports > 0 ? '#f87171' : 'inherit' }}>{adminData.summary.reports}</div>
@@ -1013,6 +1060,41 @@ export function AccountSettingsTab({
               </div>
             ))
           )}
+
+          <div style={{ fontWeight: 700, fontSize: 14, marginTop: 4 }}>Quản lý thành viên gần đây</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflowY: 'auto' }}>
+            {(adminData.users || []).map((u) => (
+              <div
+                key={u.username}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  background: 'var(--bg-input)',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  fontSize: 12.5,
+                  gap: 8,
+                }}
+              >
+                <div>
+                  <strong>{u.username}</strong>{' '}
+                  {u.isAdmin && <span className="badge badge-green" style={{ fontSize: 10 }}>Admin</span>}{' '}
+                  {u.banned && <span className="badge badge-red" style={{ fontSize: 10 }}>Đã khóa</span>}
+                  <span style={{ color: 'var(--text-secondary)', marginLeft: 6 }}>{u.points ?? 0} xu</span>
+                </div>
+                {!u.isAdmin && (
+                  <button
+                    className={`btn ${u.banned ? 'btn-success' : 'btn-danger'}`}
+                    style={{ padding: '4px 9px', fontSize: 11.5, whiteSpace: 'nowrap' }}
+                    onClick={() => toggleBanUser(u.username, !u.banned)}
+                  >
+                    {u.banned ? 'Mở khóa' : 'Khóa'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       ) : (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
