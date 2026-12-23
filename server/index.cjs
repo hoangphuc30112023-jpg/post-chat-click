@@ -14,6 +14,8 @@ const {
   saveData,
   flushSaveSync,
   initPgStore,
+  saveUploadToPg,
+  getUploadFromPg,
 } = require('./store.cjs');
 const { createCollectiblesService } = require('./modules/collectibles.cjs');
 const APP_VERSION = (() => {
@@ -465,7 +467,7 @@ const UPLOAD_MIME_EXT = {
   'video/webm': 'webm',
 };
 
-app.post('/api/upload', (req, res) => {
+app.post('/api/upload', async (req, res) => {
   if (!checkRateLimit(`upload:${req.ip}`, 20, 60_000)) {
     return res.status(429).json({ error: 'Tải lên quá nhanh, vui lòng thử lại sau 1 phút.' });
   }
@@ -493,7 +495,20 @@ app.post('/api/upload', (req, res) => {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   const fileName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
   fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buffer);
+  await saveUploadToPg(fileName, mime, buffer);
   res.json({ ok: true, url: `/uploads/${fileName}`, size: buffer.length, mime });
+});
+
+app.get('/uploads/:name', async (req, res, next) => {
+  const safeName = path.basename(String(req.params.name || ''));
+  if (!safeName || safeName !== req.params.name) return res.status(400).end();
+  const localPath = path.join(UPLOADS_DIR, safeName);
+  if (fs.existsSync(localPath)) return next();
+  const pgFile = await getUploadFromPg(safeName);
+  if (!pgFile) return res.status(404).end();
+  res.setHeader('Content-Type', pgFile.mime || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'public, max-age=604800');
+  res.send(pgFile.data);
 });
 
 app.get('/api/health', (_req, res) => {
@@ -1253,6 +1268,115 @@ app.post('/api/admin/users/:username/ban', (req, res) => {
   target.banned = nextBanned;
   saveData(store);
   res.json({ ok: true, username: target.username, banned: Boolean(target.banned) });
+});
+
+// Coin Drop (Lì xì / Mưa Xu) & Focus Timer APIs
+function pruneExpiredCoinDrops() {
+  if (!Array.isArray(store.coinDrops)) store.coinDrops = [];
+  const now = Date.now();
+  store.coinDrops = store.coinDrops.filter((d) => d.remainingXu > 0 && d.expiresAt > now);
+}
+
+app.get('/api/coindrop/active', (req, res) => {
+  pruneExpiredCoinDrops();
+  const room = String(req.query.room || '').trim();
+  const list = store.coinDrops.filter((d) => !room || d.room === room);
+  res.json({ drops: list });
+});
+
+app.post('/api/coindrop/create', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để thả Lì xì Xu.' });
+  const { room, totalXu, slots, message } = req.body || {};
+  const amount = Number(totalXu);
+  const slotCount = Number(slots);
+  if (!Number.isInteger(amount) || amount < 5 || amount > 500) {
+    return res.status(400).json({ error: 'Tổng Xu Lì xì phải là số nguyên từ 5 đến 500.' });
+  }
+  if (!Number.isInteger(slotCount) || slotCount < 1 || slotCount > 20 || amount < slotCount) {
+    return res.status(400).json({ error: 'Số lượt nhận phải từ 1-20 và không vượt quá tổng Xu.' });
+  }
+  const sender = resolveCanonicalUsername(user.username);
+  if (!store.gamification) store.gamification = {};
+  if (!store.gamification[sender]) store.gamification[sender] = { points: 0, streak: 0, lastCheckIn: '' };
+  if ((store.gamification[sender].points || 0) < amount) {
+    return res.status(400).json({ error: 'Số dư Xu không đủ để thả Lì xì.' });
+  }
+  store.gamification[sender].points -= amount;
+  pruneExpiredCoinDrops();
+  const drop = {
+    id: `drop-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    sender,
+    room: String(room || 'chung').trim() || 'chung',
+    totalXu: amount,
+    remainingXu: amount,
+    slots: slotCount,
+    message: String(message || 'Lì xì may mắn!').slice(0, 80),
+    claimedBy: {},
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 10 * 60_000,
+  };
+  store.coinDrops.push(drop);
+  saveData(store);
+  io.emit('coindrop:new', drop);
+  res.json({ ok: true, drop, points: store.gamification[sender].points });
+});
+
+app.post('/api/coindrop/:id/claim', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để nhận Lì xì Xu.' });
+  pruneExpiredCoinDrops();
+  const drop = (store.coinDrops || []).find((d) => d.id === req.params.id);
+  if (!drop || drop.remainingXu <= 0) {
+    return res.status(404).json({ error: 'Gói Lì xì đã hết hoặc hết hạn.' });
+  }
+  const claimer = resolveCanonicalUsername(user.username);
+  if (drop.claimedBy[claimer] !== undefined) {
+    return res.status(409).json({ error: 'Bạn đã nhận gói Lì xì này rồi.' });
+  }
+  const claimedCount = Object.keys(drop.claimedBy).length;
+  const slotsLeft = drop.slots - claimedCount;
+  if (slotsLeft <= 0) {
+    return res.status(409).json({ error: 'Gói Lì xì đã hết lượt nhận.' });
+  }
+  let share = drop.remainingXu;
+  if (slotsLeft > 1) {
+    const maxShare = Math.max(1, drop.remainingXu - (slotsLeft - 1));
+    const avg = Math.max(1, Math.floor(drop.remainingXu / slotsLeft));
+    const upper = Math.min(maxShare, avg * 2);
+    share = crypto.randomInt(1, upper + 1);
+  }
+  drop.claimedBy[claimer] = share;
+  drop.remainingXu -= share;
+  if (!store.gamification) store.gamification = {};
+  if (!store.gamification[claimer]) store.gamification[claimer] = { points: 0, streak: 0, lastCheckIn: '' };
+  store.gamification[claimer].points = (store.gamification[claimer].points || 0) + share;
+  saveData(store);
+  io.emit('coindrop:updated', drop);
+  res.json({ ok: true, amount: share, points: store.gamification[claimer].points, drop });
+});
+
+const focusCooldowns = new Map();
+app.post('/api/focus/complete', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để nhận thưởng Tập trung.' });
+  const minutes = Number(req.body?.minutes);
+  if (!Number.isInteger(minutes) || minutes < 15 || minutes > 60) {
+    return res.status(400).json({ error: 'Thời lượng tập trung phải từ 15 đến 60 phút.' });
+  }
+  const canonical = resolveCanonicalUsername(user.username);
+  const lastAt = focusCooldowns.get(canonical) || 0;
+  if (Date.now() - lastAt < 10 * 60_000) {
+    return res.status(429).json({ error: 'Vui lòng đợi ít nhất 10 phút giữa các phiên Tập trung.' });
+  }
+  focusCooldowns.set(canonical, Date.now());
+  if (!store.gamification) store.gamification = {};
+  if (!store.gamification[canonical]) store.gamification[canonical] = { points: 0, streak: 0, lastCheckIn: '' };
+  const reward = minutes >= 25 ? 8 : 5;
+  store.gamification[canonical].points = (store.gamification[canonical].points || 0) + reward;
+  moduleCtx.trackProgress?.(canonical, 'dailyQuest', 1);
+  saveData(store);
+  res.json({ ok: true, reward, points: store.gamification[canonical].points });
 });
 
 app.post('/api/admin/reports/:id/resolve', (req, res) => {

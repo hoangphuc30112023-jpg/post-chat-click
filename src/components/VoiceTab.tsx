@@ -1164,6 +1164,105 @@ export function VoiceTab({
             selectedOutputId={selectedOutputId}
           />
         ))}
+
+      <FocusPomodoroCard username={username} serverUrl={serverUrl || ''} />
+    </div>
+  );
+}
+
+function FocusPomodoroCard({ username, serverUrl }: { username: string; serverUrl: string }) {
+  const [minutes, setMinutes] = useState<15 | 25>(15);
+  const [secondsLeft, setSecondsLeft] = useState<number>(15 * 60);
+  const [running, setRunning] = useState<boolean>(false);
+  const [focusMsg, setFocusMsg] = useState<string>('');
+
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setRunning(false);
+          const token = localStorage.getItem('omni_token') || '';
+          const base = (serverUrl || '').trim().replace(/\/$/, '');
+          if (base && token) {
+            fetch(`${base}/api/focus/complete`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ minutes }),
+            })
+              .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+              .then(({ ok, d }) => {
+                if (ok) {
+                  setFocusMsg(`Hoàn thành phiên ${minutes} phút! Nhận +${d.reward} Xu.`);
+                  window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: d.points } }));
+                } else {
+                  setFocusMsg(d.error || 'Đã hoàn thành phiên Tập trung!');
+                }
+              })
+              .catch(() => setFocusMsg('Đã hoàn thành phiên Tập trung!'));
+          } else {
+            setFocusMsg(`Đã hoàn thành phiên Tập trung ${minutes} phút (${username})!`);
+          }
+          return minutes * 60;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [running, minutes, serverUrl, username]);
+
+  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+  const ss = String(secondsLeft % 60).padStart(2, '0');
+
+  return (
+    <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+      <div>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>⏱️ Phòng Tập trung / Hẹn giờ Chung (Pomodoro)</div>
+        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+          Học tập, làm việc hoặc treo game 15–25 phút để nhận +5 đến +8 Xu &amp; XP Battle Pass.
+        </div>
+        {focusMsg && <div style={{ fontSize: 12.5, color: '#4ade80', marginTop: 4 }}>{focusMsg}</div>}
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button
+          className={`btn ${minutes === 15 ? '' : 'btn-secondary'}`}
+          disabled={running}
+          style={{ padding: '5px 10px', fontSize: 12 }}
+          onClick={() => {
+            setMinutes(15);
+            setSecondsLeft(15 * 60);
+          }}
+        >
+          15p (+5 Xu)
+        </button>
+        <button
+          className={`btn ${minutes === 25 ? '' : 'btn-secondary'}`}
+          disabled={running}
+          style={{ padding: '5px 10px', fontSize: 12 }}
+          onClick={() => {
+            setMinutes(25);
+            setSecondsLeft(25 * 60);
+          }}
+        >
+          25p (+8 Xu)
+        </button>
+        <span className="badge" style={{ fontSize: 15, fontWeight: 700, padding: '6px 12px', minWidth: 74, justifyContent: 'center' }}>
+          {mm}:{ss}
+        </span>
+        <button className="btn" onClick={() => { setFocusMsg(''); setRunning((v) => !v); }}>
+          {running ? 'Tạm dừng' : 'Bắt đầu'}
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={() => {
+            setRunning(false);
+            setSecondsLeft(minutes * 60);
+            setFocusMsg('');
+          }}
+        >
+          Đặt lại
+        </button>
+      </div>
     </div>
   );
 }

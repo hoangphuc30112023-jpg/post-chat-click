@@ -37,12 +37,12 @@ import {
 export interface AccountSettingsTabProps {
   apiSettings: ApiSettings;
   lang: Lang;
-  theme: 'dark' | 'light';
+  theme: 'dark' | 'light' | 'neon' | 'emerald';
   accentColor: string;
   animatedBg: boolean;
   userStatus: string;
   onChangeLang: (lang: Lang) => void;
-  onChangeTheme: (theme: 'dark' | 'light') => void;
+  onChangeTheme: (theme: 'dark' | 'light' | 'neon' | 'emerald') => void;
   onChangeAccent: (color: string) => void;
   onToggleAnimatedBg: (enabled: boolean) => void;
   onChangeStatus: (status: string) => void;
@@ -1123,9 +1123,11 @@ export function AccountSettingsTab({
               <label style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
                 Giao diện (Sáng / Tối)
               </label>
-              <select className="select" value={theme} onChange={(e) => onChangeTheme(e.target.value as 'dark' | 'light')}>
-                <option value="dark">Tối (Dark Mode)</option>
-                <option value="light">Sáng (Light Mode)</option>
+              <select className="select" value={theme} onChange={(e) => onChangeTheme(e.target.value as 'dark' | 'light' | 'neon' | 'emerald')}>
+                <option value="dark">Midnight Dark</option>
+                <option value="neon">Cyberpunk Neon</option>
+                <option value="emerald">Emerald Gaming</option>
+                <option value="light">Clean Light</option>
               </select>
             </div>
           </div>

@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 const DAILY_CAP = 150;
 const MAX_BET_XU = 500;
 const BOT_NAME = 'BOT';
@@ -730,6 +732,66 @@ function initGamesModule(app, io, ctx) {
       dailyCap: DAILY_CAP,
       isNewBest,
       stats,
+    });
+  });
+
+  app.post('/api/games/dice/roll', (req, res) => {
+    const { username, bet, choice } = req.body || {};
+    const cleanUser = String(username || '').trim();
+    const guard = requireOwnerOrGuest(req, cleanUser);
+    if (!guard.ok) {
+      return res.status(guard.status).json({ error: guard.error });
+    }
+    if (!guard.user) {
+      return res.status(401).json({ error: 'Vui lòng đăng nhập tài khoản để đặt cược Xúc xắc Xu.' });
+    }
+    const canonicalUser = canonicalizeUsername(guard.user.username);
+    if (typeof bet === 'boolean' || bet === undefined || bet === null || bet === '') {
+      return res.status(400).json({ error: 'Mức cược không hợp lệ (1 - 100 Xu).' });
+    }
+    const betXu = Number(bet);
+    if (!Number.isInteger(betXu) || betXu < 1 || betXu > 100) {
+      return res.status(400).json({ error: 'Mức cược phải là số nguyên từ 1 đến 100 Xu.' });
+    }
+    const exactNum = typeof choice === 'number' || /^[1-6]$/.test(String(choice || '')) ? Number(choice) : null;
+    if (choice !== 'high' && choice !== 'low' && (exactNum === null || !Number.isInteger(exactNum) || exactNum < 1 || exactNum > 6)) {
+      return res.status(400).json({ error: 'Lựa chọn không hợp lệ (high, low, hoặc số 1-6).' });
+    }
+    const g = getOrInitGamification(canonicalUser);
+    if ((g.points || 0) < betXu) {
+      return res.status(400).json({ error: 'Số dư Xu không đủ để đặt cược.' });
+    }
+    g.points -= betXu;
+    const roll = crypto.randomInt(1, 7);
+    let won = false;
+    let payout = 0;
+    if (choice === 'high' && roll >= 4) {
+      won = true;
+      payout = betXu * 2;
+    } else if (choice === 'low' && roll <= 3) {
+      won = true;
+      payout = betXu * 2;
+    } else if (exactNum !== null && roll === exactNum) {
+      won = true;
+      payout = betXu * 5;
+    }
+    if (won) {
+      g.points += payout;
+      const stats = getUserStats(canonicalUser);
+      stats.wins = (stats.wins || 0) + 1;
+      ctx.trackProgress?.(canonicalUser, 'gamesWon', 1);
+    } else {
+      const stats = getUserStats(canonicalUser);
+      stats.losses = (stats.losses || 0) + 1;
+    }
+    saveData(store);
+    res.json({
+      ok: true,
+      roll,
+      won,
+      payout,
+      net: won ? payout - betXu : -betXu,
+      points: g.points,
     });
   });
 

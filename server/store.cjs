@@ -321,6 +321,12 @@ async function initPgStore(store) {
     await pool.query(
       'CREATE TABLE IF NOT EXISTS omnihub_store (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMP DEFAULT NOW())'
     );
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS omnihub_uploads (name TEXT PRIMARY KEY, mime TEXT NOT NULL, data BYTEA NOT NULL, size INTEGER NOT NULL, created_at TIMESTAMP DEFAULT NOW())'
+    );
+    await pool.query(
+      'CREATE TABLE IF NOT EXISTS omnihub_audit_logs (id TEXT PRIMARY KEY, actor TEXT, action TEXT, target TEXT, created_at TIMESTAMP DEFAULT NOW())'
+    );
     const res = await pool.query('SELECT data FROM omnihub_store WHERE id = $1', ['main']);
     if (res.rows[0]?.data) {
       applyStoreState(store, res.rows[0].data);
@@ -332,6 +338,31 @@ async function initPgStore(store) {
     }
   } catch (err) {
     console.error('[DB] PostgreSQL init error:', err.message);
+  }
+}
+
+async function saveUploadToPg(name, mime, buffer) {
+  const pool = initPgPool();
+  if (!pool || !buffer || buffer.length > 2 * 1024 * 1024) return false;
+  try {
+    await pool.query(
+      'INSERT INTO omnihub_uploads (name, mime, data, size) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO NOTHING',
+      [name, mime, buffer, buffer.length]
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function getUploadFromPg(name) {
+  const pool = initPgPool();
+  if (!pool) return null;
+  try {
+    const res = await pool.query('SELECT mime, data FROM omnihub_uploads WHERE name = $1', [name]);
+    return res.rows[0] || null;
+  } catch {
+    return null;
   }
 }
 
@@ -347,5 +378,7 @@ module.exports = {
   flushSave,
   flushSaveSync,
   initPgStore,
+  saveUploadToPg,
+  getUploadFromPg,
   getPgPool: () => initPgPool(),
 };

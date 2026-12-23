@@ -10,7 +10,7 @@
     "build": "vite build",
     "start": "electron .",
     "start:server": "node server/index.cjs",
-    "test": "node --test tests/server-core.test.mjs tests/features.test.mjs tests/frontend-smoke.test.mjs tests/challenger-regression.test.mjs tests/r2-r4-features.test.mjs tests/r5-marketplace-security.test.mjs tests/challenger-r2-r5-regression.test.mjs tests/platform-upgrades.test.mjs",
+    "test": "node --test tests/server-core.test.mjs tests/features.test.mjs tests/frontend-smoke.test.mjs tests/challenger-regression.test.mjs tests/r2-r4-features.test.mjs tests/r5-marketplace-security.test.mjs tests/challenger-r2-r5-regression.test.mjs tests/platform-upgrades.test.mjs tests/ui-and-features.test.mjs",
     "package:electron": "node scripts/package-electron.mjs"
   },
   "dependencies": {

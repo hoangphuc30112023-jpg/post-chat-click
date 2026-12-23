@@ -16,6 +16,36 @@
   --warning: #f59e0b;
 }
 
+[data-theme="neon"] {
+  --bg-app: #070514;
+  --bg-sidebar: rgba(17, 12, 38, 0.78);
+  --bg-card: rgba(24, 17, 52, 0.76);
+  --bg-card-solid: #161032;
+  --bg-card-hover: #211847;
+  --bg-input: rgba(12, 9, 28, 0.85);
+  --border: #372963;
+  --border-bright: #5b3cc4;
+  --text-primary: #f5f3ff;
+  --text-secondary: #b8a9e6;
+  --accent: #a855f7;
+  --accent-hover: #9333ea;
+}
+
+[data-theme="emerald"] {
+  --bg-app: #05110d;
+  --bg-sidebar: rgba(9, 28, 22, 0.78);
+  --bg-card: rgba(13, 38, 30, 0.76);
+  --bg-card-solid: #0c241c;
+  --bg-card-hover: #14362b;
+  --bg-input: rgba(7, 20, 15, 0.85);
+  --border: #1e4d3d;
+  --border-bright: #2e7059;
+  --text-primary: #ecfdf5;
+  --text-secondary: #98c7b5;
+  --accent: #10b981;
+  --accent-hover: #059669;
+}
+
 [data-theme="light"] {
   --bg-app: #eef2f7;
   --bg-sidebar: rgba(255, 255, 255, 0.86);

@@ -3,6 +3,7 @@ import {
   Bot,
   Coins,
   Crown,
+  Dices,
   Flame,
   Gamepad2,
   Grid3X3,
@@ -80,7 +81,7 @@ interface GamesTabProps {
   socket: Socket;
 }
 
-type GameSubTab = 'caro3' | 'caro8' | 'rps' | 'reflex' | 'memory' | 'leaderboard';
+type GameSubTab = 'caro3' | 'caro8' | 'rps' | 'reflex' | 'memory' | 'dice' | 'leaderboard';
 type RpsChoice = 'rock' | 'paper' | 'scissors';
 
 const BET_OPTIONS = [0, 10, 25, 50];
@@ -171,6 +172,10 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
   const [memoryDone, setMemoryDone] = useState<boolean>(false);
   const [memorySubmitting, setMemorySubmitting] = useState<boolean>(false);
   const [memoryResult, setMemoryResult] = useState<{ moves: number; durationMs: number; reward: number; isNewBest: boolean } | null>(null);
+  const [diceBet, setDiceBet] = useState<number>(10);
+  const [diceChoice, setDiceChoice] = useState<'high' | 'low' | number>('high');
+  const [diceRolling, setDiceRolling] = useState<boolean>(false);
+  const [diceResult, setDiceResult] = useState<{ roll: number; won: boolean; net: number } | null>(null);
   const memoryStartRef = useRef<number | null>(null);
   const memoryTickRef = useRef<number | null>(null);
   const memoryFlipTimeoutRef = useRef<number | null>(null);
@@ -586,6 +591,9 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
         </button>
         <button className={`tab-item ${subTab === 'memory' ? 'active' : ''}`} onClick={() => setSubTab('memory')}>
           <Flame size={15} /> Lật thẻ
+        </button>
+        <button className={`tab-item ${subTab === 'dice' ? 'active' : ''}`} onClick={() => setSubTab('dice')}>
+          <Dices size={15} /> Xúc xắc Xu
         </button>
         <button className={`tab-item ${subTab === 'leaderboard' ? 'active' : ''}`} onClick={() => setSubTab('leaderboard')}>
           <Trophy size={15} /> BXH Mini-Game
@@ -1013,6 +1021,95 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
               {memoryResult.isNewBest ? '🏆 KỶ LỤC MỚI!' : ''}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Dice Duel Xu */}
+      {subTab === 'dice' && (
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ fontWeight: 700, fontSize: 15.5, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Dices size={18} color="#38bdf8" /> Xúc xắc May Mắn (Thắng x2 Lớn/Nhỏ · x5 Số chính xác)
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Cược:</span>
+            {[5, 10, 25, 50].map((amt) => (
+              <button
+                key={amt}
+                className={`btn ${diceBet === amt ? '' : 'btn-secondary'}`}
+                style={{ padding: '5px 12px', fontSize: 12.5 }}
+                onClick={() => setDiceBet(amt)}
+              >
+                {amt} Xu
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chọn cửa:</span>
+            <button
+              className={`btn ${diceChoice === 'low' ? '' : 'btn-secondary'}`}
+              style={{ padding: '6px 12px', fontSize: 12.5 }}
+              onClick={() => setDiceChoice('low')}
+            >
+              Nhỏ (1-3) · x2
+            </button>
+            <button
+              className={`btn ${diceChoice === 'high' ? '' : 'btn-secondary'}`}
+              style={{ padding: '6px 12px', fontSize: 12.5 }}
+              onClick={() => setDiceChoice('high')}
+            >
+              Lớn (4-6) · x2
+            </button>
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <button
+                key={n}
+                className={`btn ${diceChoice === n ? '' : 'btn-secondary'}`}
+                style={{ padding: '6px 10px', fontSize: 12.5 }}
+                onClick={() => setDiceChoice(n)}
+              >
+                Số {n} (x5)
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              className="btn"
+              disabled={diceRolling}
+              onClick={async () => {
+                setDiceRolling(true);
+                setErrorMsg('');
+                try {
+                  const token = localStorage.getItem('omni_token') || '';
+                  const res = await fetch(`${base}/api/games/dice/roll`, {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    },
+                    body: JSON.stringify({ username, bet: diceBet, choice: diceChoice }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) {
+                    flashError(data.error || 'Không thể tung xúc xắc.');
+                  } else {
+                    setDiceResult({ roll: data.roll, won: data.won, net: data.net });
+                    setUserPoints(data.points);
+                    window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
+                  }
+                } catch {
+                  flashError('Lỗi kết nối máy chủ.');
+                } finally {
+                  setDiceRolling(false);
+                }
+              }}
+            >
+              <Dices size={15} /> {diceRolling ? 'Đang tung...' : 'Tung Xúc xắc'}
+            </button>
+            {diceResult && (
+              <span className={`badge ${diceResult.won ? 'badge-green' : 'badge-red'}`} style={{ padding: '7px 12px', fontSize: 13 }}>
+                Ra số <strong>{diceResult.roll}</strong> · {diceResult.won ? `Thắng +${diceResult.net} Xu!` : `Thua ${diceResult.net} Xu`}
+              </span>
+            )}
+          </div>
         </div>
       )}
 

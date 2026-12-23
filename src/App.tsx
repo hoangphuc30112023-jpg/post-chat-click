@@ -11,6 +11,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   Newspaper,
+  Palette,
   PhoneCall,
   PhoneIncoming,
   PhoneOff,
@@ -142,7 +143,7 @@ function isValidTab(val: string | null): val is TabId {
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('omni_theme') as 'dark' | 'light') || 'dark');
+  const [theme, setTheme] = useState<'dark' | 'light' | 'neon' | 'emerald'>(() => (localStorage.getItem('omni_theme') as 'dark' | 'light' | 'neon' | 'emerald') || 'dark');
   const [accentColor, setAccentColor] = useState(() => localStorage.getItem('omni_accent') || '#2d88ff');
   const [animatedBg, setAnimatedBg] = useState(() => localStorage.getItem('omni_anim_bg') !== '0');
   const [profileTarget, setProfileTarget] = useState<string | null>(null);
@@ -192,10 +193,16 @@ export default function App() {
     localStorage.setItem('omni_lang', next);
   };
 
-  const changeTheme = (next: 'dark' | 'light') => {
+  const changeTheme = (next: 'dark' | 'light' | 'neon' | 'emerald') => {
     setTheme(next);
     localStorage.setItem('omni_theme', next);
     document.documentElement.setAttribute('data-theme', next);
+  };
+
+  const cycleTheme = () => {
+    const order: Array<'dark' | 'neon' | 'emerald' | 'light'> = ['dark', 'neon', 'emerald', 'light'];
+    const next = order[(order.indexOf(theme) + 1) % order.length];
+    changeTheme(next);
   };
 
   const changeAccent = (hex: string) => {
@@ -863,7 +870,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {animatedBg && <AnimatedBg theme={theme} />}
+      {animatedBg && <AnimatedBg theme={theme === 'light' ? 'light' : 'dark'} />}
       <aside className="sidebar">
         <div className="brand">
           <img
@@ -1009,6 +1016,15 @@ export default function App() {
           </div>
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', position: 'relative' }}>
+            <button
+              className="ghost-btn"
+              style={{ padding: '6px 8px' }}
+              title={`Đổi giao diện (${theme})`}
+              aria-label="Đổi giao diện Theme"
+              onClick={cycleTheme}
+            >
+              <Palette size={16} />
+            </button>
             <button
               className="ghost-btn"
               style={{ position: 'relative', padding: '6px 8px' }}

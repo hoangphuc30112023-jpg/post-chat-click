@@ -6,6 +6,7 @@ import { AvatarView } from './AvatarView';
 import { MoodMascot } from './MoodMascot';
 import { getCurrentLocationTag } from '../utils/location';
 import { getAuthHeaders } from '../utils/notifications';
+import { uploadMediaDataUrl } from '../utils/upload';
 
 interface AiSettingsOverride {
   provider?: string;
@@ -139,6 +140,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [input, setInput] = useState('');
   const [typingUser, setTypingUser] = useState('');
   const [recording, setRecording] = useState(false);
+  const [coinDrops, setCoinDrops] = useState<Array<{ id: string; sender: string; room: string; totalXu: number; remainingXu: number; slots: number; message: string; claimedBy: Record<string, number> }>>([]);
   const [recordSecs, setRecordSecs] = useState(0);
 
   // R4: AI Chat Summary & Realtime Multi-Language Translation
@@ -154,6 +156,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
 
   const recordTimerRef = useRef<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const messagesBoxRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
@@ -273,6 +276,24 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     const onRoomSeen = ({ room, seenBy: list }: { room: string; seenBy: string[] }) => {
       if (room === activeRoom) setSeenBy(list || []);
     };
+    const onCoinDropNew = (drop: any) => {
+      if (drop?.room === activeRoom) {
+        setCoinDrops((prev) => [drop, ...prev.filter((d) => d.id !== drop.id)]);
+      }
+    };
+    const onCoinDropUpdated = (drop: any) => {
+      setCoinDrops((prev) =>
+        prev
+          .map((d) => (d.id === drop.id ? drop : d))
+          .filter((d) => d.remainingXu > 0 && Object.keys(d.claimedBy || {}).length < d.slots)
+      );
+    };
+    fetch(`${serverUrl}/api/coindrop/active?room=${encodeURIComponent(activeRoom)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.drops) setCoinDrops(d.drops);
+      })
+      .catch(() => {});
     const onMsgUpdated = (updated: ChatMessage) => {
       if (updated.room === activeRoom) {
         setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
@@ -303,6 +324,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     socket.on('room-pinned', onRoomPinned);
     socket.on('chat-typing', onTyping);
     socket.on('room-seen-update', onRoomSeen);
+    socket.on('coindrop:new', onCoinDropNew);
+    socket.on('coindrop:updated', onCoinDropUpdated);
     return () => {
       window.removeEventListener('omni-socket-registered', joinCurrentRoom);
       socket.off('room-history', onHistory);
@@ -313,11 +336,16 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       socket.off('room-pinned', onRoomPinned);
       socket.off('chat-typing', onTyping);
       socket.off('room-seen-update', onRoomSeen);
+      socket.off('coindrop:new', onCoinDropNew);
+      socket.off('coindrop:updated', onCoinDropUpdated);
     };
   }, [socket, activeRoom, username]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = messagesBoxRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [messages]);
 
   const summarizeChat = async () => {
@@ -472,13 +500,50 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     const file = inputEl.files?.[0];
     if (!file) return;
     try {
-      const imageUrl = await resizeChatImage(file);
+      const rawDataUrl = await resizeChatImage(file);
+      const imageUrl = await uploadMediaDataUrl(serverUrl, rawDataUrl);
       socket.emit('send-message', { room: activeRoom, sender: username, text: '', imageUrl });
     } catch {
       // ignore
     } finally {
       inputEl.value = '';
     }
+  };
+
+  const createCoinDrop = async () => {
+    const rawAmt = window.prompt('Nhập tổng số Xu muốn thả Lì xì (5 - 500 Xu):', '20');
+    if (!rawAmt) return;
+    const rawSlots = window.prompt('Chia cho tối đa bao nhiêu người nhận? (1 - 20):', '5');
+    if (!rawSlots) return;
+    const res = await fetch(`${serverUrl}/api/coindrop/create`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ room: activeRoom, totalXu: Number(rawAmt), slots: Number(rawSlots), message: 'Lì xì may mắn!' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(data.error || 'Không thể thả Lì xì.');
+      return;
+    }
+    if (typeof data.points === 'number') {
+      window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
+    }
+  };
+
+  const claimCoinDrop = async (dropId: string) => {
+    const res = await fetch(`${serverUrl}/api/coindrop/${dropId}/claim`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(data.error || 'Không thể nhận Lì xì.');
+      return;
+    }
+    if (typeof data.points === 'number') {
+      window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
+    }
+    window.alert(`Chúc mừng! Bạn vừa nhận được +${data.amount} Xu từ Lì xì!`);
   };
 
   const toggleVoiceRecord = async () => {
@@ -1024,7 +1089,44 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           </div>
         )}
 
-        <div className="chat-messages">
+        {coinDrops.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {coinDrops.map((d) => {
+              const already = d.claimedBy && d.claimedBy[username] !== undefined;
+              const claimedCount = Object.keys(d.claimedBy || {}).length;
+              return (
+                <div
+                  key={d.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 10,
+                    background: 'linear-gradient(135deg, rgba(239,68,68,0.18), rgba(245,158,11,0.18))',
+                    border: '1px solid rgba(245,158,11,0.45)',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <span>
+                    🧧 <strong>{d.sender}</strong> thả <strong>{d.totalXu} Xu</strong> ({claimedCount}/{d.slots} lượt · còn {d.remainingXu} Xu)
+                  </span>
+                  <button
+                    className={`btn ${already ? 'btn-secondary' : ''}`}
+                    disabled={already}
+                    style={{ padding: '4px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+                    onClick={() => claimCoinDrop(d.id)}
+                  >
+                    {already ? `Đã nhận +${d.claimedBy[username]}` : 'Mở Lì xì'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div ref={messagesBoxRef} className="chat-messages">
           {messages.length === 0 && (
             <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
               Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên!
@@ -1357,6 +1459,14 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
             title="Nhắc tên bạn bè"
           >
             <AtSign size={13} /> Tag
+          </button>
+          <button
+            className="btn btn-secondary"
+            style={{ padding: '4px 8px', fontSize: 12 }}
+            onClick={createCoinDrop}
+            title="Thả Lì xì Xu cho cả phòng"
+          >
+            🧧 Lì xì Xu
           </button>
           <button
             className={`btn ${showQuickTools ? '' : 'btn-secondary'}`}
