@@ -1820,8 +1820,12 @@ app.post('/api/notes', (req, res) => {
 
 // Direct Android APK Download
 app.get('/download/PostChatClick.apk', (req, res) => {
-  const apkPath = path.join(__dirname, '..', 'PostChatClick.apk');
-  if (!fs.existsSync(apkPath)) {
+  const candidates = [
+    path.join(__dirname, '..', 'PostChatClick.apk'),
+    path.join(__dirname, '..', 'releases', 'PostChatClick.apk'),
+  ];
+  const apkPath = candidates.find((p) => fs.existsSync(p));
+  if (!apkPath) {
     return res.status(404).json({ error: 'Chưa tìm thấy file PostChatClick.apk.' });
   }
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
