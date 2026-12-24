@@ -265,6 +265,16 @@ select:focus-visible {
   padding: 18px 22px;
 }
 
+.content-area > * {
+  flex-shrink: 0;
+}
+
+.content-area > .chat-layout {
+  flex: 1;
+  flex-shrink: 1;
+  min-height: 0;
+}
+
 .mini-player {
   position: fixed;
   right: 20px;

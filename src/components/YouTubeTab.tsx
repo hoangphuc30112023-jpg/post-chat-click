@@ -161,7 +161,12 @@ export function YouTubeTab({
   };
 
   useEffect(() => {
-    fetchVideos(CATEGORIES[0].query);
+    if (videos.length === 0) {
+      fetchVideos(CATEGORIES[0].query);
+    }
+    return () => {
+      searchAbortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -663,6 +668,31 @@ export function YouTubeTab({
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-secondary"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  title="Lưu video vào Bộ sưu tập"
+                  onClick={async () => {
+                    const token = localStorage.getItem('omni_token') || '';
+                    if (!token) {
+                      setStatus('Vui lòng đăng nhập để lưu video vào Bộ sưu tập.');
+                      return;
+                    }
+                    const res = await fetch(`${serverUrl}/api/workspace/collections`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                      body: JSON.stringify({
+                        type: 'video',
+                        folder: 'Giải trí',
+                        title: currentVideo?.title || `YouTube (${videoId})`,
+                        url: `https://www.youtube.com/watch?v=${videoId}`,
+                      }),
+                    });
+                    if (res.ok) setStatus('Đã lưu video vào Bộ sưu tập Đã lưu!');
+                  }}
+                >
+                  🔖 Lưu
+                </button>
                 <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={unMuteYouTube} title="Bật âm thanh YouTube">
                   <Volume2 size={14} /> Bật tiếng
                 </button>

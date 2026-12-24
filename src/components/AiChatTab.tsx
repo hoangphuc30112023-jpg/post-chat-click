@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, Check, ChevronDown, ChevronUp, Copy, Flame, Heart, MessageCircle, Newspaper, Send, Sparkles, Trash2, Trophy, Zap } from 'lucide-react';
+import { Bookmark, Bot, Check, ChevronDown, ChevronUp, Coins, Copy, Flame, Heart, MessageCircle, Newspaper, Send, Sparkles, Trash2, Trophy, Zap } from 'lucide-react';
 import type { ApiSettings } from './ApiHubModal';
 import type { MascotState } from '../types';
 import { MASCOT_MOODS, MASCOT_PETS, MoodMascot } from './MoodMascot';
@@ -285,7 +285,7 @@ export function AiChatTab({ apiSettings, serverAiReady, username: usernameProp, 
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <MoodMascot mascot={{ pet: petData.pet, mood: petData.mood }} size={44} showLabel />
+            <MoodMascot mascot={{ pet: petData.pet, mood: petData.mood }} size={44} />
             <div style={{ minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: 14.5 }}>{petDisplayName}</strong>
@@ -294,7 +294,9 @@ export function AiChatTab({ apiSettings, serverAiReady, username: usernameProp, 
                 </span>
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
-                <span>🪙 {petEconomy.points} Xu</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  <Coins size={12} color="#facc15" /> {petEconomy.points} Xu
+                </span>
                 <span>🔥 Streak {petEconomy.streak} ngày</span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                   <Trophy size={11} color="#fbbf24" /> Battle Pass Bậc {battlePassTier}
@@ -507,6 +509,27 @@ export function AiChatTab({ apiSettings, serverAiReady, username: usernameProp, 
                       </button>
                     )}
                     <button
+                      aria-label="Lưu vào Bộ sưu tập"
+                      title="Lưu vào Bộ sưu tập"
+                      onClick={async () => {
+                        const token = localStorage.getItem('omni_token') || '';
+                        if (!token) return;
+                        await fetch(`${apiSettings.serverUrl}/api/workspace/collections`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                          body: JSON.stringify({
+                            type: 'ai',
+                            folder: 'Học tập',
+                            title: `AI (${model})`,
+                            content: m.content.slice(0, 500),
+                          }),
+                        });
+                      }}
+                      style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                    >
+                      <Bookmark size={12} />
+                    </button>
+                    <button
                       aria-label="Sao chép câu trả lời"
                       title="Sao chép"
                       onClick={() => copyMsg(idx, m.content)}
@@ -532,7 +555,7 @@ export function AiChatTab({ apiSettings, serverAiReady, username: usernameProp, 
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && sendToAi()}
           />
-          <button className="btn" style={{ flexShrink: 0 }} disabled={loading} onClick={() => sendToAi()}>
+          <button className="btn" style={{ flexShrink: 0 }} disabled={loading || !input.trim()} onClick={() => sendToAi()}>
             <Send size={15} /> Gửi
           </button>
         </div>

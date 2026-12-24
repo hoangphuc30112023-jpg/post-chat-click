@@ -142,6 +142,12 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [evTitle, setEvTitle] = useState('');
   const [evStartsAt, setEvStartsAt] = useState('');
   const [evDesc, setEvDesc] = useState('');
+  const [evError, setEvError] = useState('');
+  const [showCoinDropModal, setShowCoinDropModal] = useState(false);
+  const [dropAmt, setDropAmt] = useState('20');
+  const [dropSlots, setDropSlots] = useState('5');
+  const [dropMsg, setDropMsg] = useState('Lì xì may mắn!');
+  const [dropError, setDropError] = useState('');
   const [showQuickTools, setShowQuickTools] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [selfDestruct, setSelfDestruct] = useState(false);
@@ -181,6 +187,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       if (e.key === 'Escape') {
         setShowMediaGallery(false);
         setShowEventModal(false);
+        setShowCoinDropModal(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -585,7 +592,11 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   };
 
   const createGroupEvent = async () => {
-    if (!evTitle.trim() || !evStartsAt) return;
+    setEvError('');
+    if (!evTitle.trim() || !evStartsAt) {
+      setEvError('Vui lòng nhập tên buổi hẹn và chọn thời gian bắt đầu.');
+      return;
+    }
     const res = await fetch(`${serverUrl}/api/events`, {
       method: 'POST',
       headers: getAuthHeaders(true),
@@ -593,12 +604,13 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      window.alert(data.error || 'Không thể tạo lịch hẹn.');
+      setEvError(data.error || 'Không thể tạo lịch hẹn.');
       return;
     }
     setEvTitle('');
     setEvStartsAt('');
     setEvDesc('');
+    setEvError('');
     setShowEventModal(false);
     socket.emit('send-message', {
       room: activeRoom,
@@ -629,21 +641,34 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     }
   };
 
-  const createCoinDrop = async () => {
-    const rawAmt = window.prompt('Nhập tổng số Xu muốn thả Lì xì (5 - 500 Xu):', '20');
-    if (!rawAmt) return;
-    const rawSlots = window.prompt('Chia cho tối đa bao nhiêu người nhận? (1 - 20):', '5');
-    if (!rawSlots) return;
+  const createCoinDrop = () => {
+    setDropError('');
+    setShowCoinDropModal(true);
+  };
+
+  const submitCoinDrop = async () => {
+    setDropError('');
+    const totalXu = Number(dropAmt);
+    const slots = Number(dropSlots);
+    if (!Number.isInteger(totalXu) || totalXu < 5 || totalXu > 500) {
+      setDropError('Tổng Xu phải là số nguyên từ 5 đến 500.');
+      return;
+    }
+    if (!Number.isInteger(slots) || slots < 1 || slots > 20 || totalXu < slots) {
+      setDropError('Số lượt nhận từ 1-20 và không vượt quá tổng Xu.');
+      return;
+    }
     const res = await fetch(`${serverUrl}/api/coindrop/create`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify({ room: activeRoom, totalXu: Number(rawAmt), slots: Number(rawSlots), message: 'Lì xì may mắn!' }),
+      body: JSON.stringify({ room: activeRoom, totalXu, slots, message: dropMsg.trim() || 'Lì xì may mắn!' }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      window.alert(data.error || 'Không thể thả Lì xì.');
+      setDropError(data.error || 'Không thể thả Lì xì.');
       return;
     }
+    setShowCoinDropModal(false);
     if (typeof data.points === 'number') {
       window.dispatchEvent(new CustomEvent('omni-economy-updated', { detail: { points: data.points } }));
     }
@@ -1088,7 +1113,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
               onClick={() => void summarizeChat()}
               title="Tóm tắt hội thoại phòng chat bằng AI"
             >
-              <Sparkles size={13} color="#a5b4fc" /> {summaryLoading ? 'Đang tóm tắt...' : '✨ Tóm tắt AI'}
+              <Sparkles size={13} color="#a5b4fc" /> {summaryLoading ? 'Đang tóm tắt...' : 'Tóm tắt AI'}
             </button>
 
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', maxWidth: '100%' }}>
@@ -1258,6 +1283,15 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {roomEvents.slice(0, 2).map((ev) => {
               const isGoing = (ev.going || []).some((u) => u.toLowerCase() === username.toLowerCase());
+              const diffMin = Math.round((new Date(ev.startsAt).getTime() - Date.now()) / 60_000);
+              const countdown =
+                diffMin > 60
+                  ? `Còn ${Math.floor(diffMin / 60)} giờ`
+                  : diffMin > 0
+                    ? `Còn ${diffMin} phút`
+                    : diffMin >= -60
+                      ? 'Đang diễn ra'
+                      : 'Đã qua';
               return (
                 <div
                   key={ev.id}
@@ -1275,7 +1309,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                   }}
                 >
                   <div>
-                    📅 <strong>{ev.title}</strong> · {new Date(ev.startsAt).toLocaleString('vi-VN')} ({ev.going?.length || 0} tham gia)
+                    📅 <strong>{ev.title}</strong> · {new Date(ev.startsAt).toLocaleString('vi-VN')} · <span style={{ color: '#38bdf8', fontWeight: 600 }}>{countdown}</span> ({ev.going?.length || 0} tham gia)
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <button
@@ -1853,11 +1887,40 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                 <X size={16} />
               </button>
             </div>
+            {evError && <div className="badge badge-red" style={{ padding: '6px 10px' }}>{evError}</div>}
             <input className="input" placeholder="Tên buổi hẹn / sự kiện..." value={evTitle} onChange={(e) => setEvTitle(e.target.value)} />
             <input className="input" type="datetime-local" style={{ colorScheme: 'dark' }} value={evStartsAt} onChange={(e) => setEvStartsAt(e.target.value)} />
             <textarea className="input" rows={2} placeholder="Mô tả thêm (tùy chọn)..." value={evDesc} onChange={(e) => setEvDesc(e.target.value)} />
             <button className="btn" onClick={createGroupEvent}>
               <Calendar size={14} /> Tạo Lịch hẹn
+            </button>
+          </div>
+        </div>
+      )}
+      {showCoinDropModal && (
+        <div className="modal-backdrop" onClick={() => setShowCoinDropModal(false)}>
+          <div className="modal" style={{ width: 'min(420px, 95vw)', gap: 10 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15.5 }}>🧧 Thả Lì xì Xu (#{activeRoom})</strong>
+              <button className="ghost-btn" aria-label="Đóng lì xì" style={{ padding: 4 }} onClick={() => setShowCoinDropModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {dropError && <div className="badge badge-red" style={{ padding: '6px 10px' }}>{dropError}</div>}
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Tổng số Xu (5 - 500)</label>
+              <input className="input" type="number" min={5} max={500} value={dropAmt} onChange={(e) => setDropAmt(e.target.value)} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Số lượt nhận (1 - 20)</label>
+              <input className="input" type="number" min={1} max={20} value={dropSlots} onChange={(e) => setDropSlots(e.target.value)} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Lời chúc</label>
+              <input className="input" value={dropMsg} onChange={(e) => setDropMsg(e.target.value)} />
+            </div>
+            <button className="btn" onClick={submitCoinDrop}>
+              🧧 Thả Lì xì ngay
             </button>
           </div>
         </div>

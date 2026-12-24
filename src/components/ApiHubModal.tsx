@@ -173,7 +173,7 @@ export function ApiHubModal({ settings, isLoggedIn, isAdmin, token, serverAiRead
                   value={draft.googleApiKey}
                   onChange={(e) => setDraft({ ...draft, googleApiKey: e.target.value })}
                 />
-                <button className="btn btn-secondary" onClick={testGoogle}>Kiểm tra</button>
+                <button className="btn btn-secondary" style={{ whiteSpace: 'nowrap' }} onClick={testGoogle}>Kiểm tra</button>
               </div>
             </div>
 

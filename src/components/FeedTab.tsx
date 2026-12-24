@@ -785,7 +785,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong>Tạo tin 24h (Story)</strong>
-              <button className="ghost-btn" onClick={() => setShowStoryModal(false)}><X size={16} /></button>
+              <button className="ghost-btn" aria-label="Đóng tạo Tin 24h" onClick={() => setShowStoryModal(false)}><X size={16} /></button>
             </div>
             {storyError && <div className="badge badge-red" style={{ padding: '7px 10px' }}>{storyError}</div>}
             <textarea

@@ -96,6 +96,10 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);
+    if (!title.trim() && !content.trim() && items.length === 0) {
+      setErrorMsg('Vui lòng nhập tiêu đề, nội dung hoặc ít nhất 1 đầu việc.');
+      return;
+    }
     const res = await fetch(`${base}/api/workspace/notes`, {
       method: 'POST',
       headers: getAuthHeaders(true),
@@ -128,6 +132,10 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
 
   const addCollection = async () => {
     setErrorMsg('');
+    if (!colTitle.trim() && !colUrl.trim()) {
+      setErrorMsg('Vui lòng nhập tiêu đề hoặc đường dẫn URL cần lưu.');
+      return;
+    }
     const res = await fetch(`${base}/api/workspace/collections`, {
       method: 'POST',
       headers: getAuthHeaders(true),
@@ -204,9 +212,27 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
                         {n.shared ? `Nhóm #${n.room}` : 'Riêng tư'}
                       </span>
                     </div>
-                    <button className="ghost-btn" aria-label="Xóa ghi chú" style={{ padding: 4 }} onClick={() => deleteNote(n.id)}>
-                      <Trash2 size={13} color="#ef4444" />
-                    </button>
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                      <button
+                        className="ghost-btn"
+                        style={{ padding: '3px 7px', fontSize: 11.5 }}
+                        title="Gửi ghi chú vào phòng Chat"
+                        onClick={() => {
+                          const lines = [
+                            `📝 ${n.title}`,
+                            n.content,
+                            ...n.items.map((it) => `${it.done ? '✅' : '⬜'} ${it.text}`),
+                          ].filter(Boolean);
+                          socket.emit('send-message', { room, sender: n.owner, text: lines.join('\n') });
+                          onClose();
+                        }}
+                      >
+                        Gửi Chat
+                      </button>
+                      <button className="ghost-btn" aria-label="Xóa ghi chú" style={{ padding: 4 }} onClick={() => deleteNote(n.id)}>
+                        <Trash2 size={13} color="#ef4444" />
+                      </button>
+                    </div>
                   </div>
                   {n.content && <div style={{ fontSize: 13, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>{n.content}</div>}
                   {n.items.length > 0 && (

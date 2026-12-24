@@ -325,6 +325,12 @@ export function AccountSettingsTab({
 
   const saveBio = async () => {
     if (!token) return;
+    setError('');
+    setStatus('');
+    if (!bio.trim()) {
+      setError('Vui lòng nhập nội dung tiểu sử trước khi lưu.');
+      return;
+    }
     const res = await fetch(`${draft.serverUrl}/api/auth/bio`, {
       method: 'POST',
       headers: authHeaders(true),
@@ -735,13 +741,13 @@ export function AccountSettingsTab({
                   <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFilePick} />
                   <input ref={cameraCaptureRef} type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={handleFilePick} />
                 </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
-                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Avatar động:</span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center', width: '100%' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', width: '100%' }}>Avatar động:</span>
                   {Object.entries(ANIMATED_AVATAR_PRESETS).map(([key, preset]) => (
                     <button
                       key={key}
                       className={`ghost-btn ${(user?.avatar || avatar) === key ? 'active' : ''}`}
-                      style={{ padding: '3px 9px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      style={{ padding: '4px 9px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
                       onClick={() => applyNewAvatar(key)}
                     >
                       <span className="avatar-anim-bg" style={{ width: 12, height: 12, borderRadius: '50%', background: preset.gradient, display: 'inline-block' }} />

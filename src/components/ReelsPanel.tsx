@@ -3,7 +3,6 @@ import {
   Eye,
   Film,
   Heart,
-  Link2,
   MessageCircle,
   Music,
   Pause,
@@ -819,7 +818,7 @@ export function ReelsPanel({ serverUrl, username, avatar, socket, onOpenProfile 
             />
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Link2 size={14} color="var(--text-secondary)" />
+              <Music size={14} color="var(--text-secondary)" />
               <input
                 className="input"
                 placeholder="Tên nhạc nền (tuỳ chọn, vd: Lo-Fi Chill Beat)"

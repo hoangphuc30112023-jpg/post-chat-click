@@ -88,6 +88,10 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
 
   const createMemory = async () => {
     setErrorMsg('');
+    if (!title.trim()) {
+      setErrorMsg('Vui lòng nhập tên kỷ niệm trước khi lưu.');
+      return;
+    }
     const taggedFriends = taggedInput
       .split(',')
       .map((s) => s.trim())
@@ -174,9 +178,26 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
                   </div>
                 </div>
                 {m.owner.toLowerCase() === username.toLowerCase() && (
-                  <button className="ghost-btn" aria-label="Xóa kỷ niệm" style={{ padding: 4 }} onClick={() => deleteMemory(m.id)}>
-                    <Trash2 size={13} color="#ef4444" />
-                  </button>
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    <button
+                      className="ghost-btn"
+                      style={{ padding: '3px 7px', fontSize: 11.5 }}
+                      onClick={async () => {
+                        const text = `📸 Kỷ niệm: ${m.title} (${new Date(m.eventDate).toLocaleDateString('vi-VN')} · Đã ${m.daysAgo} ngày)\n${m.description || ''}`.trim();
+                        await fetch(`${base}/api/posts`, {
+                          method: 'POST',
+                          headers: getAuthHeaders(true),
+                          body: JSON.stringify({ author: username, content: text, ...(m.imageUrl ? { imageUrl: m.imageUrl } : {}) }),
+                        });
+                        onClose();
+                      }}
+                    >
+                      Đăng Feed
+                    </button>
+                    <button className="ghost-btn" aria-label="Xóa kỷ niệm" style={{ padding: 4 }} onClick={() => deleteMemory(m.id)}>
+                      <Trash2 size={13} color="#ef4444" />
+                    </button>
+                  </div>
                 )}
               </div>
               {m.description && <div style={{ fontSize: 13, lineHeight: 1.45 }}>{m.description}</div>}

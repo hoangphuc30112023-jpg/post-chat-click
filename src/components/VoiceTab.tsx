@@ -1087,8 +1087,8 @@ export function VoiceTab({
                     <button className="btn btn-danger" onClick={() => leaveVoice(true)}>Ngắt kết nối</button>
                   ) : (
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button className="btn btn-secondary" onClick={() => void joinCall(ch.id, 'audio')}>
-                        <Headphones size={14} /> Nghe tai
+                      <button className="btn btn-secondary" style={{ whiteSpace: 'nowrap' }} onClick={() => void joinCall(ch.id, 'audio')}>
+                        <Headphones size={14} /> Nghe thoại
                       </button>
                       <button className="btn" onClick={() => void joinCall(ch.id, 'video')}>
                         <Video size={14} /> Video
