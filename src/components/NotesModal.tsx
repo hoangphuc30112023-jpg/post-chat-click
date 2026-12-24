@@ -246,7 +246,12 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
         method: 'POST',
         headers: getAuthHeaders(true),
         body: JSON.stringify({
-          message: `Tách nội dung sau thành 3-5 đầu việc checklist ngắn gọn (chỉ trả về các dòng, mỗi dòng 1 việc, không đánh số):\n${seed}`,
+          messages: [
+            {
+              role: 'user',
+              content: `Tách nội dung sau thành 3-5 đầu việc checklist ngắn gọn (chỉ trả về các dòng, mỗi dòng 1 việc, không đánh số):\n${seed}`,
+            },
+          ],
         }),
       });
       const data = await res.json().catch(() => ({}));
