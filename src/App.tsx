@@ -172,7 +172,17 @@ export default function App() {
   const [pushStatusMsg, setPushStatusMsg] = useState('');
   const [myCosmetics, setMyCosmetics] = useState<UserCosmetics>({ owned: [], activeFrame: '', activeBadge: '' });
   const [globalQuery, setGlobalQuery] = useState('');
-  const [globalResults, setGlobalResults] = useState<{ users: any[]; groups: any[]; posts: any[] } | null>(null);
+  const [globalResults, setGlobalResults] = useState<{
+    users: any[];
+    groups: any[];
+    posts: any[];
+    notes?: any[];
+    memories?: any[];
+    collections?: any[];
+    events?: any[];
+    messages?: any[];
+  } | null>(null);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
 
   const [showApiHub, setShowApiHub] = useState(false);
   const [showMoreNav, setShowMoreNav] = useState(false);
@@ -706,6 +716,19 @@ export default function App() {
   };
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+      } else if (e.key === 'Escape') {
+        setShowCommandPalette(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
     const q = globalQuery.trim();
     if (!q) {
       setGlobalResults(null);
@@ -955,8 +978,8 @@ export default function App() {
               <input
                 className="input"
                 style={{ border: 'none', padding: '6px 8px', fontSize: 12.5, background: 'transparent' }}
-                placeholder="Tìm kiếm..."
-                aria-label="Tìm kiếm người, nhóm, bài viết"
+                placeholder="Tìm kiếm... (Ctrl+K)"
+                aria-label="Tìm kiếm người, nhóm, bài viết, ghi chú, tin nhắn"
                 value={globalQuery}
                 onChange={(e) => setGlobalQuery(e.target.value)}
               />
@@ -986,9 +1009,16 @@ export default function App() {
                   gap: 8,
                 }}
               >
-                {globalResults.users.length === 0 && globalResults.groups.length === 0 && globalResults.posts.length === 0 && (
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Không tìm thấy kết quả nào.</div>
-                )}
+                {globalResults.users.length === 0 &&
+                  globalResults.groups.length === 0 &&
+                  globalResults.posts.length === 0 &&
+                  !(globalResults.notes?.length) &&
+                  !(globalResults.memories?.length) &&
+                  !(globalResults.collections?.length) &&
+                  !(globalResults.events?.length) &&
+                  !(globalResults.messages?.length) && (
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Không tìm thấy kết quả nào.</div>
+                  )}
                 {globalResults.users.map((u) => (
                   <div key={u.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, padding: '4px 6px', borderRadius: 6, background: 'var(--bg-input)' }}>
                     <span><strong>{u.username}</strong></span>
@@ -1027,6 +1057,71 @@ export default function App() {
                     style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
                   >
                     <strong>{p.author}:</strong> {p.content?.slice(0, 50)}
+                  </div>
+                ))}
+                {(globalResults.messages || []).map((m) => (
+                  <div
+                    key={m.id}
+                    onClick={() => {
+                      setGlobalQuery('');
+                      setActiveTab('chat');
+                      window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-jump-room', { detail: { room: m.room } })), 80);
+                    }}
+                    style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
+                  >
+                    💬 <strong>{m.sender}</strong> (#{m.room}): {String(m.text || '').slice(0, 45)}
+                  </div>
+                ))}
+                {(globalResults.notes || []).map((n) => (
+                  <div
+                    key={n.id}
+                    onClick={() => {
+                      setGlobalQuery('');
+                      setActiveTab('chat');
+                      window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-notes', { detail: { tab: 'notes' } })), 80);
+                    }}
+                    style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
+                  >
+                    📝 Ghi chú: <strong>{n.title}</strong>
+                  </div>
+                ))}
+                {(globalResults.collections || []).map((c) => (
+                  <div
+                    key={c.id}
+                    onClick={() => {
+                      setGlobalQuery('');
+                      setActiveTab('chat');
+                      window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-notes', { detail: { tab: 'collections' } })), 80);
+                    }}
+                    style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
+                  >
+                    🔖 Đã lưu: <strong>{c.title}</strong>
+                  </div>
+                ))}
+                {(globalResults.memories || []).map((mem) => (
+                  <div
+                    key={mem.id}
+                    onClick={() => {
+                      setGlobalQuery('');
+                      setActiveTab('feed');
+                      window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-memories')), 80);
+                    }}
+                    style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
+                  >
+                    📸 Kỷ niệm: <strong>{mem.title}</strong>
+                  </div>
+                ))}
+                {(globalResults.events || []).map((ev) => (
+                  <div
+                    key={ev.id}
+                    onClick={() => {
+                      setGlobalQuery('');
+                      setActiveTab('chat');
+                      window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-events')), 80);
+                    }}
+                    style={{ fontSize: 12.5, padding: '5px 8px', borderRadius: 6, background: 'var(--bg-input)', cursor: 'pointer' }}
+                  >
+                    📅 Lịch hẹn: <strong>{ev.title}</strong>
                   </div>
                 ))}
               </div>
@@ -1620,6 +1715,113 @@ export default function App() {
             allowFullScreen
             style={{ border: 'none', display: 'block' }}
           />
+        </div>
+      )}
+
+      {showCommandPalette && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tìm kiếm nhanh Ctrl+K"
+          onClick={() => setShowCommandPalette(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.65)',
+            zIndex: 130,
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'center',
+            paddingTop: 72,
+            paddingLeft: 16,
+            paddingRight: 16,
+          }}
+        >
+          <div
+            className="card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: 540,
+              padding: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              boxShadow: '0 20px 50px rgba(0,0,0,0.6)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'var(--bg-input)', border: '1px solid var(--border-bright)', borderRadius: 10, padding: '6px 10px' }}>
+              <Search size={16} color="var(--accent)" />
+              <input
+                autoFocus
+                className="input"
+                style={{ border: 'none', background: 'transparent', padding: '4px 6px', fontSize: 13.5, flex: 1 }}
+                placeholder="Tìm tin nhắn, ghi chú, kỷ niệm, bộ sưu tập, người dùng..."
+                value={globalQuery}
+                onChange={(e) => setGlobalQuery(e.target.value)}
+              />
+              <button
+                className="ghost-btn"
+                style={{ padding: '3px 7px', fontSize: 11 }}
+                onClick={() => setShowCommandPalette(false)}
+              >
+                Esc
+              </button>
+            </div>
+            <div style={{ maxHeight: 340, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {!globalQuery.trim() && (
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '6px 4px' }}>
+                  Mẹo: Gõ từ khóa để tìm nhanh Tin nhắn, Ghi chú, Kỷ niệm, Bộ sưu tập, Lịch hẹn, Bài viết hoặc Người dùng.
+                </div>
+              )}
+              {globalQuery.trim() && globalResults && (
+                <>
+                  {globalResults.users.map((u) => (
+                    <button key={`cp-u-${u.id}`} className="ghost-btn" style={{ justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg-input)' }} onClick={() => { setProfileTarget(u.username); setShowCommandPalette(false); }}>
+                      <span>👤 {u.username}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Hồ sơ</span>
+                    </button>
+                  ))}
+                  {(globalResults.messages || []).map((m) => (
+                    <button key={`cp-m-${m.id}`} className="ghost-btn" style={{ justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg-input)', textAlign: 'left' }} onClick={() => { setActiveTab('chat'); setShowCommandPalette(false); window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-jump-room', { detail: { room: m.room } })), 80); }}>
+                      <span>💬 <strong>{m.sender}</strong>: {String(m.text || '').slice(0, 48)}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>#{m.room}</span>
+                    </button>
+                  ))}
+                  {(globalResults.notes || []).map((n) => (
+                    <button key={`cp-n-${n.id}`} className="ghost-btn" style={{ justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg-input)' }} onClick={() => { setActiveTab('chat'); setShowCommandPalette(false); window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-notes', { detail: { tab: 'notes' } })), 80); }}>
+                      <span>📝 {n.title}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Ghi chú</span>
+                    </button>
+                  ))}
+                  {(globalResults.collections || []).map((c) => (
+                    <button key={`cp-c-${c.id}`} className="ghost-btn" style={{ justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg-input)' }} onClick={() => { setActiveTab('chat'); setShowCommandPalette(false); window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-notes', { detail: { tab: 'collections' } })), 80); }}>
+                      <span>🔖 {c.title}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Bộ sưu tập</span>
+                    </button>
+                  ))}
+                  {(globalResults.memories || []).map((mem) => (
+                    <button key={`cp-mem-${mem.id}`} className="ghost-btn" style={{ justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg-input)' }} onClick={() => { setActiveTab('feed'); setShowCommandPalette(false); window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-memories')), 80); }}>
+                      <span>📸 {mem.title}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Kỷ niệm</span>
+                    </button>
+                  ))}
+                  {(globalResults.events || []).map((ev) => (
+                    <button key={`cp-ev-${ev.id}`} className="ghost-btn" style={{ justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg-input)' }} onClick={() => { setActiveTab('chat'); setShowCommandPalette(false); window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-events')), 80); }}>
+                      <span>📅 {ev.title}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Lịch hẹn</span>
+                    </button>
+                  ))}
+                  {globalResults.posts.map((p) => (
+                    <button key={`cp-p-${p.id}`} className="ghost-btn" style={{ justifyContent: 'space-between', padding: '7px 10px', background: 'var(--bg-input)' }} onClick={() => { setActiveTab('feed'); setShowCommandPalette(false); }}>
+                      <span>📰 {p.author}: {String(p.content || '').slice(0, 42)}</span>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Bài viết</span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

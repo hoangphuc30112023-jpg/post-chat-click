@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarHeart, ImagePlus, Plus, Trash2, Users, X } from 'lucide-react';
+import { CalendarHeart, Download, ImagePlus, Pin, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import { getAuthHeaders } from '../utils/notifications';
 import { uploadMediaDataUrl } from '../utils/upload';
+import { downloadTextFile } from '../utils/exportData';
 
 interface MemoryCard {
   id: string;
@@ -11,6 +12,8 @@ interface MemoryCard {
   eventDate: string;
   imageUrl: string;
   taggedFriends: string[];
+  tags?: string[];
+  pinned?: boolean;
   shared: boolean;
   daysAgo: number;
   daysUntilAnniversary: number;
@@ -39,6 +42,8 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
   const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [description, setDescription] = useState('');
   const [taggedInput, setTaggedInput] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
+  const [searchFilter, setSearchFilter] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [shared, setShared] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -96,19 +101,54 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const tags = tagsInput
+      .split(',')
+      .map((s) => s.trim().replace(/^#/, ''))
+      .filter(Boolean);
     const res = await fetch(`${base}/api/memories`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify({ title, eventDate, description, imageUrl, taggedFriends, shared }),
+      body: JSON.stringify({ title, eventDate, description, imageUrl, taggedFriends, tags, shared }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return setErrorMsg(data.error || 'Không thể lưu kỷ niệm.');
     setTitle('');
     setDescription('');
     setTaggedInput('');
+    setTagsInput('');
     setImageUrl('');
     loadMemories();
   };
+
+  const togglePinMemory = async (id: string) => {
+    const res = await fetch(`${base}/api/memories/${id}/pin`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+    });
+    if (res.ok) loadMemories();
+  };
+
+  const exportMemories = (format: 'json' | 'md') => {
+    if (format === 'json') {
+      downloadTextFile('memories.json', JSON.stringify(memories, null, 2), 'application/json');
+      return;
+    }
+    const md = memories
+      .map((m) => `## ${m.title} (${new Date(m.eventDate).toLocaleDateString('vi-VN')})\n${m.description || ''}\n`)
+      .join('\n---\n\n');
+    downloadTextFile('memories.md', `# Album Kỷ niệm\n\n${md}`, 'text/markdown;charset=utf-8');
+  };
+
+  const filteredMemories = memories.filter((m) => {
+    const q = searchFilter.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      m.title.toLowerCase().includes(q) ||
+      (m.description || '').toLowerCase().includes(q) ||
+      (m.tags || []).some((t) => t.toLowerCase().includes(q)) ||
+      new Date(m.eventDate).toLocaleDateString('vi-VN').includes(q)
+    );
+  });
 
   const deleteMemory = async (id: string) => {
     const res = await fetch(`${base}/api/memories/${id}`, {
@@ -125,9 +165,17 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
           <strong style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
             <CalendarHeart size={18} color="#f472b6" /> Kỷ niệm &amp; Khoảnh khắc Đáng nhớ
           </strong>
-          <button className="ghost-btn" aria-label="Đóng kỷ niệm" style={{ padding: 4 }} onClick={onClose}>
-            <X size={16} />
-          </button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button className="ghost-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => exportMemories('md')}>
+              <Download size={13} /> .MD
+            </button>
+            <button className="ghost-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => exportMemories('json')}>
+              <Download size={13} /> .JSON
+            </button>
+            <button className="ghost-btn" aria-label="Đóng kỷ niệm" style={{ padding: 4 }} onClick={onClose}>
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {errorMsg && <div className="badge badge-red" style={{ padding: '8px 12px' }}>{errorMsg}</div>}
@@ -141,6 +189,7 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
           <textarea className="input" rows={2} placeholder="Câu chuyện hoặc cảm xúc về ngày hôm đó..." value={description} onChange={(e) => setDescription(e.target.value)} />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <input className="input" style={{ flex: '1 1 160px' }} placeholder="Gắn thẻ bạn bè (cách nhau dấu phẩy)..." value={taggedInput} onChange={(e) => setTaggedInput(e.target.value)} />
+            <input className="input" style={{ flex: '1 1 140px' }} placeholder="Thẻ kỷ niệm (du lịch, sinh nhật...)" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} />
             <label className="btn btn-secondary" style={{ cursor: 'pointer', padding: '6px 10px', fontSize: 12 }}>
               <ImagePlus size={14} /> {uploading ? 'Đang tải...' : 'Thêm ảnh'}
               <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImagePick} />
@@ -160,11 +209,23 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
           </div>
         </div>
 
-        <div style={{ fontWeight: 700, fontSize: 14 }}>Album Kỷ niệm ({memories.length})</div>
-        {memories.length === 0 ? (
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chưa có thẻ kỷ niệm nào. Hãy lưu khoảnh khắc đầu tiên!</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>Album Kỷ niệm ({filteredMemories.length})</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--bg-input)', borderRadius: 8, padding: '2px 8px', border: '1px solid var(--border)' }}>
+            <Search size={13} color="var(--text-secondary)" />
+            <input
+              className="input"
+              style={{ border: 'none', background: 'transparent', padding: '4px 4px', fontSize: 12, width: 170 }}
+              placeholder="Lọc theo tên, thẻ, ngày..."
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+            />
+          </div>
+        </div>
+        {filteredMemories.length === 0 ? (
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chưa có thẻ kỷ niệm nào khớp bộ lọc.</div>
         ) : (
-          memories.map((m) => (
+          filteredMemories.map((m) => (
             <div key={m.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8, borderColor: 'rgba(244, 114, 182, 0.35)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                 <div>
@@ -179,6 +240,14 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
                 </div>
                 {m.owner.toLowerCase() === username.toLowerCase() && (
                   <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                    <button
+                      className="ghost-btn"
+                      aria-label={m.pinned ? 'Bỏ ghim kỷ niệm' : 'Ghim kỷ niệm'}
+                      style={{ padding: 4, color: m.pinned ? '#facc15' : 'var(--text-secondary)' }}
+                      onClick={() => togglePinMemory(m.id)}
+                    >
+                      <Pin size={13} />
+                    </button>
                     <button
                       className="ghost-btn"
                       style={{ padding: '3px 7px', fontSize: 11.5 }}

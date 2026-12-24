@@ -1821,9 +1821,12 @@ app.post('/api/notes', (req, res) => {
 // Global Search API
 app.get('/api/search', (req, res) => {
   const q = (req.query.q || '').toString().trim().toLowerCase();
-  if (!q) return res.json({ users: [], groups: [], posts: [] });
+  if (!q) {
+    return res.json({ users: [], groups: [], posts: [], notes: [], memories: [], collections: [], events: [], messages: [] });
+  }
   const authUser = getAuthUser(req);
   const authLower = authUser ? String(authUser.username || '').toLowerCase() : '';
+  const canonicalAuth = authUser ? resolveCanonicalUsername(authUser.username) : '';
   const users = store.users
     .filter((u) => u.username.toLowerCase().includes(q) || (u.bio || '').toLowerCase().includes(q))
     .slice(0, 5)
@@ -1843,7 +1846,213 @@ app.get('/api/search', (req, res) => {
   const posts = store.posts
     .filter((p) => (p.content || '').toLowerCase().includes(q) || p.author.toLowerCase().includes(q))
     .slice(0, 5);
-  res.json({ users, groups, posts });
+
+  const notes = (store.workspaceNotes || [])
+    .filter((n) => {
+      if (!n.shared && (!authLower || String(n.owner || '').toLowerCase() !== authLower)) return false;
+      const inTags = Array.isArray(n.tags) && n.tags.some((t) => String(t).toLowerCase().includes(q));
+      return (
+        String(n.title || '').toLowerCase().includes(q) ||
+        String(n.content || '').toLowerCase().includes(q) ||
+        inTags
+      );
+    })
+    .slice(-5)
+    .reverse();
+
+  const memories = (store.memories || [])
+    .filter((m) => {
+      if (!m.shared && (!authLower || String(m.owner || '').toLowerCase() !== authLower)) return false;
+      const inTags = Array.isArray(m.tags) && m.tags.some((t) => String(t).toLowerCase().includes(q));
+      return (
+        String(m.title || '').toLowerCase().includes(q) ||
+        String(m.description || '').toLowerCase().includes(q) ||
+        inTags
+      );
+    })
+    .slice(-5)
+    .reverse();
+
+  const collections = !canonicalAuth
+    ? []
+    : ((store.savedCollections && store.savedCollections[canonicalAuth]) || [])
+        .filter(
+          (c) =>
+            String(c.title || '').toLowerCase().includes(q) ||
+            String(c.content || '').toLowerCase().includes(q) ||
+            String(c.url || '').toLowerCase().includes(q) ||
+            String(c.folder || '').toLowerCase().includes(q)
+        )
+        .slice(-5)
+        .reverse();
+
+  const events = (store.events || [])
+    .filter(
+      (ev) =>
+        String(ev.title || '').toLowerCase().includes(q) ||
+        String(ev.description || '').toLowerCase().includes(q) ||
+        String(ev.room || '').toLowerCase().includes(q)
+    )
+    .slice(0, 5);
+
+  const messages = [];
+  for (const [roomName, list] of Object.entries(store.messages || {})) {
+    if (roomName.startsWith('dm:')) {
+      if (!authLower) continue;
+      const participants = roomName.slice(3).split(':').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      if (!participants.includes(authLower)) continue;
+    } else if (roomName.startsWith('grp-')) {
+      if (!authLower) continue;
+      const grp = (store.groups || []).find((g) => g.id === roomName);
+      if (grp && Array.isArray(grp.members) && grp.members.length > 0 && !isAdminUser(authUser)) {
+        const allowed = new Set(grp.members.map((m) => String(m).toLowerCase()));
+        if (grp.createdBy) allowed.add(String(grp.createdBy).toLowerCase());
+        if (!allowed.has(authLower)) continue;
+      }
+    }
+    for (let i = (list || []).length - 1; i >= 0; i--) {
+      const m = list[i];
+      if (!m) continue;
+      if (
+        String(m.text || '').toLowerCase().includes(q) ||
+        String(m.fileName || '').toLowerCase().includes(q)
+      ) {
+        messages.push({
+          id: m.id,
+          room: roomName,
+          sender: m.sender,
+          text: m.text || m.fileName || '',
+          createdAt: m.createdAt,
+        });
+      }
+      if (messages.length >= 20) break;
+    }
+  }
+  messages.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  res.json({
+    users,
+    groups,
+    posts,
+    notes,
+    memories,
+    collections,
+    events,
+    messages: messages.slice(0, 5),
+  });
+});
+
+// Scheduled Chat Messages
+function canAccessRoomByUsername(usernameLower, roomName, isAdmin = false) {
+  const cleanRoom = String(roomName || '').trim();
+  if (!cleanRoom) return false;
+  if (cleanRoom.startsWith('dm:')) {
+    if (!usernameLower) return false;
+    const participants = cleanRoom.slice(3).split(':').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    return participants.includes(usernameLower);
+  }
+  if (cleanRoom.startsWith('grp-')) {
+    if (!usernameLower) return false;
+    const grp = (store.groups || []).find((g) => g.id === cleanRoom);
+    if (grp && Array.isArray(grp.members) && grp.members.length > 0 && !isAdmin) {
+      const allowed = new Set(grp.members.map((m) => String(m).toLowerCase()));
+      if (grp.createdBy) allowed.add(String(grp.createdBy).toLowerCase());
+      return allowed.has(usernameLower);
+    }
+  }
+  return true;
+}
+
+function deliverDueScheduledMessages() {
+  if (!Array.isArray(store.scheduledMessages) || store.scheduledMessages.length === 0) return 0;
+  const now = Date.now();
+  const remaining = [];
+  let delivered = 0;
+  for (const item of store.scheduledMessages) {
+    const dueMs = new Date(item.deliverAt).getTime();
+    if (!Number.isNaN(dueMs) && dueMs <= now) {
+      const roomName = String(item.room || 'chung').trim() || 'chung';
+      if (!store.messages[roomName]) store.messages[roomName] = [];
+      const msg = {
+        id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        room: roomName,
+        sender: item.sender,
+        text: item.text,
+        createdAt: new Date().toISOString(),
+        scheduled: true,
+      };
+      store.messages[roomName].push(msg);
+      capRoomMessages(roomName);
+      io.to(`chat:${roomName}`).emit('new-message', msg);
+      delivered += 1;
+    } else {
+      remaining.push(item);
+    }
+  }
+  if (delivered > 0) {
+    store.scheduledMessages = remaining;
+    saveData(store);
+  }
+  return delivered;
+}
+
+app.get('/api/chat/scheduled', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.json({ items: [] });
+  const actorLower = resolveCanonicalUsername(user.username).toLowerCase();
+  const room = String(req.query.room || '').trim();
+  const items = (store.scheduledMessages || []).filter(
+    (it) =>
+      String(it.sender || '').toLowerCase() === actorLower &&
+      (!room || it.room === room)
+  );
+  res.json({ items });
+});
+
+app.post('/api/chat/scheduled', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để hẹn giờ gửi tin.' });
+  const sender = resolveCanonicalUsername(user.username);
+  const room = String(req.body?.room || '').trim();
+  const text = String(req.body?.text || '').trim().slice(0, 1000);
+  const deliverAtDate = new Date(String(req.body?.deliverAt || '').trim());
+  if (!room || !text || Number.isNaN(deliverAtDate.getTime())) {
+    return res.status(400).json({ error: 'Vui lòng nhập nội dung và thời gian gửi hợp lệ.' });
+  }
+  if (!canAccessRoomByUsername(sender.toLowerCase(), room, isAdminUser(user))) {
+    return res.status(403).json({ error: 'Bạn không có quyền gửi tin vào phòng này.' });
+  }
+  if (deliverAtDate.getTime() <= Date.now() + 5000) {
+    return res.status(400).json({ error: 'Thời gian hẹn giờ phải lớn hơn hiện tại ít nhất 5 giây.' });
+  }
+  if (!Array.isArray(store.scheduledMessages)) store.scheduledMessages = [];
+  const item = {
+    id: `sch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    room,
+    sender,
+    text,
+    deliverAt: deliverAtDate.toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+  store.scheduledMessages.push(item);
+  if (store.scheduledMessages.length > 100) store.scheduledMessages = store.scheduledMessages.slice(-100);
+  saveData(store);
+  res.json({ ok: true, item });
+});
+
+app.delete('/api/chat/scheduled/:id', (req, res) => {
+  const user = getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+  const actorLower = resolveCanonicalUsername(user.username).toLowerCase();
+  if (!Array.isArray(store.scheduledMessages)) store.scheduledMessages = [];
+  const idx = store.scheduledMessages.findIndex((it) => it.id === req.params.id);
+  if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy tin nhắn hẹn giờ.' });
+  if (String(store.scheduledMessages[idx].sender || '').toLowerCase() !== actorLower && !isAdminUser(user)) {
+    return res.status(403).json({ error: 'Không có quyền hủy tin nhắn này.' });
+  }
+  store.scheduledMessages.splice(idx, 1);
+  saveData(store);
+  res.json({ ok: true });
 });
 
 app.get('/api/blocks', (req, res) => {
@@ -2984,6 +3193,7 @@ io.on('connection', (socket) => {
       room: roomName,
       messages: store.messages[roomName] || [],
       pinned: (store.pinnedMessages && store.pinnedMessages[roomName]) || null,
+      pinnedList: (store.pinnedMessagesList && store.pinnedMessagesList[roomName]) || (store.pinnedMessages && store.pinnedMessages[roomName] ? [store.pinnedMessages[roomName]] : []),
     });
   });
 
@@ -3022,9 +3232,47 @@ io.on('connection', (socket) => {
       return;
     }
     if (!store.pinnedMessages) store.pinnedMessages = {};
-    store.pinnedMessages[roomName] = message || null;
+    if (!store.pinnedMessagesList) store.pinnedMessagesList = {};
+    if (!Array.isArray(store.pinnedMessagesList[roomName])) {
+      store.pinnedMessagesList[roomName] = store.pinnedMessages[roomName] ? [store.pinnedMessages[roomName]] : [];
+    }
+    if (message && message.id) {
+      const exists = store.pinnedMessagesList[roomName].some((m) => m.id === message.id);
+      if (!exists) {
+        store.pinnedMessagesList[roomName].unshift(message);
+        store.pinnedMessagesList[roomName] = store.pinnedMessagesList[roomName].slice(0, 10);
+      }
+      store.pinnedMessages[roomName] = message;
+    } else {
+      store.pinnedMessages[roomName] = null;
+      store.pinnedMessagesList[roomName] = [];
+    }
     saveData(store);
-    io.to(`chat:${roomName}`).emit('room-pinned', { room: roomName, pinned: store.pinnedMessages[roomName] });
+    io.to(`chat:${roomName}`).emit('room-pinned', {
+      room: roomName,
+      pinned: store.pinnedMessages[roomName],
+      pinnedList: store.pinnedMessagesList[roomName],
+    });
+  });
+
+  socket.on('unpin-message-item', ({ room, messageId } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName || !messageId) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) return;
+    const guard = requireSocketOwnerOrGuest(socket, socket.data?.username);
+    if (!guard.ok) return;
+    if (!store.pinnedMessagesList) store.pinnedMessagesList = {};
+    if (!store.pinnedMessages) store.pinnedMessages = {};
+    const list = Array.isArray(store.pinnedMessagesList[roomName]) ? store.pinnedMessagesList[roomName] : [];
+    store.pinnedMessagesList[roomName] = list.filter((m) => m.id !== messageId);
+    store.pinnedMessages[roomName] = store.pinnedMessagesList[roomName][0] || null;
+    saveData(store);
+    io.to(`chat:${roomName}`).emit('room-pinned', {
+      room: roomName,
+      pinned: store.pinnedMessages[roomName],
+      pinnedList: store.pinnedMessagesList[roomName],
+    });
   });
 
   socket.on('chat-typing', ({ room, username } = {}) => {
@@ -3055,7 +3303,7 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, fileUrl, fileName, fileSize, location, sticker, selfDestruct, replyTo } = {}) => {
+  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, fileUrl, fileName, fileSize, location, sticker, poll, selfDestruct, replyTo } = {}) => {
     const roomName = String(room || '').trim();
     if (!roomName) return;
     const access = checkSocketRoomAccess(socket, roomName);
@@ -3090,10 +3338,36 @@ io.on('connection', (socket) => {
     }
     const hasLocation = location && String(location.label || '').trim();
     const hasSticker = sticker && String(sticker).trim();
-    if ((!text || !text.trim()) && !cleanImageUrl && !cleanAudioUrl && !cleanFileUrl && !hasLocation && !hasSticker) return;
+    const hasPollPayload = poll && String(poll.question || '').trim() && Array.isArray(poll.options) && poll.options.filter((o) => String(o || '').trim()).length >= 2;
+    if ((!text || !text.trim()) && !cleanImageUrl && !cleanAudioUrl && !cleanFileUrl && !hasLocation && !hasSticker && !hasPollPayload) return;
     if (!store.messages[roomName]) store.messages[roomName] = [];
     const cleanText = (text || '').trim();
     const senderName = verifiedSender;
+
+    if (hasPollPayload) {
+      const cleanOpts = poll.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 8);
+      const expiresAtRaw = poll.expiresAt ? new Date(poll.expiresAt) : null;
+      const validExpires = expiresAtRaw && !Number.isNaN(expiresAtRaw.getTime()) && expiresAtRaw.getTime() > Date.now()
+        ? expiresAtRaw.toISOString()
+        : null;
+      const pollMsg = {
+        id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        room: roomName,
+        sender: senderName,
+        text: '',
+        poll: {
+          question: String(poll.question).trim().slice(0, 140),
+          options: cleanOpts.map((label) => ({ label, votes: [] })),
+          ...(validExpires ? { expiresAt: validExpires } : {}),
+        },
+        createdAt: new Date().toISOString(),
+      };
+      store.messages[roomName].push(pollMsg);
+      capRoomMessages(roomName);
+      saveData(store);
+      io.to(`chat:${roomName}`).emit('new-message', pollMsg);
+      return;
+    }
 
     // Handle /poll command: /poll Câu hỏi | Lựa chọn 1 | Lựa chọn 2
     if (cleanText.startsWith('/poll ')) {
@@ -3257,6 +3531,10 @@ io.on('connection', (socket) => {
     const list = store.messages[roomName] || [];
     const msg = list.find((m) => m.id === messageId && m.poll);
     if (!msg || typeof optionIndex !== 'number' || !Number.isInteger(optionIndex) || !msg.poll.options[optionIndex]) return;
+    if (msg.poll.expiresAt && new Date(msg.poll.expiresAt).getTime() <= Date.now()) {
+      socket.emit('room-error', { room: roomName, error: 'Bình chọn này đã hết hạn.' });
+      return;
+    }
     msg.poll.options.forEach((opt) => {
       opt.votes = opt.votes.filter((u) => String(u || '').toLowerCase() !== actor.toLowerCase());
     });
@@ -3729,6 +4007,10 @@ async function startServer() {
   if (marketHooks && typeof marketHooks.stopBackgroundTimers === 'function') {
     server.on('close', () => marketHooks.stopBackgroundTimers());
   }
+
+  const scheduledTimer = setInterval(deliverDueScheduledMessages, 15000);
+  if (typeof scheduledTimer.unref === 'function') scheduledTimer.unref();
+  server.on('close', () => clearInterval(scheduledTimer));
 
   server.listen(PORT, () => {
     const addr = server.address();

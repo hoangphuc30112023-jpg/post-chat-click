@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, BarChart3, Calendar, Check, CheckSquare, FileText, Flag, Flame, FolderOpen, Heart, Hash, ImagePlus, Languages, MapPin, MessageSquareLock, Mic, Paperclip, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import { AtSign, BarChart3, Calendar, Check, CheckSquare, Clock, FileText, Flag, Flame, FolderOpen, Heart, Hash, ImagePlus, Languages, Link2, MapPin, MessageSquareLock, Mic, Paperclip, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { AiChatSummaryResponse, AiTranslateResponse, ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -128,6 +128,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [activeTitle, setActiveTitle] = useState('# chung');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pinnedMsg, setPinnedMsg] = useState<ChatMessage | null>(null);
+  const [pinnedList, setPinnedList] = useState<ChatMessage[]>([]);
+  const [showPinnedListModal, setShowPinnedListModal] = useState(false);
   const [roomError, setRoomError] = useState('');
   const [msgSearch, setMsgSearch] = useState('');
   const [seenBy, setSeenBy] = useState<string[]>([]);
@@ -136,8 +138,22 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [showStickers, setShowStickers] = useState(false);
   const [showWhiteboard, setShowWhiteboard] = useState(false);
   const [showNotesModal, setShowNotesModal] = useState(false);
+  const [notesInitialTab, setNotesInitialTab] = useState<'notes' | 'collections'>('notes');
+  const [summarySavedToast, setSummarySavedToast] = useState('');
   const [showMediaGallery, setShowMediaGallery] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
+  const [showPollModal, setShowPollModal] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOpt1, setPollOpt1] = useState('Đồng ý');
+  const [pollOpt2, setPollOpt2] = useState('Không đồng ý');
+  const [pollOpt3, setPollOpt3] = useState('');
+  const [pollDurationMin, setPollDurationMin] = useState('60');
+  const [pollError, setPollError] = useState('');
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
+  const [schedText, setSchedText] = useState('');
+  const [schedDeliverAt, setSchedDeliverAt] = useState('');
+  const [schedError, setSchedError] = useState('');
+  const [scheduledMsgs, setScheduledMsgs] = useState<Array<{ id: string; room: string; text: string; deliverAt: string }>>([]);
   const [roomEvents, setRoomEvents] = useState<Array<{ id: string; title: string; description: string; room: string; creator: string; startsAt: string; going: string[]; declined: string[] }>>([]);
   const [evTitle, setEvTitle] = useState('');
   const [evStartsAt, setEvStartsAt] = useState('');
@@ -270,17 +286,19 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     };
     setMessages([]);
     setPinnedMsg(null);
+    setPinnedList([]);
     setSeenBy([]);
     setRoomError('');
     setChatSummary(null);
     setSummaryError('');
     joinCurrentRoom();
 
-    const onHistory = ({ room, messages: hist, pinned }: { room: string; messages: ChatMessage[]; pinned?: ChatMessage | null }) => {
+    const onHistory = ({ room, messages: hist, pinned, pinnedList: pList }: { room: string; messages: ChatMessage[]; pinned?: ChatMessage | null; pinnedList?: ChatMessage[] }) => {
       if (room === activeRoom) {
         setRoomError('');
         setMessages(hist);
         setPinnedMsg(pinned || null);
+        setPinnedList(Array.isArray(pList) ? pList : pinned ? [pinned] : []);
         socket.emit('room-seen', { room: activeRoom, username });
       }
     };
@@ -288,6 +306,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       if (!room || room === activeRoom) {
         setMessages([]);
         setPinnedMsg(null);
+        setPinnedList([]);
         setSeenBy([]);
         setRoomError(error || 'Không thể truy cập phòng chat này.');
       }
@@ -339,8 +358,11 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
         setMessages((prev) => prev.filter((m) => m.id !== messageId));
       }
     };
-    const onRoomPinned = ({ room, pinned }: { room: string; pinned: ChatMessage | null }) => {
-      if (room === activeRoom) setPinnedMsg(pinned);
+    const onRoomPinned = ({ room, pinned, pinnedList: pList }: { room: string; pinned: ChatMessage | null; pinnedList?: ChatMessage[] }) => {
+      if (room === activeRoom) {
+        setPinnedMsg(pinned);
+        setPinnedList(Array.isArray(pList) ? pList : pinned ? [pinned] : []);
+      }
     };
     const onTyping = ({ room, username: who }: { room: string; username: string }) => {
       if (room === activeRoom && who !== username) {
@@ -526,12 +548,116 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     }
   };
 
+  useEffect(() => {
+    const onOpenNotes = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      setNotesInitialTab(detail.tab === 'collections' ? 'collections' : 'notes');
+      setShowNotesModal(true);
+    };
+    const onOpenEvents = () => setShowEventModal(true);
+    const onJumpRoom = (e: Event) => {
+      const roomName = String((e as CustomEvent).detail?.room || '').trim();
+      if (roomName) {
+        setActiveRoom(roomName);
+        setActiveTitle(roomName.startsWith('dm:') ? roomName : `# ${roomName}`);
+      }
+    };
+    window.addEventListener('omni-open-notes', onOpenNotes);
+    window.addEventListener('omni-open-events', onOpenEvents);
+    window.addEventListener('omni-jump-room', onJumpRoom);
+    return () => {
+      window.removeEventListener('omni-open-notes', onOpenNotes);
+      window.removeEventListener('omni-open-events', onOpenEvents);
+      window.removeEventListener('omni-jump-room', onJumpRoom);
+    };
+  }, []);
+
+  const loadScheduledMessages = async () => {
+    try {
+      const res = await fetch(`${serverUrl}/api/chat/scheduled?room=${encodeURIComponent(activeRoom)}`, {
+        headers: getAuthHeaders(false),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setScheduledMsgs(Array.isArray(data.items) ? data.items : []);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const createScheduledMessage = async () => {
+    setSchedError('');
+    if (!schedText.trim() || !schedDeliverAt) {
+      setSchedError('Vui lòng nhập nội dung và chọn thời gian gửi.');
+      return;
+    }
+    const res = await fetch(`${serverUrl}/api/chat/scheduled`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ room: activeRoom, text: schedText.trim(), deliverAt: new Date(schedDeliverAt).toISOString() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setSchedError(data.error || 'Không thể hẹn giờ gửi tin.');
+      return;
+    }
+    setSchedText('');
+    setSchedDeliverAt('');
+    void loadScheduledMessages();
+  };
+
+  const cancelScheduledMessage = async (id: string) => {
+    const res = await fetch(`${serverUrl}/api/chat/scheduled/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(false),
+    });
+    if (res.ok) void loadScheduledMessages();
+  };
+
+  const saveSummaryAsNote = async () => {
+    if (!chatSummary) return;
+    const res = await fetch(`${serverUrl}/api/workspace/notes`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({
+        title: `Tóm tắt AI (${activeTitle})`,
+        content: chatSummary.summary,
+        items: Array.isArray(chatSummary.actionItems) ? chatSummary.actionItems : [],
+        tags: Array.isArray(chatSummary.keyTopics) ? chatSummary.keyTopics : [],
+        shared: true,
+        room: activeRoom,
+      }),
+    });
+    if (res.ok) {
+      setSummarySavedToast('Đã lưu thành Ghi chú!');
+      window.setTimeout(() => setSummarySavedToast(''), 2200);
+    }
+  };
+
   const sendQuickPoll = () => {
-    const q = window.prompt('Nhập câu hỏi bình chọn (vd: Tối nay chơi game gì?):');
-    if (!q || !q.trim()) return;
-    const o1 = window.prompt('Lựa chọn 1:', 'Có') || 'Có';
-    const o2 = window.prompt('Lựa chọn 2:', 'Không') || 'Không';
-    socket.emit('send-message', { room: activeRoom, sender: username, text: `/poll ${q.trim()} | ${o1.trim()} | ${o2.trim()}` });
+    setPollError('');
+    setShowPollModal(true);
+  };
+
+  const submitPollModal = () => {
+    setPollError('');
+    const q = pollQuestion.trim();
+    const opts = [pollOpt1.trim(), pollOpt2.trim(), pollOpt3.trim()].filter(Boolean);
+    if (!q || opts.length < 2) {
+      setPollError('Vui lòng nhập câu hỏi và ít nhất 2 lựa chọn.');
+      return;
+    }
+    const mins = Number(pollDurationMin);
+    const expiresAt = mins > 0 ? new Date(Date.now() + mins * 60_000).toISOString() : undefined;
+    socket.emit('send-message', {
+      room: activeRoom,
+      sender: username,
+      poll: { question: q, options: opts, ...(expiresAt ? { expiresAt } : {}) },
+    });
+    setPollQuestion('');
+    setPollOpt3('');
+    setShowPollModal(false);
   };
 
   const handleImageSend = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1095,7 +1221,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
               <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowMediaGallery(true)} title="Kho Ảnh & Tệp đã gửi">
                 <FolderOpen size={13} /> Kho tệp
               </button>
-              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowNotesModal(true)} title="Ghi chú, Checklist & Đã lưu">
+              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => { setNotesInitialTab('notes'); setShowNotesModal(true); }} title="Ghi chú, Checklist & Đã lưu">
                 <CheckSquare size={13} /> Ghi chú
               </button>
               <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowEventModal(true)} title="Lịch hẹn nhóm">
@@ -1170,17 +1296,29 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                   </span>
                 )}
               </div>
-              <button
-                className="ghost-btn"
-                style={{ padding: 2 }}
-                aria-label="Đóng tóm tắt AI"
-                onClick={() => {
-                  setChatSummary(null);
-                  setSummaryError('');
-                }}
-              >
-                <X size={14} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {chatSummary && (
+                  <button
+                    className="btn btn-secondary"
+                    style={{ padding: '3px 8px', fontSize: 11.5 }}
+                    onClick={() => void saveSummaryAsNote()}
+                    title="Lưu tóm tắt AI thành Ghi chú & Checklist"
+                  >
+                    📝 {summarySavedToast || 'Lưu Ghi chú'}
+                  </button>
+                )}
+                <button
+                  className="ghost-btn"
+                  style={{ padding: 2 }}
+                  aria-label="Đóng tóm tắt AI"
+                  onClick={() => {
+                    setChatSummary(null);
+                    setSummaryError('');
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              </div>
             </div>
 
             {summaryError && <div style={{ color: '#fca5a5' }}>⚠️ {summaryError}</div>}
@@ -1214,14 +1352,21 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
         )}
 
         {pinnedMsg && (
-          <div style={{ background: 'rgba(45, 136, 255, 0.1)', border: '1px solid rgba(45, 136, 255, 0.3)', borderRadius: 8, padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
+          <div style={{ background: 'rgba(45, 136, 255, 0.1)', border: '1px solid rgba(45, 136, 255, 0.3)', borderRadius: 8, padding: '6px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
             <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
               <Pin size={12} style={{ display: 'inline', marginRight: 6 }} />
               <strong>{pinnedMsg.sender}:</strong> {pinnedMsg.text || '[Đính kèm]'}
             </div>
-            <button className="ghost-btn" style={{ padding: 2 }} onClick={() => socket.emit('pin-message', { room: activeRoom, message: null })} title="Bỏ ghim">
-              <X size={13} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              {pinnedList.length > 1 && (
+                <button className="ghost-btn" style={{ padding: '2px 6px', fontSize: 11.5 }} onClick={() => setShowPinnedListModal(true)}>
+                  Xem ({pinnedList.length})
+                </button>
+              )}
+              <button className="ghost-btn" style={{ padding: 2 }} onClick={() => socket.emit('unpin-message-item', { room: activeRoom, messageId: pinnedMsg.id })} title="Bỏ ghim">
+                <X size={13} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1510,14 +1655,24 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                     <MapPin size={14} /> {m.location.label}
                   </a>
                 )}
-                {m.poll && (
+                {m.poll && (() => {
+                  const pollExpired = Boolean(m.poll.expiresAt && new Date(m.poll.expiresAt).getTime() <= Date.now());
+                  return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, width: '100%', maxWidth: 260, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>{m.poll.question}</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>{m.poll.question}</div>
+                      {m.poll.expiresAt && (
+                        <span className="badge" style={{ fontSize: 10 }}>
+                          {pollExpired ? 'Đã hết hạn' : `Hết hạn ${new Date(m.poll.expiresAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`}
+                        </span>
+                      )}
+                    </div>
                     {m.poll.options.map((opt, idx) => {
                       const voted = opt.votes.includes(username);
                       return (
                         <button
                           key={idx}
+                          disabled={pollExpired}
                           className={`btn ${voted ? '' : 'btn-secondary'}`}
                           style={{ justifyContent: 'space-between', padding: '6px 10px', fontSize: 12.5 }}
                           onClick={() => socket.emit('poll-vote', { room: activeRoom, messageId: m.id, optionIndex: idx, username })}
@@ -1528,7 +1683,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                       );
                     })}
                   </div>
-                )}
+                  );
+                })()}
                 {m.imageUrl && (
                   <img
                     src={m.imageUrl}
@@ -1724,6 +1880,18 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={sendQuickPoll} title="Tạo bình chọn">
             <BarChart3 size={14} />
           </button>
+          <button
+            className="btn btn-secondary"
+            style={{ padding: '4px 8px', fontSize: 12 }}
+            onClick={() => {
+              setSchedError('');
+              void loadScheduledMessages();
+              setShowScheduleModal(true);
+            }}
+            title="Hẹn giờ gửi tin nhắn"
+          >
+            <Clock size={14} />
+          </button>
           <input ref={imgInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageSend} />
           <input ref={fileInputRef} type="file" accept=".pdf,.txt,.docx,.zip,image/*" style={{ display: 'none' }} onChange={handleFileSend} />
           <button
@@ -1830,7 +1998,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
         />
       )}
       {showNotesModal && (
-        <NotesModal socket={socket} room={activeRoom} serverUrl={serverUrl} onClose={() => setShowNotesModal(false)} />
+        <NotesModal socket={socket} room={activeRoom} serverUrl={serverUrl} initialTab={notesInitialTab} onClose={() => setShowNotesModal(false)} />
       )}
       {showMediaGallery && (
         <div className="modal-backdrop" onClick={() => setShowMediaGallery(false)}>
@@ -1873,6 +2041,123 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Chưa có tài liệu nào được gửi trong phòng này.</div>
               )}
             </div>
+            <div style={{ fontWeight: 600, fontSize: 13 }}>Liên kết đã gửi</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {(() => {
+                const links: Array<{ id: string; url: string; sender: string }> = [];
+                for (const m of messages) {
+                  const matches = String(m.text || '').match(/https?:\/\/[^\s]+/gi);
+                  if (matches) {
+                    matches.forEach((u, i) => links.push({ id: `${m.id}-l-${i}`, url: u, sender: m.sender }));
+                  }
+                }
+                if (links.length === 0) {
+                  return <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Chưa có liên kết nào được gửi trong phòng này.</div>;
+                }
+                return links.map((l) => (
+                  <a
+                    key={l.id}
+                    href={l.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border)', color: '#38bdf8', fontSize: 12.5, textDecoration: 'none' }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <Link2 size={13} style={{ display: 'inline', marginRight: 6 }} />{l.url}
+                    </span>
+                    <span style={{ color: 'var(--text-secondary)', flexShrink: 0 }}>{l.sender}</span>
+                  </a>
+                ));
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+      {showPinnedListModal && (
+        <div className="modal-backdrop" onClick={() => setShowPinnedListModal(false)}>
+          <div className="modal" style={{ width: 'min(480px, 95vw)', maxHeight: '80vh', overflowY: 'auto', gap: 10 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Pin size={16} color="#38bdf8" /> Tin nhắn đã ghim ({pinnedList.length})
+              </strong>
+              <button className="ghost-btn" style={{ padding: 4 }} onClick={() => setShowPinnedListModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {pinnedList.map((pm) => (
+              <div key={pm.id} className="card" style={{ padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ fontSize: 12.5, minWidth: 0 }}>
+                  <strong>{pm.sender}:</strong> {pm.text || '[Đính kèm]'}
+                </div>
+                <button className="ghost-btn" style={{ padding: 4 }} onClick={() => socket.emit('unpin-message-item', { room: activeRoom, messageId: pm.id })} title="Bỏ ghim">
+                  <Trash2 size={13} color="#ef4444" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {showPollModal && (
+        <div className="modal-backdrop" onClick={() => setShowPollModal(false)}>
+          <div className="modal" style={{ width: 'min(440px, 95vw)', gap: 10 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <BarChart3 size={16} color="#38bdf8" /> Tạo Bình chọn mới (#{activeRoom})
+              </strong>
+              <button className="ghost-btn" style={{ padding: 4 }} onClick={() => setShowPollModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {pollError && <div className="badge badge-red" style={{ padding: '6px 10px' }}>{pollError}</div>}
+            <input className="input" placeholder="Câu hỏi bình chọn..." value={pollQuestion} onChange={(e) => setPollQuestion(e.target.value)} />
+            <input className="input" placeholder="Lựa chọn 1..." value={pollOpt1} onChange={(e) => setPollOpt1(e.target.value)} />
+            <input className="input" placeholder="Lựa chọn 2..." value={pollOpt2} onChange={(e) => setPollOpt2(e.target.value)} />
+            <input className="input" placeholder="Lựa chọn 3 (tùy chọn)..." value={pollOpt3} onChange={(e) => setPollOpt3(e.target.value)} />
+            <select className="select" value={pollDurationMin} onChange={(e) => setPollDurationMin(e.target.value)}>
+              <option value="15">Hạn chót: 15 phút</option>
+              <option value="60">Hạn chót: 1 giờ</option>
+              <option value="1440">Hạn chót: 24 giờ</option>
+              <option value="0">Không giới hạn thời gian</option>
+            </select>
+            <button className="btn" onClick={submitPollModal}>
+              <BarChart3 size={14} /> Đăng Bình chọn
+            </button>
+          </div>
+        </div>
+      )}
+      {showScheduleModal && (
+        <div className="modal-backdrop" onClick={() => setShowScheduleModal(false)}>
+          <div className="modal" style={{ width: 'min(460px, 95vw)', maxHeight: '85vh', overflowY: 'auto', gap: 10 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Clock size={16} color="#38bdf8" /> Hẹn giờ gửi tin nhắn (#{activeRoom})
+              </strong>
+              <button className="ghost-btn" style={{ padding: 4 }} onClick={() => setShowScheduleModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            {schedError && <div className="badge badge-red" style={{ padding: '6px 10px' }}>{schedError}</div>}
+            <textarea className="input" rows={2} placeholder="Nội dung tin nhắn sẽ tự động gửi..." value={schedText} onChange={(e) => setSchedText(e.target.value)} />
+            <input className="input" type="datetime-local" style={{ colorScheme: 'dark' }} value={schedDeliverAt} onChange={(e) => setSchedDeliverAt(e.target.value)} />
+            <button className="btn" onClick={() => void createScheduledMessage()}>
+              <Clock size={14} /> Đặt lịch gửi
+            </button>
+            <div style={{ fontWeight: 600, fontSize: 13, marginTop: 4 }}>Tin đang chờ gửi ({scheduledMsgs.length})</div>
+            {scheduledMsgs.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Chưa có tin nhắn hẹn giờ nào.</div>
+            ) : (
+              scheduledMsgs.map((s) => (
+                <div key={s.id} className="card" style={{ padding: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <div style={{ fontSize: 12.5, minWidth: 0 }}>
+                    <div>{s.text}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Gửi lúc: {new Date(s.deliverAt).toLocaleString('vi-VN')}</div>
+                  </div>
+                  <button className="ghost-btn" style={{ padding: 4 }} onClick={() => void cancelScheduledMessage(s.id)} title="Hủy hẹn giờ">
+                    <Trash2 size={13} color="#ef4444" />
+                  </button>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

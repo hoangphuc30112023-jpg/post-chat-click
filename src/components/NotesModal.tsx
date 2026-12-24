@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bookmark, CheckSquare, Plus, Trash2, X } from 'lucide-react';
+import { Bookmark, CheckSquare, Download, Pin, Plus, Trash2, X } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { getAuthHeaders } from '../utils/notifications';
+import { downloadTextFile } from '../utils/exportData';
 
 interface ChecklistItem {
   id: string;
@@ -15,6 +16,7 @@ interface WorkspaceNote {
   title: string;
   content: string;
   items: ChecklistItem[];
+  tags?: string[];
   shared: boolean;
   room: string;
   createdAt: string;
@@ -27,6 +29,7 @@ interface SavedItem {
   title: string;
   content: string;
   url: string;
+  pinned?: boolean;
   createdAt: string;
 }
 
@@ -50,6 +53,8 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [checklistText, setChecklistText] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
+  const [tagFilter, setTagFilter] = useState('Tất cả');
   const [shared, setShared] = useState(true);
 
   const [colTitle, setColTitle] = useState('');
@@ -100,16 +105,21 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
       setErrorMsg('Vui lòng nhập tiêu đề, nội dung hoặc ít nhất 1 đầu việc.');
       return;
     }
+    const tags = tagsInput
+      .split(',')
+      .map((s) => s.trim().replace(/^#/, ''))
+      .filter(Boolean);
     const res = await fetch(`${base}/api/workspace/notes`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify({ title, content, items, shared, room }),
+      body: JSON.stringify({ title, content, items, tags, shared, room }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return setErrorMsg(data.error || 'Không thể lưu ghi chú.');
     setTitle('');
     setContent('');
     setChecklistText('');
+    setTagsInput('');
     loadAll();
   };
 
@@ -156,6 +166,42 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
     if (res.ok) loadAll();
   };
 
+  const togglePinCollection = async (id: string) => {
+    const res = await fetch(`${base}/api/workspace/collections/${id}/pin`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+    });
+    if (res.ok) loadAll();
+  };
+
+  const exportNotes = (format: 'json' | 'md') => {
+    if (format === 'json') {
+      downloadTextFile(`notes-${room}.json`, JSON.stringify(notes, null, 2), 'application/json');
+      return;
+    }
+    const md = notes
+      .map((n) => {
+        const tagLine = n.tags?.length ? `Thẻ: ${n.tags.map((t) => `#${t}`).join(' ')}\n` : '';
+        const itemsMd = n.items.map((it) => `- [${it.done ? 'x' : ' '}] ${it.text}`).join('\n');
+        return `## ${n.title}\n${tagLine}${n.content ? `${n.content}\n` : ''}${itemsMd}\n`;
+      })
+      .join('\n---\n\n');
+    downloadTextFile(`notes-${room}.md`, `# Ghi chú & Checklist (#${room})\n\n${md}`, 'text/markdown;charset=utf-8');
+  };
+
+  const exportCollections = (format: 'json' | 'md') => {
+    if (format === 'json') {
+      downloadTextFile('collections.json', JSON.stringify(saved, null, 2), 'application/json');
+      return;
+    }
+    const md = saved
+      .map((s) => `- **[${s.folder}] ${s.title}**${s.url ? ` — ${s.url}` : ''}${s.content ? `\n  ${s.content}` : ''}`)
+      .join('\n');
+    downloadTextFile('collections.md', `# Bộ sưu tập đã lưu\n\n${md}`, 'text/markdown;charset=utf-8');
+  };
+
+  const allNoteTags = Array.from(new Set(notes.flatMap((n) => n.tags || [])));
+  const visibleNotes = tagFilter === 'Tất cả' ? notes : notes.filter((n) => (n.tags || []).includes(tagFilter));
   const visibleSaved = folderFilter === 'Tất cả' ? saved : saved.filter((s) => s.folder === folderFilter);
 
   return (
@@ -170,9 +216,27 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
               <Bookmark size={15} /> Bộ sưu tập Đã lưu
             </button>
           </div>
-          <button className="ghost-btn" aria-label="Đóng ghi chú" style={{ padding: 4 }} onClick={onClose}>
-            <X size={16} />
-          </button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button
+              className="ghost-btn"
+              style={{ padding: '4px 8px', fontSize: 11.5 }}
+              title="Xuất Markdown"
+              onClick={() => (tab === 'notes' ? exportNotes('md') : exportCollections('md'))}
+            >
+              <Download size={13} /> .MD
+            </button>
+            <button
+              className="ghost-btn"
+              style={{ padding: '4px 8px', fontSize: 11.5 }}
+              title="Xuất JSON"
+              onClick={() => (tab === 'notes' ? exportNotes('json') : exportCollections('json'))}
+            >
+              <Download size={13} /> .JSON
+            </button>
+            <button className="ghost-btn" aria-label="Đóng ghi chú" style={{ padding: 4 }} onClick={onClose}>
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         {errorMsg && <div className="badge badge-red" style={{ padding: '8px 12px' }}>{errorMsg}</div>}
@@ -189,6 +253,12 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
                 value={checklistText}
                 onChange={(e) => setChecklistText(e.target.value)}
               />
+              <input
+                className="input"
+                placeholder="Gắn thẻ (VD: công việc, họp nhóm, gấp - cách nhau dấu phẩy)"
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+              />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <label style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input type="checkbox" style={{ accentColor: 'var(--accent)' }} checked={shared} onChange={(e) => setShared(e.target.checked)} />
@@ -200,10 +270,25 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
               </div>
             </div>
 
-            {notes.length === 0 ? (
+            {allNoteTags.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {['Tất cả', ...allNoteTags].map((t) => (
+                  <button
+                    key={t}
+                    className={`btn ${tagFilter === t ? '' : 'btn-secondary'}`}
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    onClick={() => setTagFilter(t)}
+                  >
+                    {t === 'Tất cả' ? t : `#${t}`}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {visibleNotes.length === 0 ? (
               <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chưa có ghi chú nào.</div>
             ) : (
-              notes.map((n) => (
+              visibleNotes.map((n) => (
                 <div key={n.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <div>
@@ -211,6 +296,11 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
                       <span className="badge" style={{ marginLeft: 8, fontSize: 10.5 }}>
                         {n.shared ? `Nhóm #${n.room}` : 'Riêng tư'}
                       </span>
+                      {(n.tags || []).map((t) => (
+                        <span key={t} className="badge" style={{ marginLeft: 4, fontSize: 10 }}>
+                          #{t}
+                        </span>
+                      ))}
                     </div>
                     <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                       <button
@@ -288,6 +378,15 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                     <span className="badge">{s.folder}</span>
+                    <button
+                      className="ghost-btn"
+                      aria-label={s.pinned ? 'Bỏ ghim mục đã lưu' : 'Ghim mục đã lưu'}
+                      title={s.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
+                      style={{ padding: 4, color: s.pinned ? '#facc15' : 'var(--text-secondary)' }}
+                      onClick={() => togglePinCollection(s.id)}
+                    >
+                      <Pin size={13} />
+                    </button>
                     <button className="ghost-btn" aria-label="Xóa khỏi bộ sưu tập" style={{ padding: 4 }} onClick={() => deleteCollection(s.id)}>
                       <Trash2 size={13} color="#ef4444" />
                     </button>

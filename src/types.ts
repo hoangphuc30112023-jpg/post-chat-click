@@ -68,6 +68,7 @@ export interface LocationTag {
 export interface ChatPoll {
   question: string;
   options: { label: string; votes: string[] }[];
+  expiresAt?: string;
 }
 
 export interface ChatMessage {
@@ -86,6 +87,7 @@ export interface ChatMessage {
   replyTo?: { id: string; sender: string; text: string };
   reactions?: Record<string, string>;
   expiresAt?: number;
+  scheduled?: boolean;
   createdAt: string;
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, BellRing, Crown, Flame, Sparkles, Target, X } from 'lucide-react';
+import { ArrowRight, BellRing, Calendar, CheckSquare, Crown, Flame, Sparkles, Target, X } from 'lucide-react';
 import type { SmartReminder, TabId } from '../types';
 import { getAuthHeaders } from '../utils/notifications';
 
@@ -21,7 +21,10 @@ function getReminderTab(reminder: SmartReminder & { tab?: TabId }): TabId {
   return reminder.actionTab || reminder.tab || 'shop';
 }
 
-function getActionLabel(tab: TabId): string {
+function getActionLabel(reminder: SmartReminder): string {
+  if (reminder.type === 'note') return 'Mở Ghi chú';
+  if (reminder.type === 'event') return 'Xem Lịch hẹn';
+  const tab = getReminderTab(reminder);
   switch (tab) {
     case 'shop':
       return 'Mở Shop & Pass';
@@ -40,6 +43,10 @@ function getActionLabel(tab: TabId): string {
 
 function renderReminderIcon(type: SmartReminder['type']) {
   switch (type) {
+    case 'event':
+      return <Calendar size={15} color="#38bdf8" />;
+    case 'note':
+      return <CheckSquare size={15} color="#4ade80" />;
     case 'checkin':
     case 'streak':
       return <Flame size={15} color="#fb923c" />;
@@ -73,18 +80,77 @@ export function SmartReminderBanner({
   const loadReminders = useCallback(async () => {
     if (!username || !base) return;
     try {
-      const res = await fetch(
-        `${base}/api/battlepass/reminders?username=${encodeURIComponent(username)}`,
-        { headers: getAuthHeaders(false) }
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      const rawList = Array.isArray(data?.reminders) ? data.reminders : Array.isArray(data) ? data : [];
-      const normalized: SmartReminder[] = rawList.map((r: any) => ({
-        ...r,
-        actionTab: (r.actionTab || r.tab || 'shop') as TabId,
-      }));
-      setReminders(normalized);
+      const [bpRes, evRes, notesRes] = await Promise.allSettled([
+        fetch(`${base}/api/battlepass/reminders?username=${encodeURIComponent(username)}`, {
+          headers: getAuthHeaders(false),
+        }),
+        fetch(`${base}/api/events`, { headers: getAuthHeaders(false) }),
+        fetch(`${base}/api/workspace/notes`, { headers: getAuthHeaders(false) }),
+      ]);
+
+      const practical: SmartReminder[] = [];
+      const nowMs = Date.now();
+
+      if (evRes.status === 'fulfilled' && evRes.value.ok) {
+        const evData = await evRes.value.json();
+        const events = Array.isArray(evData?.events) ? evData.events : [];
+        const upcoming = events.filter((ev: any) => {
+          const ms = new Date(ev.startsAt).getTime();
+          return !Number.isNaN(ms) && ms > nowMs - 30 * 60 * 1000 && ms <= nowMs + 24 * 60 * 60 * 1000;
+        });
+        for (const ev of upcoming.slice(0, 2)) {
+          const diffMin = Math.round((new Date(ev.startsAt).getTime() - nowMs) / 60000);
+          const timeText =
+            diffMin <= 0
+              ? 'Đang diễn ra'
+              : diffMin < 60
+                ? `Còn ${diffMin} phút`
+                : `Còn ${Math.floor(diffMin / 60)} giờ`;
+          practical.push({
+            id: `ev-${ev.id}`,
+            type: 'event',
+            title: 'Lịch hẹn sắp tới',
+            message: `${ev.title} (${timeText}) tại #${ev.room || 'chung'}`,
+            actionTab: 'chat',
+            priority: 'high',
+            dismissKey: `ev-${ev.id}`,
+          });
+        }
+      }
+
+      if (notesRes.status === 'fulfilled' && notesRes.value.ok) {
+        const nData = await notesRes.value.json();
+        const notes = Array.isArray(nData?.notes) ? nData.notes : [];
+        const pendingNotes = notes.filter(
+          (n: any) => Array.isArray(n.items) && n.items.some((it: any) => !it.done)
+        );
+        if (pendingNotes.length > 0) {
+          const first = pendingNotes[0];
+          const doneCount = first.items.filter((it: any) => it.done).length;
+          practical.push({
+            id: `note-${first.id}`,
+            type: 'note',
+            title: 'Việc cần làm',
+            message: `${first.title} (${doneCount}/${first.items.length} hoàn thành)`,
+            actionTab: 'chat',
+            priority: 'high',
+            dismissKey: `note-${first.id}`,
+          });
+        }
+      }
+
+      let bpList: SmartReminder[] = [];
+      if (bpRes.status === 'fulfilled' && bpRes.value.ok) {
+        const data = await bpRes.value.json();
+        const rawList = Array.isArray(data?.reminders) ? data.reminders : Array.isArray(data) ? data : [];
+        bpList = rawList.map((r: any) => ({
+          ...r,
+          actionTab: (r.actionTab || r.tab || 'shop') as TabId,
+          priority: practical.length > 0 ? 'low' : (r.priority || 'medium'),
+        }));
+      }
+
+      setReminders([...practical, ...bpList]);
     } catch {
       // ignore transient errors
     }
@@ -120,9 +186,15 @@ export function SmartReminderBanner({
     };
     socket.on('battlepass-updated', handleRefresh);
     socket.on('points-updated', handleRefresh);
+    socket.on('event:created', loadReminders);
+    socket.on('event:updated', loadReminders);
+    socket.on('workspace:notes-updated', loadReminders);
     return () => {
       socket.off('battlepass-updated', handleRefresh);
       socket.off('points-updated', handleRefresh);
+      socket.off('event:created', loadReminders);
+      socket.off('event:updated', loadReminders);
+      socket.off('workspace:notes-updated', loadReminders);
     };
   }, [socket, username, loadReminders]);
 
@@ -225,9 +297,16 @@ export function SmartReminderBanner({
           type="button"
           className="btn"
           style={{ padding: '5px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
-          onClick={() => onNavigateTab(targetTab)}
+          onClick={() => {
+            onNavigateTab(targetTab);
+            if (activeReminder.type === 'note') {
+              window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-notes')), 80);
+            } else if (activeReminder.type === 'event') {
+              window.setTimeout(() => window.dispatchEvent(new CustomEvent('omni-open-events')), 80);
+            }
+          }}
         >
-          <span>{getActionLabel(targetTab)}</span>
+          <span>{getActionLabel(activeReminder)}</span>
           <ArrowRight size={13} />
         </button>
         <button

@@ -153,6 +153,12 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
 
   const [feedSection, setFeedSection] = useState<'posts' | 'reels'>('posts');
   const [showMemories, setShowMemories] = useState(false);
+
+  useEffect(() => {
+    const onOpenMem = () => setShowMemories(true);
+    window.addEventListener('omni-open-memories', onOpenMem);
+    return () => window.removeEventListener('omni-open-memories', onOpenMem);
+  }, []);
   const [composerError, setComposerError] = useState('');
   const [posting, setPosting] = useState(false);
 

@@ -44,6 +44,12 @@ function initWorkspaceModule(app, io, ctx) {
       }))
       .filter((it) => it.text);
 
+    const rawTags = Array.isArray(req.body?.tags) ? req.body.tags : [];
+    const tags = rawTags
+      .map((t) => String(t || '').trim().replace(/^#/, '').slice(0, 24))
+      .filter(Boolean)
+      .slice(0, 8);
+
     if (!title && !content && items.length === 0) {
       return res.status(400).json({ error: 'Vui lòng nhập tiêu đề, nội dung hoặc ít nhất 1 đầu việc.' });
     }
@@ -53,6 +59,7 @@ function initWorkspaceModule(app, io, ctx) {
       title: title || 'Ghi chú nhanh',
       content,
       items,
+      tags,
       shared: Boolean(req.body?.shared),
       room: String(req.body?.room || 'chung').trim() || 'chung',
       createdAt: new Date().toISOString(),
@@ -105,7 +112,20 @@ function initWorkspaceModule(app, io, ctx) {
     if (!user) return res.json({ items: [] });
     const owner = resolveCanonicalUsername(user.username);
     const list = store.savedCollections[owner] || [];
-    res.json({ items: [...list].reverse() });
+    const sorted = [...list].reverse().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+    res.json({ items: sorted });
+  });
+
+  app.post('/api/workspace/collections/:id/pin', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+    const owner = resolveCanonicalUsername(user.username);
+    const list = store.savedCollections[owner] || [];
+    const item = list.find((i) => i.id === req.params.id);
+    if (!item) return res.status(404).json({ error: 'Không tìm thấy mục đã lưu.' });
+    item.pinned = !item.pinned;
+    saveData(store);
+    res.json({ ok: true, item });
   });
 
   app.post('/api/workspace/collections', (req, res) => {
@@ -247,7 +267,10 @@ function initWorkspaceModule(app, io, ctx) {
         const daysUntilAnniversary = Math.round((nextAnniv - todayUtc) / 86_400_000);
         return { ...m, daysAgo, daysUntilAnniversary };
       })
-      .sort((a, b) => new Date(b.eventDate || b.createdAt).getTime() - new Date(a.eventDate || a.createdAt).getTime());
+      .sort((a, b) => {
+        if ((b.pinned ? 1 : 0) !== (a.pinned ? 1 : 0)) return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+        return new Date(b.eventDate || b.createdAt).getTime() - new Date(a.eventDate || a.createdAt).getTime();
+      });
 
     const flashbacks = (store.posts || [])
       .filter((p) => (actorLower ? String(p.author || '').toLowerCase() === actorLower : true) && (p.imageUrl || p.content))
@@ -279,6 +302,11 @@ function initWorkspaceModule(app, io, ctx) {
     const taggedFriends = Array.isArray(req.body?.taggedFriends)
       ? req.body.taggedFriends.map((x) => String(x).trim()).filter(Boolean).slice(0, 10)
       : [];
+    const rawTags = Array.isArray(req.body?.tags) ? req.body.tags : [];
+    const tags = rawTags
+      .map((t) => String(t || '').trim().replace(/^#/, '').slice(0, 24))
+      .filter(Boolean)
+      .slice(0, 8);
     const memory = {
       id: `mem-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       owner,
@@ -287,6 +315,8 @@ function initWorkspaceModule(app, io, ctx) {
       eventDate: parsedDate.toISOString(),
       imageUrl,
       taggedFriends,
+      tags,
+      pinned: false,
       shared: Boolean(req.body?.shared),
       createdAt: new Date().toISOString(),
     };
@@ -294,6 +324,20 @@ function initWorkspaceModule(app, io, ctx) {
     if (store.memories.length > 200) store.memories = store.memories.slice(-200);
     saveData(store);
     res.json({ ok: true, memory });
+  });
+
+  app.post('/api/memories/:id/pin', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+    const actor = resolveCanonicalUsername(user.username);
+    const mem = (store.memories || []).find((m) => m.id === req.params.id);
+    if (!mem) return res.status(404).json({ error: 'Không tìm thấy kỷ niệm.' });
+    if (String(mem.owner).toLowerCase() !== actor.toLowerCase() && !ctx.isAdminUser?.(user)) {
+      return res.status(403).json({ error: 'Chỉ người tạo mới có thể ghim kỷ niệm này.' });
+    }
+    mem.pinned = !mem.pinned;
+    saveData(store);
+    res.json({ ok: true, memory: mem });
   });
 
   app.delete('/api/memories/:id', (req, res) => {
