@@ -1818,6 +1818,16 @@ app.post('/api/notes', (req, res) => {
   res.json(active);
 });
 
+// Direct Android APK Download
+app.get('/download/PostChatClick.apk', (req, res) => {
+  const apkPath = path.join(__dirname, '..', 'PostChatClick.apk');
+  if (!fs.existsSync(apkPath)) {
+    return res.status(404).json({ error: 'Chưa tìm thấy file PostChatClick.apk.' });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  return res.download(apkPath, 'PostChatClick.apk');
+});
+
 // Global Search API
 app.get('/api/search', (req, res) => {
   const q = (req.query.q || '').toString().trim().toLowerCase();
