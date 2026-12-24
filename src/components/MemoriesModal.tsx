@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarHeart, Download, ImagePlus, Pin, Plus, Search, Trash2, Users, X } from 'lucide-react';
+import { CalendarHeart, Download, ImagePlus, Pin, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
 import { getAuthHeaders } from '../utils/notifications';
 import { uploadMediaDataUrl } from '../utils/upload';
 import { downloadTextFile } from '../utils/exportData';
@@ -48,6 +48,7 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
   const [shared, setShared] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
 
   const loadMemories = useCallback(async () => {
     try {
@@ -139,6 +140,36 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
     downloadTextFile('memories.md', `# Album Kỷ niệm\n\n${md}`, 'text/markdown;charset=utf-8');
   };
 
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const parsed = JSON.parse(await file.text());
+      const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : null;
+      if (!items) {
+        setErrorMsg('File JSON phải là một mảng kỷ niệm hợp lệ.');
+        return;
+      }
+      const res = await fetch(`${base}/api/workspace/import`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ kind: 'memories', items }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể nhập kỷ niệm.');
+        return;
+      }
+      setStatusMsg(`Đã nhập ${data.imported || 0} kỷ niệm!`);
+      loadMemories();
+    } catch {
+      setErrorMsg('Không thể đọc file JSON.');
+    }
+  };
+
   const filteredMemories = memories.filter((m) => {
     const q = searchFilter.trim().toLowerCase();
     if (!q) return true;
@@ -165,13 +196,17 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
           <strong style={{ fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
             <CalendarHeart size={18} color="#f472b6" /> Kỷ niệm &amp; Khoảnh khắc Đáng nhớ
           </strong>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <button className="ghost-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => exportMemories('md')}>
               <Download size={13} /> .MD
             </button>
             <button className="ghost-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => exportMemories('json')}>
               <Download size={13} /> .JSON
             </button>
+            <label className="ghost-btn" style={{ padding: '4px 8px', fontSize: 11.5, cursor: 'pointer' }}>
+              <Upload size={13} /> Nhập .JSON
+              <input type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleImportJson} />
+            </label>
             <button className="ghost-btn" aria-label="Đóng kỷ niệm" style={{ padding: 4 }} onClick={onClose}>
               <X size={16} />
             </button>
@@ -179,6 +214,7 @@ export function MemoriesModal({ serverUrl, username, onClose }: Props) {
         </div>
 
         {errorMsg && <div className="badge badge-red" style={{ padding: '8px 12px' }}>{errorMsg}</div>}
+        {statusMsg && <div className="badge badge-green" style={{ padding: '8px 12px' }}>{statusMsg}</div>}
 
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontWeight: 700, fontSize: 13.5 }}>Lưu một Kỷ niệm mới</div>

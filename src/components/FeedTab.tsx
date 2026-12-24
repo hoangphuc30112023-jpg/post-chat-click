@@ -119,6 +119,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [posts, setPosts] = useState<Post[]>([]);
   const [search, setSearch] = useState('');
   const [feedFilter, setFeedFilter] = useState<'all' | 'others' | 'following' | 'mine' | 'saved' | 'leaderboard'>('all');
+  const [feedTypeFilter, setFeedTypeFilter] = useState<'all' | 'media' | 'poll' | 'location'>('all');
   const [leaderboard, setLeaderboard] = useState<{ topCreators: { username: string; followers: number }[]; topPosts: Post[] }>({ topCreators: [], topPosts: [] });
   const [selectedAuthor, setSelectedAuthor] = useState<string | null>(null);
   const [bookmarks, setBookmarks] = useState<string[]>([]);
@@ -446,6 +447,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
       p.content.toLowerCase().includes(search.toLowerCase()) ||
       p.author.toLowerCase().includes(search.toLowerCase());
     if (!matchesSearch) return false;
+    if (feedTypeFilter === 'media' && !p.imageUrl && !p.videoUrl) return false;
+    if (feedTypeFilter === 'poll' && !p.poll) return false;
+    if (feedTypeFilter === 'location' && !p.location) return false;
     if (feedFilter === 'others') return p.author !== username;
     if (feedFilter === 'following') return following.includes(p.author);
     if (feedFilter === 'mine') return p.author === username;
@@ -1260,6 +1264,26 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           />
         </div>
       </div>
+
+      {feedFilter !== 'leaderboard' && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {[
+            { id: 'all', label: 'Mọi loại' },
+            { id: 'media', label: 'Ảnh / Video' },
+            { id: 'poll', label: 'Bình chọn' },
+            { id: 'location', label: 'Vị trí' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              className={`btn ${feedTypeFilter === opt.id ? '' : 'btn-secondary'}`}
+              style={{ padding: '4px 10px', fontSize: 11.5 }}
+              onClick={() => setFeedTypeFilter(opt.id as 'all' | 'media' | 'poll' | 'location')}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {feedFilter === 'leaderboard' && (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

@@ -87,17 +87,20 @@ const VALID_TABS: TabId[] = [
   'account',
 ];
 
+const PRIMARY_NAV_IDS: TabId[] = ['chat', 'feed', 'youtube', 'live', 'voice', 'ai', 'account'];
+const EXTRA_NAV_IDS: TabId[] = ['automation', 'games', 'shop'];
+
 const NAV_ITEMS: { id: TabId; icon: typeof MessageCircle }[] = [
   { id: 'chat', icon: MessageCircle },
   { id: 'feed', icon: Newspaper },
   { id: 'youtube', icon: Youtube },
   { id: 'live', icon: Radio },
   { id: 'voice', icon: PhoneCall },
-  { id: 'games', icon: Dices },
   { id: 'ai', icon: Bot },
-  { id: 'automation', icon: Gamepad2 },
-  { id: 'shop', icon: Trophy },
   { id: 'account', icon: User },
+  { id: 'automation', icon: Gamepad2 },
+  { id: 'games', icon: Dices },
+  { id: 'shop', icon: Trophy },
 ];
 
 const MOBILE_PRIMARY_TABS: TabId[] = ['chat', 'feed', 'youtube', 'live'];
@@ -917,7 +920,10 @@ export default function App() {
           </div>
         </div>
 
-        {NAV_ITEMS.map((item) => {
+        <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-secondary)', padding: '6px 10px 2px' }}>
+          Chính
+        </div>
+        {NAV_ITEMS.filter((item) => PRIMARY_NAV_IDS.includes(item.id)).map((item) => {
           const Icon = item.icon;
           const badgeCount = item.id === 'chat' ? unreadChat : item.id === 'feed' ? unreadFeed : 0;
           return (
@@ -933,6 +939,23 @@ export default function App() {
                   {badgeCount}
                 </span>
               )}
+            </button>
+          );
+        })}
+
+        <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-secondary)', padding: '10px 10px 2px', borderTop: '1px solid var(--border)', marginTop: 4 }}>
+          Mở rộng
+        </div>
+        {NAV_ITEMS.filter((item) => EXTRA_NAV_IDS.includes(item.id)).map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              className={`nav-btn ${activeTab === item.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
+            >
+              <Icon size={18} />
+              <span style={{ flex: 1 }}>{TRANSLATIONS[lang].nav[item.id]}</span>
             </button>
           );
         })}
@@ -963,12 +986,15 @@ export default function App() {
             <span className="topbar-title">{TRANSLATIONS[lang].nav[activeTab]}</span>
           </div>
 
-          {/* Global Search (Desktop inline, Mobile toggle) */}
+          {/* Global Search (Desktop inline, Mobile opens Command Palette) */}
           <button
             className="ghost-btn mobile-only"
             aria-label="Mở tìm kiếm"
             style={{ padding: '6px 8px', marginLeft: 'auto', marginRight: 4 }}
-            onClick={() => setShowMobileSearch((v) => !v)}
+            onClick={() => {
+              setShowMobileSearch(false);
+              setShowCommandPalette(true);
+            }}
           >
             <Search size={16} />
           </button>

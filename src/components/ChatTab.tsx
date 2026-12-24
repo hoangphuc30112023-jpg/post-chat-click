@@ -549,6 +549,20 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   };
 
   useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setShowScheduleModal(false);
+      setShowPollModal(false);
+      setShowEventModal(false);
+      setShowPinnedListModal(false);
+      setShowMediaGallery(false);
+      setShowCoinDropModal(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, []);
+
+  useEffect(() => {
     const onOpenNotes = (e: Event) => {
       const detail = (e as CustomEvent).detail || {};
       setNotesInitialTab(detail.tab === 'collections' ? 'collections' : 'notes');

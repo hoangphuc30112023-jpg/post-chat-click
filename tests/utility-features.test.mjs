@@ -158,4 +158,30 @@ describe('Utility Features (File Upload, Notes & Checklist, Saved Collections, G
     });
     assert.equal(delMem.status, 200);
   });
+
+  it('Workspace Import & Pin: imports JSON notes/collections/memories and toggles pin', async () => {
+    const impRes = await jsonFetch(`${srv.baseUrl}/api/workspace/import`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: {
+        kind: 'collections',
+        items: [{ title: 'Tài liệu React', url: 'https://react.dev', folder: 'Học tập' }],
+      },
+    });
+    assert.equal(impRes.status, 200);
+    assert.equal(impRes.data.imported, 1);
+
+    const listCol = await jsonFetch(`${srv.baseUrl}/api/workspace/collections`, {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    const importedCol = (listCol.data.items || []).find((i) => i.title === 'Tài liệu React');
+    assert.ok(importedCol);
+
+    const pinRes = await jsonFetch(`${srv.baseUrl}/api/workspace/collections/${importedCol.id}/pin`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(pinRes.status, 200);
+    assert.equal(pinRes.data.item.pinned, true);
+  });
 });

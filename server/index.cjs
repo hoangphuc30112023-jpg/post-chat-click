@@ -4002,7 +4002,10 @@ async function startServer() {
   mountModule('./modules/karaoke.cjs', app, io, moduleCtx);
   mountModule('./modules/ai-companion.cjs', app, io, moduleCtx);
   mountModule('./modules/clans.cjs', app, io, moduleCtx);
-  mountModule('./modules/workspace.cjs', app, io, moduleCtx);
+  const workspaceHooks = mountModule('./modules/workspace.cjs', app, io, moduleCtx);
+  if (workspaceHooks && typeof workspaceHooks.stopBackgroundTimers === 'function') {
+    server.on('close', () => workspaceHooks.stopBackgroundTimers());
+  }
   const marketHooks = mountModule('./modules/marketplace.cjs', app, io, moduleCtx);
   if (marketHooks && typeof marketHooks.stopBackgroundTimers === 'function') {
     server.on('close', () => marketHooks.stopBackgroundTimers());

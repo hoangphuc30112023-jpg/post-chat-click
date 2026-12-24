@@ -353,6 +353,143 @@ function initWorkspaceModule(app, io, ctx) {
     saveData(store);
     res.json({ ok: true });
   });
+
+  // 5. Workspace Import (.JSON backup restore - merge mode)
+  app.post('/api/workspace/import', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để nhập dữ liệu.' });
+    const actor = resolveCanonicalUsername(user.username);
+    const kind = String(req.body?.kind || '').trim();
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : null;
+    if (!['notes', 'collections', 'memories'].includes(kind) || !rawItems) {
+      return res.status(400).json({ error: 'Dữ liệu nhập không hợp lệ (cần kind và mảng items).' });
+    }
+    const items = rawItems.slice(0, 50);
+    let imported = 0;
+
+    if (kind === 'notes') {
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const title = String(raw.title || '').trim().slice(0, 100);
+        const content = String(raw.content || '').trim().slice(0, 1000);
+        const checklist = Array.isArray(raw.items)
+          ? raw.items
+              .slice(0, 30)
+              .map((it, idx) => ({
+                id: `chk-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+                text: String(typeof it === 'string' ? it : it?.text || '').trim().slice(0, 160),
+                done: Boolean(typeof it === 'object' && it?.done),
+              }))
+              .filter((it) => it.text)
+          : [];
+        if (!title && !content && checklist.length === 0) continue;
+        const tags = Array.isArray(raw.tags)
+          ? raw.tags.map((t) => String(t || '').trim().replace(/^#/, '').slice(0, 24)).filter(Boolean).slice(0, 8)
+          : [];
+        store.workspaceNotes.push({
+          id: `note-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          owner: actor,
+          title: title || 'Ghi chú nhập',
+          content,
+          items: checklist,
+          tags,
+          shared: Boolean(raw.shared),
+          room: String(raw.room || 'chung').trim() || 'chung',
+          createdAt: new Date().toISOString(),
+        });
+        imported += 1;
+      }
+      if (store.workspaceNotes.length > 300) store.workspaceNotes = store.workspaceNotes.slice(-300);
+    } else if (kind === 'collections') {
+      if (!Array.isArray(store.savedCollections[actor])) store.savedCollections[actor] = [];
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const title = String(raw.title || '').trim().slice(0, 140);
+        const content = String(raw.content || '').trim().slice(0, 600);
+        const url = String(raw.url || '').trim().slice(0, 400);
+        if (!title && !content && !url) continue;
+        const folderRaw = String(raw.folder || 'Yêu thích').trim();
+        const folder = ALLOWED_FOLDERS.has(folderRaw) ? folderRaw : 'Yêu thích';
+        const type = ['post', 'video', 'ai', 'link'].includes(raw.type) ? raw.type : 'link';
+        store.savedCollections[actor].push({
+          id: `col-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          type,
+          folder,
+          title: title || 'Mục đã lưu',
+          content,
+          url,
+          pinned: Boolean(raw.pinned),
+          createdAt: new Date().toISOString(),
+        });
+        imported += 1;
+      }
+      if (store.savedCollections[actor].length > 200) {
+        store.savedCollections[actor] = store.savedCollections[actor].slice(-200);
+      }
+    } else if (kind === 'memories') {
+      for (const raw of items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const title = String(raw.title || '').trim().slice(0, 120);
+        if (!title) continue;
+        const d = raw.eventDate ? new Date(raw.eventDate) : new Date();
+        const eventDate = Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+        const tags = Array.isArray(raw.tags)
+          ? raw.tags.map((t) => String(t || '').trim().replace(/^#/, '').slice(0, 24)).filter(Boolean).slice(0, 8)
+          : [];
+        const taggedFriends = Array.isArray(raw.taggedFriends)
+          ? raw.taggedFriends.map((x) => String(x).trim()).filter(Boolean).slice(0, 10)
+          : [];
+        store.memories.push({
+          id: `mem-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          owner: actor,
+          title,
+          description: String(raw.description || '').trim().slice(0, 600),
+          eventDate,
+          imageUrl: String(raw.imageUrl || '').trim().slice(0, 400),
+          taggedFriends,
+          tags,
+          pinned: Boolean(raw.pinned),
+          shared: Boolean(raw.shared),
+          createdAt: new Date().toISOString(),
+        });
+        imported += 1;
+      }
+      if (store.memories.length > 200) store.memories = store.memories.slice(-200);
+    }
+
+    if (imported > 0) saveData(store);
+    res.json({ ok: true, imported });
+  });
+
+  // 6. Background 15-minute Event Reminder
+  const checkUpcomingEvents = () => {
+    const now = Date.now();
+    let changed = false;
+    for (const ev of store.events || []) {
+      if (ev.reminded15m) continue;
+      const diffMs = new Date(ev.startsAt).getTime() - now;
+      if (diffMs > 0 && diffMs <= 15 * 60 * 1000) {
+        ev.reminded15m = true;
+        changed = true;
+        if (typeof emitAppNotification === 'function') {
+          const mins = Math.max(1, Math.round(diffMs / 60000));
+          emitAppNotification(null, {
+            type: 'event',
+            title: `Sắp diễn ra (còn ${mins} phút): ${ev.title}`,
+            message: `Lịch hẹn tại #${ev.room || 'chung'} sắp bắt đầu.`,
+            tab: 'chat',
+          });
+        }
+      }
+    }
+    if (changed) saveData(store);
+  };
+  const eventReminderTimer = setInterval(checkUpcomingEvents, 60_000);
+  if (typeof eventReminderTimer.unref === 'function') eventReminderTimer.unref();
+
+  return {
+    stopBackgroundTimers: () => clearInterval(eventReminderTimer),
+  };
 }
 
 module.exports = initWorkspaceModule;

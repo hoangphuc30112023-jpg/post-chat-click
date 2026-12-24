@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bookmark, CheckSquare, Download, Pin, Plus, Trash2, X } from 'lucide-react';
+import { Bookmark, CheckSquare, Download, Pin, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { getAuthHeaders } from '../utils/notifications';
 import { downloadTextFile } from '../utils/exportData';
@@ -61,6 +61,8 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
   const [colUrl, setColUrl] = useState('');
   const [colFolder, setColFolder] = useState('Công việc');
   const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  const [aiChecklistBusy, setAiChecklistBusy] = useState(false);
 
   const loadAll = useCallback(async () => {
     try {
@@ -200,6 +202,81 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
     downloadTextFile('collections.md', `# Bộ sưu tập đã lưu\n\n${md}`, 'text/markdown;charset=utf-8');
   };
 
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : null;
+      if (!items) {
+        setErrorMsg('File JSON phải là một mảng dữ liệu hợp lệ.');
+        return;
+      }
+      const res = await fetch(`${base}/api/workspace/import`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ kind: tab, items }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể nhập dữ liệu JSON.');
+        return;
+      }
+      setStatusMsg(`Đã nhập ${data.imported || 0} mục thành công!`);
+      loadAll();
+    } catch {
+      setErrorMsg('Không thể đọc file JSON. Vui lòng kiểm tra định dạng.');
+    }
+  };
+
+  const suggestChecklist = async () => {
+    const seed = `${title.trim()}\n${content.trim()}`.trim();
+    if (!seed) {
+      setErrorMsg('Nhập tiêu đề hoặc mô tả ngắn trước để gợi ý đầu việc.');
+      return;
+    }
+    setErrorMsg('');
+    setAiChecklistBusy(true);
+    try {
+      const res = await fetch(`${base}/api/ai/chat`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          message: `Tách nội dung sau thành 3-5 đầu việc checklist ngắn gọn (chỉ trả về các dòng, mỗi dòng 1 việc, không đánh số):\n${seed}`,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const reply = String(data?.reply || '').trim();
+      if (res.ok && reply && !reply.toLowerCase().includes('chưa cấu hình')) {
+        const cleaned = reply
+          .split('\n')
+          .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+          .filter(Boolean)
+          .slice(0, 6)
+          .join('\n');
+        if (cleaned) {
+          setChecklistText((prev) => (prev.trim() ? `${prev.trim()}\n${cleaned}` : cleaned));
+          return;
+        }
+      }
+      const fallback = seed
+        .split(/[.\n,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 3)
+        .slice(0, 5);
+      const result = fallback.length > 0 ? fallback.join('\n') : `Chuẩn bị: ${title.trim() || 'công việc'}\nKiểm tra lại kết quả`;
+      setChecklistText((prev) => (prev.trim() ? `${prev.trim()}\n${result}` : result));
+    } catch {
+      // ignore
+    } finally {
+      setAiChecklistBusy(false);
+    }
+  };
+
   const allNoteTags = Array.from(new Set(notes.flatMap((n) => n.tags || [])));
   const visibleNotes = tagFilter === 'Tất cả' ? notes : notes.filter((n) => (n.tags || []).includes(tagFilter));
   const visibleSaved = folderFilter === 'Tất cả' ? saved : saved.filter((s) => s.folder === folderFilter);
@@ -207,16 +284,21 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" style={{ width: 'min(660px, 95vw)', maxHeight: '88vh', overflowY: 'auto', gap: 12 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className={`btn ${tab === 'notes' ? '' : 'btn-secondary'}`} style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => setTab('notes')}>
-              <CheckSquare size={15} /> Ghi chú &amp; Checklist
-            </button>
-            <button className={`btn ${tab === 'collections' ? '' : 'btn-secondary'}`} style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => setTab('collections')}>
-              <Bookmark size={15} /> Bộ sưu tập Đã lưu
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button className={`btn ${tab === 'notes' ? '' : 'btn-secondary'}`} style={{ padding: '6px 10px', fontSize: 12.5, whiteSpace: 'nowrap' }} onClick={() => setTab('notes')}>
+                <CheckSquare size={14} /> Ghi chú
+              </button>
+              <button className={`btn ${tab === 'collections' ? '' : 'btn-secondary'}`} style={{ padding: '6px 10px', fontSize: 12.5, whiteSpace: 'nowrap' }} onClick={() => setTab('collections')}>
+                <Bookmark size={14} /> Bộ sưu tập
+              </button>
+            </div>
+            <button className="ghost-btn" aria-label="Đóng ghi chú" style={{ padding: 4, flexShrink: 0 }} onClick={onClose}>
+              <X size={16} />
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <button
               className="ghost-btn"
               style={{ padding: '4px 8px', fontSize: 11.5 }}
@@ -233,13 +315,15 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
             >
               <Download size={13} /> .JSON
             </button>
-            <button className="ghost-btn" aria-label="Đóng ghi chú" style={{ padding: 4 }} onClick={onClose}>
-              <X size={16} />
-            </button>
+            <label className="ghost-btn" style={{ padding: '4px 8px', fontSize: 11.5, cursor: 'pointer' }} title="Nhập sao lưu .JSON">
+              <Upload size={13} /> Nhập .JSON
+              <input type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleImportJson} />
+            </label>
           </div>
         </div>
 
         {errorMsg && <div className="badge badge-red" style={{ padding: '8px 12px' }}>{errorMsg}</div>}
+        {statusMsg && <div className="badge badge-green" style={{ padding: '8px 12px' }}>{statusMsg}</div>}
 
         {tab === 'notes' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -264,9 +348,14 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
                   <input type="checkbox" style={{ accentColor: 'var(--accent)' }} checked={shared} onChange={(e) => setShared(e.target.checked)} />
                   Chia sẻ với phòng #{room}
                 </label>
-                <button className="btn" onClick={createNote}>
-                  <Plus size={14} /> Lưu Ghi chú
-                </button>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <button type="button" className="btn btn-secondary" style={{ padding: '6px 10px', fontSize: 12 }} disabled={aiChecklistBusy} onClick={() => void suggestChecklist()}>
+                    <Sparkles size={13} color="#a5b4fc" /> {aiChecklistBusy ? 'Đang tách...' : 'Gợi ý Checklist'}
+                  </button>
+                  <button className="btn" onClick={createNote}>
+                    <Plus size={14} /> Lưu Ghi chú
+                  </button>
+                </div>
               </div>
             </div>
 
