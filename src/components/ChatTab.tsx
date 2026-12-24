@@ -177,8 +177,16 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
 
   useEffect(() => {
     mountedRef.current = true;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowMediaGallery(false);
+        setShowEventModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener('keydown', onKey);
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
       if (typingTimeoutRef.current) window.clearTimeout(typingTimeoutRef.current);
       if (mediaRecRef.current && mediaRecRef.current.state === 'recording') {
@@ -600,11 +608,25 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   };
 
   const rsvpEvent = async (eventId: string, status: 'going' | 'declined') => {
-    await fetch(`${serverUrl}/api/events/${eventId}/rsvp`, {
+    const res = await fetch(`${serverUrl}/api/events/${eventId}/rsvp`, {
       method: 'POST',
       headers: getAuthHeaders(true),
       body: JSON.stringify({ status }),
     });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.event) {
+      setRoomEvents((prev) => prev.map((ev) => (ev.id === eventId ? data.event : ev)));
+    }
+  };
+
+  const deleteGroupEvent = async (eventId: string) => {
+    const res = await fetch(`${serverUrl}/api/events/${eventId}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) {
+      setRoomEvents((prev) => prev.filter((ev) => ev.id !== eventId));
+    }
   };
 
   const createCoinDrop = async () => {
@@ -1255,14 +1277,25 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                   <div>
                     📅 <strong>{ev.title}</strong> · {new Date(ev.startsAt).toLocaleString('vi-VN')} ({ev.going?.length || 0} tham gia)
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <button
                       className={`btn ${isGoing ? 'btn-success' : 'btn-secondary'}`}
                       style={{ padding: '3px 9px', fontSize: 11.5 }}
-                      onClick={() => rsvpEvent(ev.id, 'going')}
+                      onClick={() => rsvpEvent(ev.id, isGoing ? 'declined' : 'going')}
                     >
                       {isGoing ? '✓ Sẽ tham gia' : 'Tham gia'}
                     </button>
+                    {ev.creator.toLowerCase() === username.toLowerCase() && (
+                      <button
+                        className="ghost-btn"
+                        aria-label="Xóa lịch hẹn"
+                        title="Xóa lịch hẹn"
+                        style={{ padding: 4 }}
+                        onClick={() => deleteGroupEvent(ev.id)}
+                      >
+                        <Trash2 size={13} color="#ef4444" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -1777,13 +1810,17 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
               </button>
             </div>
             <div style={{ fontWeight: 600, fontSize: 13 }}>Hình ảnh ({messages.filter((m) => m.imageUrl).length})</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 8 }}>
-              {messages.filter((m) => m.imageUrl).map((m) => (
-                <a key={m.id} href={m.imageUrl} target="_blank" rel="noreferrer">
-                  <img src={m.imageUrl} alt="media" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }} />
-                </a>
-              ))}
-            </div>
+            {messages.filter((m) => m.imageUrl).length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Chưa có hình ảnh nào được gửi trong phòng này.</div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 8 }}>
+                {messages.filter((m) => m.imageUrl).map((m) => (
+                  <a key={m.id} href={m.imageUrl} target="_blank" rel="noreferrer">
+                    <img src={m.imageUrl} alt="media" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }} />
+                  </a>
+                ))}
+              </div>
+            )}
             <div style={{ fontWeight: 600, fontSize: 13 }}>Tài liệu &amp; Tệp ({messages.filter((m) => m.fileUrl).length})</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {messages.filter((m) => m.fileUrl).map((m) => (
@@ -1817,7 +1854,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
               </button>
             </div>
             <input className="input" placeholder="Tên buổi hẹn / sự kiện..." value={evTitle} onChange={(e) => setEvTitle(e.target.value)} />
-            <input className="input" type="datetime-local" value={evStartsAt} onChange={(e) => setEvStartsAt(e.target.value)} />
+            <input className="input" type="datetime-local" style={{ colorScheme: 'dark' }} value={evStartsAt} onChange={(e) => setEvStartsAt(e.target.value)} />
             <textarea className="input" rows={2} placeholder="Mô tả thêm (tùy chọn)..." value={evDesc} onChange={(e) => setEvDesc(e.target.value)} />
             <button className="btn" onClick={createGroupEvent}>
               <Calendar size={14} /> Tạo Lịch hẹn

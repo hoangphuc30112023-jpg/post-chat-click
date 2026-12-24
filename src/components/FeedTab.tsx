@@ -3,6 +3,7 @@ import {
   Ban,
   BarChart3,
   Bookmark,
+  CalendarHeart,
   Camera,
   Eye,
   Film,
@@ -35,6 +36,7 @@ import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
 import { getCurrentLocationTag } from '../utils/location';
 import { getAuthHeaders } from '../utils/notifications';
+import { MemoriesModal } from './MemoriesModal';
 
 const ReelsPanel = lazy(() => import('./ReelsPanel').then((m) => ({ default: m.ReelsPanel })));
 
@@ -150,6 +152,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   const [locLoading, setLocLoading] = useState(false);
 
   const [feedSection, setFeedSection] = useState<'posts' | 'reels'>('posts');
+  const [showMemories, setShowMemories] = useState(false);
   const [composerError, setComposerError] = useState('');
   const [posting, setPosting] = useState(false);
 
@@ -619,14 +622,23 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
           </button>
         </div>
         {feedSection === 'posts' && (
-          <button
-            className="btn btn-secondary"
-            style={{ padding: '5px 10px', fontSize: 12, marginBottom: 4 }}
-            disabled={feedSummaryLoading}
-            onClick={() => void summarizeFeed()}
-          >
-            <Sparkles size={13} color="#a5b4fc" /> {feedSummaryLoading ? 'Đang tóm tắt...' : '✨ Tóm tắt Bảng tin'}
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+            <button
+              className="btn btn-secondary"
+              style={{ padding: '5px 10px', fontSize: 12 }}
+              onClick={() => setShowMemories(true)}
+            >
+              <CalendarHeart size={13} color="#f472b6" /> Kỷ niệm
+            </button>
+            <button
+              className="btn btn-secondary"
+              style={{ padding: '5px 10px', fontSize: 12 }}
+              disabled={feedSummaryLoading}
+              onClick={() => void summarizeFeed()}
+            >
+              <Sparkles size={13} color="#a5b4fc" /> {feedSummaryLoading ? 'Đang tóm tắt...' : 'Tóm tắt Bảng tin'}
+            </button>
+          </div>
         )}
       </div>
 
@@ -1547,6 +1559,9 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         );
       })}
         </>
+      )}
+      {showMemories && (
+        <MemoriesModal serverUrl={apiSettings.serverUrl} username={username} onClose={() => setShowMemories(false)} />
       )}
     </div>
   );

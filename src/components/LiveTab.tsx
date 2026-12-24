@@ -589,7 +589,7 @@ export function LiveTab({ socket, username, avatar, serverUrl }: Props) {
             <input
               className="input"
               style={{ flex: 2, minWidth: 200 }}
-              placeholder="Nhập tiêu đề buổi Live của bạn..."
+              placeholder="Nhập tiêu đề buổi Live..."
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />

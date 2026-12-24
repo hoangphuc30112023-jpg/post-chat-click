@@ -645,17 +645,17 @@ export function YouTubeTab({
                 onLoad={() => {
                   if (userClicked) unMuteYouTube();
                 }}
-                style={{ border: 'none' }}
+                style={{ border: 'none', display: 'block' }}
               />
               {floatingReacts.map((r) => (
-                <div key={r.id} className="floating-react" style={{ left: `${r.left}%` }}>
+                <div key={r.id} className="floating-react" style={{ left: `${r.left}%`, pointerEvents: 'none' }}>
                   {r.type === 'heart' && <Heart size={28} fill="#ef4444" color="#ef4444" />}
                   {r.type === 'fire' && <Flame size={28} fill="#f97316" color="#f97316" />}
                   {r.type === 'star' && <Sparkles size={28} fill="#eab308" color="#eab308" />}
                 </div>
               ))}
             </div>
-            <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', position: 'relative', zIndex: 2, background: 'var(--bg-card-solid)' }}>
               <div style={{ minWidth: 180, flex: 1 }}>
                 <div style={{ fontWeight: 700, fontSize: 14.5 }}>{currentVideo?.title || 'Đang phát YouTube'}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>

@@ -14,6 +14,7 @@ function initWorkspaceModule(app, io, ctx) {
   if (!Array.isArray(store.workspaceNotes)) store.workspaceNotes = [];
   if (!store.savedCollections || typeof store.savedCollections !== 'object') store.savedCollections = {};
   if (!Array.isArray(store.events)) store.events = [];
+  if (!Array.isArray(store.memories)) store.memories = [];
 
   // 1. Notes & Checklist (Personal & Room-shared)
   app.get('/api/workspace/notes', (req, res) => {
@@ -208,6 +209,105 @@ function initWorkspaceModule(app, io, ctx) {
     saveData(store);
     io.to(`chat:${ev.room}`).emit('event:updated', ev);
     res.json({ ok: true, event: ev });
+  });
+
+  app.delete('/api/events/:id', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để hủy lịch hẹn.' });
+    const actor = resolveCanonicalUsername(user.username);
+    const idx = (store.events || []).findIndex((e) => e.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy lịch hẹn.' });
+    const ev = store.events[idx];
+    if (String(ev.creator).toLowerCase() !== actor.toLowerCase() && !ctx.isAdminUser?.(user)) {
+      return res.status(403).json({ error: 'Chỉ người tạo lịch hẹn hoặc Admin mới có thể xóa.' });
+    }
+    store.events.splice(idx, 1);
+    saveData(store);
+    io.to(`chat:${ev.room}`).emit('event:updated', { deletedId: ev.id });
+    res.json({ ok: true });
+  });
+
+  // 4. Memories (Kỷ niệm & Khoảnh khắc đáng nhớ)
+  app.get('/api/memories', (req, res) => {
+    const user = getAuthUser(req);
+    const actorLower = user ? resolveCanonicalUsername(user.username).toLowerCase() : '';
+    const now = new Date();
+    const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+
+    const memories = (store.memories || [])
+      .filter((m) => m.shared || (actorLower && String(m.owner || '').toLowerCase() === actorLower))
+      .map((m) => {
+        const d = new Date(m.eventDate || m.createdAt);
+        const eventUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+        const daysAgo = Math.max(0, Math.round((todayUtc - eventUtc) / 86_400_000));
+        let nextAnniv = Date.UTC(now.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+        if (nextAnniv < todayUtc) {
+          nextAnniv = Date.UTC(now.getUTCFullYear() + 1, d.getUTCMonth(), d.getUTCDate());
+        }
+        const daysUntilAnniversary = Math.round((nextAnniv - todayUtc) / 86_400_000);
+        return { ...m, daysAgo, daysUntilAnniversary };
+      })
+      .sort((a, b) => new Date(b.eventDate || b.createdAt).getTime() - new Date(a.eventDate || a.createdAt).getTime());
+
+    const flashbacks = (store.posts || [])
+      .filter((p) => (actorLower ? String(p.author || '').toLowerCase() === actorLower : true) && (p.imageUrl || p.content))
+      .slice(-8)
+      .reverse()
+      .map((p) => ({
+        id: p.id,
+        author: p.author,
+        content: p.content,
+        imageUrl: p.imageUrl || '',
+        createdAt: p.createdAt,
+      }));
+
+    res.json({ memories, flashbacks });
+  });
+
+  app.post('/api/memories', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để lưu Kỷ niệm.' });
+    const owner = resolveCanonicalUsername(user.username);
+    const title = String(req.body?.title || '').trim().slice(0, 120);
+    const description = String(req.body?.description || '').trim().slice(0, 600);
+    const eventDateRaw = String(req.body?.eventDate || '').trim();
+    const parsedDate = eventDateRaw ? new Date(eventDateRaw) : new Date();
+    if (!title || Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: 'Tiêu đề và ngày kỷ niệm hợp lệ là bắt buộc.' });
+    }
+    const imageUrl = String(req.body?.imageUrl || '').trim().slice(0, 400);
+    const taggedFriends = Array.isArray(req.body?.taggedFriends)
+      ? req.body.taggedFriends.map((x) => String(x).trim()).filter(Boolean).slice(0, 10)
+      : [];
+    const memory = {
+      id: `mem-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      owner,
+      title,
+      description,
+      eventDate: parsedDate.toISOString(),
+      imageUrl,
+      taggedFriends,
+      shared: Boolean(req.body?.shared),
+      createdAt: new Date().toISOString(),
+    };
+    store.memories.push(memory);
+    if (store.memories.length > 200) store.memories = store.memories.slice(-200);
+    saveData(store);
+    res.json({ ok: true, memory });
+  });
+
+  app.delete('/api/memories/:id', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+    const actor = resolveCanonicalUsername(user.username);
+    const idx = (store.memories || []).findIndex((m) => m.id === req.params.id);
+    if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy kỷ niệm.' });
+    if (String(store.memories[idx].owner).toLowerCase() !== actor.toLowerCase() && !ctx.isAdminUser?.(user)) {
+      return res.status(403).json({ error: 'Chỉ người tạo mới có thể xóa kỷ niệm này.' });
+    }
+    store.memories.splice(idx, 1);
+    saveData(store);
+    res.json({ ok: true });
   });
 }
 

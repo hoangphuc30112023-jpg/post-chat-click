@@ -64,11 +64,16 @@ export function WhiteboardModal({ socket, room, serverUrl, onSendToChat, onClose
     };
     socket.on('whiteboard:draw', onDraw);
     socket.on('whiteboard:clear', onClear);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
     return () => {
       socket.off('whiteboard:draw', onDraw);
       socket.off('whiteboard:clear', onClear);
+      window.removeEventListener('keydown', onKey);
     };
-  }, [socket, room]);
+  }, [socket, room, onClose]);
 
   const getPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current!;

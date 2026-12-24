@@ -79,11 +79,16 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
   useEffect(() => {
     loadAll();
     const onUpdated = () => loadAll();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     socket.on('workspace:notes-updated', onUpdated);
+    window.addEventListener('keydown', onKey);
     return () => {
       socket.off('workspace:notes-updated', onUpdated);
+      window.removeEventListener('keydown', onKey);
     };
-  }, [loadAll, socket]);
+  }, [loadAll, socket, onClose]);
 
   const createNote = async () => {
     setErrorMsg('');
@@ -221,8 +226,8 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="card" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <input className="input" style={{ flex: '2 1 160px' }} placeholder="Tiêu đề / Ghi nhớ..." value={colTitle} onChange={(e) => setColTitle(e.target.value)} />
-              <input className="input" style={{ flex: '2 1 160px' }} placeholder="Đường dẫn URL (tùy chọn)..." value={colUrl} onChange={(e) => setColUrl(e.target.value)} />
+              <input className="input" style={{ flex: '1 1 180px' }} placeholder="Tiêu đề / Ghi nhớ..." value={colTitle} onChange={(e) => setColTitle(e.target.value)} />
+              <input className="input" style={{ flex: '2 1 220px' }} placeholder="URL liên kết..." value={colUrl} onChange={(e) => setColUrl(e.target.value)} />
               <select className="select" style={{ width: 'auto' }} value={colFolder} onChange={(e) => setColFolder(e.target.value)}>
                 {FOLDERS.filter((f) => f !== 'Tất cả').map((f) => (
                   <option key={f} value={f}>{f}</option>

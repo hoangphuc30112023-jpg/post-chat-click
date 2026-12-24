@@ -112,5 +112,50 @@ describe('Utility Features (File Upload, Notes & Checklist, Saved Collections, G
     });
     assert.equal(rsvpBob.status, 200);
     assert.ok(rsvpBob.data.event.going.includes('test_bob'));
+
+    const unRsvpBob = await jsonFetch(`${srv.baseUrl}/api/events/${evId}/rsvp`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobToken}` },
+      body: { status: 'declined' },
+    });
+    assert.equal(unRsvpBob.status, 200);
+    assert.ok(!unRsvpBob.data.event.going.includes('test_bob'));
+
+    const delEvent = await jsonFetch(`${srv.baseUrl}/api/events/${evId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(delEvent.status, 200);
+  });
+
+  it('Memories: create memory card, compute daysAgo/anniversary, list flashbacks, and delete', async () => {
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const createMem = await jsonFetch(`${srv.baseUrl}/api/memories`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: {
+        title: 'Kỷ niệm Đà Lạt',
+        eventDate: yesterday,
+        description: 'Chuyến đi đáng nhớ',
+        taggedFriends: ['test_bob'],
+        shared: true,
+      },
+    });
+    assert.equal(createMem.status, 200);
+    const memId = createMem.data.memory.id;
+
+    const listMem = await jsonFetch(`${srv.baseUrl}/api/memories`, {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(listMem.status, 200);
+    const found = listMem.data.memories.find((m) => m.id === memId);
+    assert.ok(found && found.daysAgo >= 1);
+    assert.ok(Array.isArray(listMem.data.flashbacks));
+
+    const delMem = await jsonFetch(`${srv.baseUrl}/api/memories/${memId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(delMem.status, 200);
   });
 });
