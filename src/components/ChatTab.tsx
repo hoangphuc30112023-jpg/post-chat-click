@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, BarChart3, Check, Flag, Flame, Heart, Hash, ImagePlus, Languages, MapPin, MessageSquareLock, Mic, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import { AtSign, BarChart3, Calendar, Check, CheckSquare, FileText, Flag, Flame, FolderOpen, Heart, Hash, ImagePlus, Languages, MapPin, MessageSquareLock, Mic, Paperclip, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { AiChatSummaryResponse, AiTranslateResponse, ChatMessage, OnlineUser } from '../types';
 import { AvatarView } from './AvatarView';
@@ -8,6 +8,7 @@ import { getCurrentLocationTag } from '../utils/location';
 import { getAuthHeaders } from '../utils/notifications';
 import { uploadMediaDataUrl } from '../utils/upload';
 import { WhiteboardModal } from './WhiteboardModal';
+import { NotesModal } from './NotesModal';
 
 interface AiSettingsOverride {
   provider?: string;
@@ -134,6 +135,13 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [noteInput, setNoteInput] = useState('');
   const [showStickers, setShowStickers] = useState(false);
   const [showWhiteboard, setShowWhiteboard] = useState(false);
+  const [showNotesModal, setShowNotesModal] = useState(false);
+  const [showMediaGallery, setShowMediaGallery] = useState(false);
+  const [showEventModal, setShowEventModal] = useState(false);
+  const [roomEvents, setRoomEvents] = useState<Array<{ id: string; title: string; description: string; room: string; creator: string; startsAt: string; going: string[]; declined: string[] }>>([]);
+  const [evTitle, setEvTitle] = useState('');
+  const [evStartsAt, setEvStartsAt] = useState('');
+  const [evDesc, setEvDesc] = useState('');
   const [showQuickTools, setShowQuickTools] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [selfDestruct, setSelfDestruct] = useState(false);
@@ -161,6 +169,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const messagesBoxRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecRef = useRef<MediaRecorder | null>(null);
   const recStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -296,6 +305,15 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
         if (d?.drops) setCoinDrops(d.drops);
       })
       .catch(() => {});
+    const onEventSync = () => {
+      fetch(`${serverUrl}/api/events?room=${encodeURIComponent(activeRoom)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.events) setRoomEvents(d.events);
+        })
+        .catch(() => {});
+    };
+    onEventSync();
     const onMsgUpdated = (updated: ChatMessage) => {
       if (updated.room === activeRoom) {
         setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
@@ -328,6 +346,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     socket.on('room-seen-update', onRoomSeen);
     socket.on('coindrop:new', onCoinDropNew);
     socket.on('coindrop:updated', onCoinDropUpdated);
+    socket.on('event:created', onEventSync);
+    socket.on('event:updated', onEventSync);
     return () => {
       window.removeEventListener('omni-socket-registered', joinCurrentRoom);
       socket.off('room-history', onHistory);
@@ -340,6 +360,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       socket.off('room-seen-update', onRoomSeen);
       socket.off('coindrop:new', onCoinDropNew);
       socket.off('coindrop:updated', onCoinDropUpdated);
+      socket.off('event:created', onEventSync);
+      socket.off('event:updated', onEventSync);
     };
   }, [socket, activeRoom, username]);
 
@@ -510,6 +532,79 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     } finally {
       inputEl.value = '';
     }
+  };
+
+  const handleFileSend = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    if (file.size > 4.5 * 1024 * 1024) {
+      window.alert('Vui lòng chọn tệp nhỏ hơn 4.5 MB.');
+      inputEl.value = '';
+      return;
+    }
+    try {
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch(`${serverUrl}/api/upload`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ dataUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.url) {
+        window.alert(data?.error || 'Vui lòng đăng nhập để gửi tệp đính kèm.');
+        return;
+      }
+      const fullUrl = data.url.startsWith('/') ? `${serverUrl.replace(/\/$/, '')}${data.url}` : data.url;
+      socket.emit('send-message', {
+        room: activeRoom,
+        sender: username,
+        text: '',
+        fileUrl: fullUrl,
+        fileName: file.name,
+        fileSize: file.size,
+      });
+    } catch {
+      // ignore
+    } finally {
+      inputEl.value = '';
+    }
+  };
+
+  const createGroupEvent = async () => {
+    if (!evTitle.trim() || !evStartsAt) return;
+    const res = await fetch(`${serverUrl}/api/events`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ title: evTitle, startsAt: evStartsAt, description: evDesc, room: activeRoom }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(data.error || 'Không thể tạo lịch hẹn.');
+      return;
+    }
+    setEvTitle('');
+    setEvStartsAt('');
+    setEvDesc('');
+    setShowEventModal(false);
+    socket.emit('send-message', {
+      room: activeRoom,
+      sender: username,
+      text: `📅 Đã tạo lịch hẹn: ${data.event.title} (${new Date(data.event.startsAt).toLocaleString('vi-VN')})`,
+    });
+  };
+
+  const rsvpEvent = async (eventId: string, status: 'going' | 'declined') => {
+    await fetch(`${serverUrl}/api/events/${eventId}/rsvp`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ status }),
+    });
   };
 
   const createCoinDrop = async () => {
@@ -950,6 +1045,15 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                   <PhoneCall size={13} /> Gọi
                 </button>
               )}
+              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowMediaGallery(true)} title="Kho Ảnh & Tệp đã gửi">
+                <FolderOpen size={13} /> Kho tệp
+              </button>
+              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowNotesModal(true)} title="Ghi chú, Checklist & Đã lưu">
+                <CheckSquare size={13} /> Ghi chú
+              </button>
+              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowEventModal(true)} title="Lịch hẹn nhóm">
+                <Calendar size={13} /> Lịch hẹn
+              </button>
             </div>
           </div>
 
@@ -1122,6 +1226,44 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                   >
                     {already ? `Đã nhận +${d.claimedBy[username]}` : 'Mở Lì xì'}
                   </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {roomEvents.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {roomEvents.slice(0, 2).map((ev) => {
+              const isGoing = (ev.going || []).some((u) => u.toLowerCase() === username.toLowerCase());
+              return (
+                <div
+                  key={ev.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 10px',
+                    borderRadius: 10,
+                    background: 'rgba(56, 189, 248, 0.12)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    fontSize: 12.5,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    📅 <strong>{ev.title}</strong> · {new Date(ev.startsAt).toLocaleString('vi-VN')} ({ev.going?.length || 0} tham gia)
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className={`btn ${isGoing ? 'btn-success' : 'btn-secondary'}`}
+                      style={{ padding: '3px 9px', fontSize: 11.5 }}
+                      onClick={() => rsvpEvent(ev.id, 'going')}
+                    >
+                      {isGoing ? '✓ Sẽ tham gia' : 'Tham gia'}
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -1330,6 +1472,31 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                 {m.audioUrl && (
                   <audio src={m.audioUrl} controls style={{ maxWidth: '100%', width: 220, height: 34, marginTop: 4 }} />
                 )}
+                {m.fileUrl && (
+                  <a
+                    href={m.fileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    download={m.fileName || true}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      marginTop: 4,
+                      padding: '7px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(15, 23, 42, 0.45)',
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      color: '#93c5fd',
+                      fontSize: 12.5,
+                      textDecoration: 'none',
+                    }}
+                  >
+                    <FileText size={15} />
+                    <span>{m.fileName || 'Tệp đính kèm'}</span>
+                    {m.fileSize ? <span style={{ opacity: 0.75, fontSize: 11 }}>({Math.max(1, Math.round(m.fileSize / 1024))} KB)</span> : null}
+                  </a>
+                )}
                 {cachedTranslation && !isTranslationHidden && (
                   <div
                     style={{
@@ -1481,6 +1648,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
             <ImagePlus size={14} />
           </button>
+          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => fileInputRef.current?.click()} title="Đính kèm tệp (PDF, TXT, DOCX, ZIP)">
+            <Paperclip size={14} />
+          </button>
           <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={sendLocation} disabled={locSending} title="Gửi vị trí đang đứng">
             <MapPin size={14} color={locSending ? '#facc15' : undefined} />
           </button>
@@ -1488,6 +1658,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
             <BarChart3 size={14} />
           </button>
           <input ref={imgInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageSend} />
+          <input ref={fileInputRef} type="file" accept=".pdf,.txt,.docx,.zip,image/*" style={{ display: 'none' }} onChange={handleFileSend} />
           <button
             className={`btn ${recording ? 'btn-danger' : 'btn-secondary'}`}
             style={{ padding: '4px 8px', fontSize: 12 }}
@@ -1590,6 +1761,69 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           }}
           onClose={() => setShowWhiteboard(false)}
         />
+      )}
+      {showNotesModal && (
+        <NotesModal socket={socket} room={activeRoom} serverUrl={serverUrl} onClose={() => setShowNotesModal(false)} />
+      )}
+      {showMediaGallery && (
+        <div className="modal-backdrop" onClick={() => setShowMediaGallery(false)}>
+          <div className="modal" style={{ width: 'min(620px, 95vw)', maxHeight: '85vh', overflowY: 'auto', gap: 12 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15.5, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <FolderOpen size={17} color="#38bdf8" /> Kho Ảnh &amp; Tệp đã gửi (#{activeRoom})
+              </strong>
+              <button className="ghost-btn" aria-label="Đóng kho tệp" style={{ padding: 4 }} onClick={() => setShowMediaGallery(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ fontWeight: 600, fontSize: 13 }}>Hình ảnh ({messages.filter((m) => m.imageUrl).length})</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 8 }}>
+              {messages.filter((m) => m.imageUrl).map((m) => (
+                <a key={m.id} href={m.imageUrl} target="_blank" rel="noreferrer">
+                  <img src={m.imageUrl} alt="media" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }} />
+                </a>
+              ))}
+            </div>
+            <div style={{ fontWeight: 600, fontSize: 13 }}>Tài liệu &amp; Tệp ({messages.filter((m) => m.fileUrl).length})</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {messages.filter((m) => m.fileUrl).map((m) => (
+                <a
+                  key={m.id}
+                  href={m.fileUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--bg-input)', border: '1px solid var(--border)', color: '#93c5fd', fontSize: 12.5, textDecoration: 'none' }}
+                >
+                  <span><FileText size={13} style={{ display: 'inline', marginRight: 6 }} />{m.fileName || 'Tệp đính kèm'}</span>
+                  <span style={{ color: 'var(--text-secondary)' }}>{m.sender}</span>
+                </a>
+              ))}
+              {messages.filter((m) => m.fileUrl).length === 0 && (
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>Chưa có tài liệu nào được gửi trong phòng này.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {showEventModal && (
+        <div className="modal-backdrop" onClick={() => setShowEventModal(false)}>
+          <div className="modal" style={{ width: 'min(440px, 95vw)', gap: 10 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15.5, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Calendar size={17} color="#38bdf8" /> Tạo Lịch hẹn nhóm (#{activeRoom})
+              </strong>
+              <button className="ghost-btn" aria-label="Đóng lịch hẹn" style={{ padding: 4 }} onClick={() => setShowEventModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <input className="input" placeholder="Tên buổi hẹn / sự kiện..." value={evTitle} onChange={(e) => setEvTitle(e.target.value)} />
+            <input className="input" type="datetime-local" value={evStartsAt} onChange={(e) => setEvStartsAt(e.target.value)} />
+            <textarea className="input" rows={2} placeholder="Mô tả thêm (tùy chọn)..." value={evDesc} onChange={(e) => setEvDesc(e.target.value)} />
+            <button className="btn" onClick={createGroupEvent}>
+              <Calendar size={14} /> Tạo Lịch hẹn
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

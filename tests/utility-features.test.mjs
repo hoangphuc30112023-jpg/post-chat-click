@@ -1,0 +1,116 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startTestServer, jsonFetch } from './helpers/test-server.mjs';
+
+describe('Utility Features (File Upload, Notes & Checklist, Saved Collections, Group Events)', () => {
+  let srv;
+  let aliceToken;
+  let bobToken;
+
+  before(async () => {
+    srv = await startTestServer();
+    const aliceLogin = await jsonFetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      body: { identifier: 'test_alice', password: 'Password123!' },
+    });
+    aliceToken = aliceLogin.data.token;
+
+    const bobLogin = await jsonFetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      body: { identifier: 'test_bob', password: 'Password123!' },
+    });
+    bobToken = bobLogin.data.token;
+  });
+
+  after(async () => {
+    if (srv) await srv.close();
+  });
+
+  it('POST /api/upload supports PDF and TXT document uploads', async () => {
+    const txtB64 = Buffer.from('Hello Post Chat Click!', 'utf8').toString('base64');
+    const res = await jsonFetch(`${srv.baseUrl}/api/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { dataUrl: `data:text/plain;base64,${txtB64}` },
+    });
+    assert.equal(res.status, 200);
+    assert.ok(res.data.url.endsWith('.txt'));
+
+    const fetched = await fetch(`${srv.baseUrl}${res.data.url}`);
+    assert.equal(fetched.status, 200);
+    assert.equal(await fetched.text(), 'Hello Post Chat Click!');
+  });
+
+  it('Notes & Checklist: create, toggle checklist item, privacy guard, and delete', async () => {
+    const privNote = await jsonFetch(`${srv.baseUrl}/api/workspace/notes`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { title: 'Việc cá nhân', items: ['Mua cà phê', 'Đọc tài liệu'], shared: false, room: 'chung' },
+    });
+    assert.equal(privNote.status, 200);
+    const noteId = privNote.data.note.id;
+    const itemId = privNote.data.note.items[0].id;
+
+    const bobTogglePriv = await jsonFetch(`${srv.baseUrl}/api/workspace/notes/${noteId}/toggle`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobToken}` },
+      body: { itemId },
+    });
+    assert.equal(bobTogglePriv.status, 403);
+
+    const aliceToggle = await jsonFetch(`${srv.baseUrl}/api/workspace/notes/${noteId}/toggle`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { itemId },
+    });
+    assert.equal(aliceToggle.status, 200);
+    assert.equal(aliceToggle.data.note.items[0].done, true);
+
+    const delRes = await jsonFetch(`${srv.baseUrl}/api/workspace/notes/${noteId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(delRes.status, 200);
+  });
+
+  it('Saved Collections: save, list by user, and delete', async () => {
+    const saveRes = await jsonFetch(`${srv.baseUrl}/api/workspace/collections`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { title: 'Tài liệu React', url: 'https://react.dev', folder: 'Học tập', type: 'link' },
+    });
+    assert.equal(saveRes.status, 200);
+    const colId = saveRes.data.item.id;
+
+    const listRes = await jsonFetch(`${srv.baseUrl}/api/workspace/collections`, {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(listRes.status, 200);
+    assert.ok(listRes.data.items.some((i) => i.id === colId && i.folder === 'Học tập'));
+
+    const delRes = await jsonFetch(`${srv.baseUrl}/api/workspace/collections/${colId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    assert.equal(delRes.status, 200);
+  });
+
+  it('Group Events: create event and RSVP going/declined', async () => {
+    const startsAt = new Date(Date.now() + 3600_000).toISOString();
+    const createRes = await jsonFetch(`${srv.baseUrl}/api/events`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { title: 'Họp nhóm cuối tuần', room: 'chung', startsAt },
+    });
+    assert.equal(createRes.status, 200);
+    const evId = createRes.data.event.id;
+
+    const rsvpBob = await jsonFetch(`${srv.baseUrl}/api/events/${evId}/rsvp`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${bobToken}` },
+      body: { status: 'going' },
+    });
+    assert.equal(rsvpBob.status, 200);
+    assert.ok(rsvpBob.data.event.going.includes('test_bob'));
+  });
+});

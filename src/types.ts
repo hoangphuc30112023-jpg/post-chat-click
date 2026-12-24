@@ -77,6 +77,9 @@ export interface ChatMessage {
   text: string;
   imageUrl?: string;
   audioUrl?: string;
+  fileUrl?: string;
+  fileName?: string;
+  fileSize?: number;
   sticker?: string;
   poll?: ChatPoll;
   location?: LocationTag;

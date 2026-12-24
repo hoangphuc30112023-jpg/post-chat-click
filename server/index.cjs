@@ -465,6 +465,11 @@ const UPLOAD_MIME_EXT = {
   'audio/ogg': 'ogg',
   'video/mp4': 'mp4',
   'video/webm': 'webm',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'application/zip': 'zip',
+  'application/x-zip-compressed': 'zip',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
 };
 
 app.post('/api/upload', async (req, res) => {
@@ -3050,7 +3055,7 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, location, sticker, selfDestruct, replyTo } = {}) => {
+  socket.on('send-message', async ({ room, sender, text, imageUrl, audioUrl, fileUrl, fileName, fileSize, location, sticker, selfDestruct, replyTo } = {}) => {
     const roomName = String(room || '').trim();
     if (!roomName) return;
     const access = checkSocketRoomAccess(socket, roomName);
@@ -3060,12 +3065,17 @@ io.on('connection', (socket) => {
     }
     const cleanImageUrl = imageUrl ? String(imageUrl).trim() : '';
     const cleanAudioUrl = audioUrl ? String(audioUrl).trim() : '';
+    const cleanFileUrl = fileUrl ? String(fileUrl).trim() : '';
     if (cleanImageUrl && !isSafeHttpOrDataUrl(cleanImageUrl, { allowData: true, dataPrefixes: ['data:image/'], maxDataLength: 10 * 1024 * 1024 })) {
       socket.emit('chat-error', { error: 'URL hình ảnh không hợp lệ.' });
       return;
     }
     if (cleanAudioUrl && !isSafeHttpOrDataUrl(cleanAudioUrl, { allowData: true, dataPrefixes: ['data:audio/'], maxDataLength: 10 * 1024 * 1024 })) {
       socket.emit('chat-error', { error: 'URL âm thanh không hợp lệ.' });
+      return;
+    }
+    if (cleanFileUrl && !cleanFileUrl.startsWith('/uploads/') && !isSafeHttpOrDataUrl(cleanFileUrl, { allowData: false })) {
+      socket.emit('chat-error', { error: 'URL tệp đính kèm không hợp lệ.' });
       return;
     }
     const requestedSender = String(sender || socket.data?.username || '').trim();
@@ -3080,7 +3090,7 @@ io.on('connection', (socket) => {
     }
     const hasLocation = location && String(location.label || '').trim();
     const hasSticker = sticker && String(sticker).trim();
-    if ((!text || !text.trim()) && !cleanImageUrl && !cleanAudioUrl && !hasLocation && !hasSticker) return;
+    if ((!text || !text.trim()) && !cleanImageUrl && !cleanAudioUrl && !cleanFileUrl && !hasLocation && !hasSticker) return;
     if (!store.messages[roomName]) store.messages[roomName] = [];
     const cleanText = (text || '').trim();
     const senderName = verifiedSender;
@@ -3115,6 +3125,7 @@ io.on('connection', (socket) => {
       text: cleanText,
       imageUrl: cleanImageUrl,
       audioUrl: cleanAudioUrl,
+      ...(cleanFileUrl ? { fileUrl: cleanFileUrl, fileName: String(fileName || 'Tệp đính kèm').slice(0, 120), fileSize: Number(fileSize) || 0 } : {}),
       ...(hasSticker ? { sticker: String(sticker).trim() } : {}),
       ...(replyTo && replyTo.id ? { replyTo: { id: String(replyTo.id), sender: String(replyTo.sender || ''), text: String(replyTo.text || '').slice(0, 80) } } : {}),
       ...(hasLocation
@@ -3713,6 +3724,7 @@ async function startServer() {
   mountModule('./modules/karaoke.cjs', app, io, moduleCtx);
   mountModule('./modules/ai-companion.cjs', app, io, moduleCtx);
   mountModule('./modules/clans.cjs', app, io, moduleCtx);
+  mountModule('./modules/workspace.cjs', app, io, moduleCtx);
   const marketHooks = mountModule('./modules/marketplace.cjs', app, io, moduleCtx);
   if (marketHooks && typeof marketHooks.stopBackgroundTimers === 'function') {
     server.on('close', () => marketHooks.stopBackgroundTimers());
