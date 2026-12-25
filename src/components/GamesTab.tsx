@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Send,
   Sparkles,
-  Timer,
   Trophy,
   Users,
   Zap,
@@ -890,26 +889,31 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
 
       {/* Reflex Clicker Solo */}
       {subTab === 'reflex' && (
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, textAlign: 'center', padding: '24px 16px' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16, textAlign: 'center', padding: '24px 20px', maxWidth: 520, width: '100%', margin: '0 auto' }}>
           <div>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>⚡ Thử thách Phản xạ (5 giây)</div>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
-              Click nhanh nhất có thể trong 5 giây (Giới hạn chống cheat: tối đa 12 CPS). Kỷ lục hiện tại: <strong>{stats.reflexBest}</strong> click.
+            <div style={{ fontSize: 17, fontWeight: 700 }}>Thử thách Phản xạ (5 giây)</div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+              Click nhanh nhất trong 5 giây (tối đa 12 CPS) · Kỷ lục: <strong>{stats.reflexBest}</strong> click
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'center' }}>
-            <div className="badge" style={{ fontSize: 14, padding: '6px 12px' }}>
-              <Timer size={15} /> {(reflexRemainingMs / 1000).toFixed(1)}s
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10, width: '100%' }}>
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 8px' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Thời gian</div>
+              <div style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>{(reflexRemainingMs / 1000).toFixed(1)}s</div>
             </div>
-            <div className="badge" style={{ fontSize: 14, padding: '6px 12px', color: '#38bdf8' }}>
-              Clicks: {reflexClicks}
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 8px' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Số click</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#38bdf8', marginTop: 2 }}>{reflexClicks}</div>
             </div>
-            <div className="badge" style={{ fontSize: 14, padding: '6px 12px', color: '#4ade80' }}>
-              CPS:{' '}
-              {reflexPhase === 'running'
-                ? (reflexClicks / Math.max(0.25, (REFLEX_DURATION_MS - reflexRemainingMs) / 1000)).toFixed(1)
-                : (reflexClicks / (REFLEX_DURATION_MS / 1000)).toFixed(1)}
+            <div style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 8px' }}>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Tốc độ</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#4ade80', marginTop: 2 }}>
+                {reflexPhase === 'running'
+                  ? (reflexClicks / Math.max(0.25, (REFLEX_DURATION_MS - reflexRemainingMs) / 1000)).toFixed(1)
+                  : (reflexClicks / (REFLEX_DURATION_MS / 1000)).toFixed(1)}{' '}
+                CPS
+              </div>
             </div>
           </div>
 
@@ -917,13 +921,13 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
             <button
               onClick={handleReflexClick}
               style={{
-                width: 210,
-                height: 210,
+                width: 190,
+                height: 190,
                 borderRadius: '50%',
                 border: '3px solid var(--border-bright)',
                 background: 'var(--accent)',
                 color: '#fff',
-                fontSize: 24,
+                fontSize: 22,
                 fontWeight: 800,
                 cursor: 'pointer',
                 userSelect: 'none',
@@ -933,13 +937,13 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
               <div style={{ fontSize: 14, fontWeight: 600, opacity: 0.9, marginTop: 4 }}>{reflexClicks}</div>
             </button>
           ) : (
-            <button className="btn" style={{ padding: '12px 24px', fontSize: 15 }} disabled={reflexSubmitting} onClick={startReflexGame}>
-              <Play size={17} /> {reflexPhase === 'done' ? 'Chơi lại (5s)' : 'Bắt đầu ngay'}
+            <button className="btn" style={{ padding: '11px 24px', fontSize: 14.5, width: '100%', maxWidth: 240 }} disabled={reflexSubmitting} onClick={startReflexGame}>
+              <Play size={16} /> {reflexPhase === 'done' ? 'Chơi lại (5s)' : 'Bắt đầu ngay'}
             </button>
           )}
 
           {reflexResult && (
-            <div className="badge badge-green" style={{ padding: '8px 14px', fontSize: 13.5 }}>
+            <div className="badge badge-green" style={{ padding: '8px 14px', fontSize: 13 }}>
               Kết quả: {reflexResult.score} clicks ({reflexResult.cps} CPS) • +{reflexResult.reward} Xu{' '}
               {reflexResult.isNewBest ? '· Kỷ lục mới!' : ''}
             </div>

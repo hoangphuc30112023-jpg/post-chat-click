@@ -1,14 +1,14 @@
 :root {
-  --bg-app: #101217;
-  --bg-sidebar: #14171f;
-  --bg-card: #181c25;
-  --bg-card-solid: #181c25;
-  --bg-card-hover: #202531;
-  --bg-input: #12151c;
-  --border: #232834;
-  --border-bright: #32394a;
-  --text-primary: #eef0f4;
-  --text-secondary: #949ba8;
+  --bg-app: #14171d;
+  --bg-sidebar: #181c24;
+  --bg-card: #1e232d;
+  --bg-card-solid: #1e232d;
+  --bg-card-hover: #252b37;
+  --bg-input: #14171d;
+  --border: #2a303c;
+  --border-bright: #3a4252;
+  --text-primary: #f0f2f5;
+  --text-secondary: #9aa3b2;
   --accent: #2d88ff;
   --accent-hover: #1b74e4;
   --success: #22c55e;
@@ -346,6 +346,7 @@ select:focus-visible {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 14px 16px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
 
 .btn {
