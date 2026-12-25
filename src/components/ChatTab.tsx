@@ -1624,8 +1624,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
         {(chatSummary || summaryError) && (
           <div
             style={{
-              background: 'rgba(99, 102, 241, 0.12)',
-              border: '1px solid rgba(99, 102, 241, 0.35)',
+              background: 'var(--bg-card-solid)',
+              border: '1px solid var(--border-bright)',
+              borderLeft: '3px solid var(--accent)',
               borderRadius: 10,
               padding: '10px 12px',
               display: 'flex',
@@ -1637,14 +1638,14 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <Sparkles size={14} color="#a5b4fc" />
-                <strong>Tóm tắt AI ({activeTitle})</strong>
+                <Sparkles size={14} color="var(--accent)" />
+                <strong>Tóm tắt ({activeTitle})</strong>
                 {chatSummary && (
                   <span
                     className={`badge ${chatSummary.mode === 'local-fallback' ? '' : 'badge-green'}`}
                     style={{ fontSize: 10.5 }}
                   >
-                    {chatSummary.mode === 'local-fallback' ? 'local-fallback' : 'AI'}
+                    {chatSummary.mode === 'local-fallback' ? 'Nhanh' : 'AI'}
                   </span>
                 )}
               </div>
@@ -1654,9 +1655,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                     className="btn btn-secondary"
                     style={{ padding: '3px 8px', fontSize: 11.5 }}
                     onClick={() => void saveSummaryAsNote()}
-                    title="Lưu tóm tắt AI thành Ghi chú & Checklist"
+                    title="Lưu tóm tắt thành Ghi chú & Checklist"
                   >
-                    📝 {summarySavedToast || 'Lưu Ghi chú'}
+                    {summarySavedToast || 'Lưu Ghi chú'}
                   </button>
                 )}
                 <button
@@ -2295,7 +2296,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
             onClick={createCoinDrop}
             title="Thả Lì xì Xu cho cả phòng"
           >
-            🧧 Lì xì Xu
+            Lì xì Xu
           </button>
           <button
             className={`btn ${showQuickTools ? '' : 'btn-secondary'}`}

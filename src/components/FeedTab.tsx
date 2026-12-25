@@ -1714,7 +1714,7 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 onClick={() => void summarizePost(post.id)}
                 title="Tóm tắt bài viết bằng AI"
               >
-                <Sparkles size={14} color="#a5b4fc" /> {postSummaryLoading[post.id] ? 'Đang tóm tắt...' : '✨ Tóm tắt'}
+                <Sparkles size={14} color="var(--accent)" /> {postSummaryLoading[post.id] ? 'Đang tóm tắt...' : 'Tóm tắt'}
               </button>
               <button
                 className="ghost-btn"

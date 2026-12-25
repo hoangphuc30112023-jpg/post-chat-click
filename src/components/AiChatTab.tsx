@@ -485,7 +485,7 @@ export function AiChatTab({ apiSettings, serverAiReady, username: usernameProp, 
           {messages.map((m, idx) => (
             <div key={idx} className={`msg-bubble ${m.role === 'user' ? 'me' : ''}`} style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, opacity: 0.75, marginBottom: 4, gap: 12 }}>
-                <span>{m.role === 'user' ? 'Bạn' : `🤖 ${model}`}</span>
+                <span>{m.role === 'user' ? 'Bạn' : model}</span>
                 {m.role === 'assistant' && (
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     {onShareToChat && (
@@ -543,7 +543,7 @@ export function AiChatTab({ apiSettings, serverAiReady, username: usernameProp, 
               <div>{m.content}</div>
             </div>
           ))}
-          {loading && <div className="msg-bubble">🤖 Đang suy nghĩ...</div>}
+          {loading && <div className="msg-bubble">Đang trả lời...</div>}
         </div>
 
         <div style={{ display: 'flex', gap: 8, minWidth: 0 }}>

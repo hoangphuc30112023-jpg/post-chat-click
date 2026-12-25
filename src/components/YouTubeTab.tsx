@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Film, Flame, Heart, ListMusic, MessageCircle, Mic, Music, PictureInPicture2, Play, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
+import { Bookmark, Film, Flame, Heart, ListMusic, MessageCircle, Mic, Music, PictureInPicture2, Play, Plus, Search, Send, Share2, SkipForward, Sparkles, Trash2, Volume2, Youtube } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import type { ChatMessage, YouTubeSearchItem } from '../types';
 import { playNotificationChime } from '../utils/sound';
@@ -691,7 +691,7 @@ export function YouTubeTab({
                     if (res.ok) setStatus('Đã lưu video vào Bộ sưu tập Đã lưu!');
                   }}
                 >
-                  🔖 Lưu
+                  <Bookmark size={13} /> Lưu
                 </button>
                 <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={unMuteYouTube} title="Bật âm thanh YouTube">
                   <Volume2 size={14} /> Bật tiếng

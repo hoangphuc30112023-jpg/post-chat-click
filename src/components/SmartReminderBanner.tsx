@@ -317,8 +317,9 @@ export function SmartReminderBanner({
         padding: '8px 12px',
         marginBottom: 12,
         borderRadius: 10,
-        background: 'linear-gradient(90deg, rgba(45, 136, 255, 0.14), rgba(168, 85, 247, 0.14))',
-        border: '1px solid rgba(96, 165, 250, 0.35)',
+        background: 'var(--bg-card-solid)',
+        border: '1px solid var(--border-bright)',
+        borderLeft: '3px solid var(--accent)',
         overflow: 'hidden',
       }}
     >

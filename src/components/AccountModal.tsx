@@ -258,7 +258,7 @@ export function AccountModal({ serverUrl, token, user, onAuthSuccess, onLogout, 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
               <video ref={videoRef} autoPlay playsInline style={{ width: '100%', maxWidth: 300, borderRadius: 10 }} />
               <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn btn-success" onClick={capturePhoto}>📸 Chụp & Lưu Avatar</button>
+                <button className="btn btn-success" onClick={capturePhoto}>Chụp &amp; Lưu Avatar</button>
                 <button className="btn btn-secondary" onClick={stopCamera}>Hủy</button>
               </div>
             </div>

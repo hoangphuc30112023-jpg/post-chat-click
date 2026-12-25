@@ -149,7 +149,7 @@ export default function App() {
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
   const [theme, setTheme] = useState<'dark' | 'light' | 'neon' | 'emerald'>(() => (localStorage.getItem('omni_theme') as 'dark' | 'light' | 'neon' | 'emerald') || 'dark');
   const [accentColor, setAccentColor] = useState(() => localStorage.getItem('omni_accent') || '#2d88ff');
-  const [animatedBg, setAnimatedBg] = useState(() => localStorage.getItem('omni_anim_bg') !== '0');
+  const [animatedBg, setAnimatedBg] = useState(() => localStorage.getItem('omni_anim_bg') === '1');
   const [profileTarget, setProfileTarget] = useState<string | null>(null);
   const [userStatus, setUserStatus] = useState(() => localStorage.getItem('omni_status') || 'Đang rảnh');
   const [apiSettings, setApiSettings] = useState<ApiSettings>(loadApiSettings);
@@ -948,7 +948,7 @@ export default function App() {
           />
           <div>
             <div className="brand-title">Post Chat Click</div>
-            <div className="brand-sub">Social · Media · Auto</div>
+            <div className="brand-sub">Chat · Nhóm · Tiện ích</div>
           </div>
         </div>
 
