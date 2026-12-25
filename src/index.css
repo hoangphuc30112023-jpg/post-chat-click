@@ -1,19 +1,19 @@
 :root {
-  --bg-app: #14171d;
-  --bg-sidebar: #181c24;
-  --bg-card: #1e232d;
-  --bg-card-solid: #1e232d;
-  --bg-card-hover: #252b37;
-  --bg-input: #14171d;
-  --border: #2a303c;
-  --border-bright: #3a4252;
-  --text-primary: #f0f2f5;
-  --text-secondary: #9aa3b2;
-  --accent: #2d88ff;
-  --accent-hover: #1b74e4;
-  --success: #22c55e;
-  --danger: #ef4444;
-  --warning: #f59e0b;
+  --bg-app: #313338;
+  --bg-sidebar: #1e1f22;
+  --bg-card: #2b2d31;
+  --bg-card-solid: #2b2d31;
+  --bg-card-hover: #35373c;
+  --bg-input: #383a40;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-bright: rgba(255, 255, 255, 0.14);
+  --text-primary: #f2f3f5;
+  --text-secondary: #b5bac1;
+  --accent: #5865f2;
+  --accent-hover: #4752c4;
+  --success: #23a559;
+  --danger: #da373c;
+  --warning: #f0b232;
 }
 
 [data-theme="neon"] {
@@ -204,13 +204,13 @@ body {
 }
 
 .nav-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-primary);
+  background: #35373c;
+  color: #dbdee1;
 }
 
 .nav-btn.active {
-  background: rgba(45, 136, 255, 0.14);
-  color: var(--accent);
+  background: #404249;
+  color: #ffffff;
   font-weight: 600;
 }
 
@@ -236,14 +236,13 @@ body {
 .topbar {
   position: relative;
   z-index: 50;
-  backdrop-filter: blur(12px);
   height: 52px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.25);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 22px;
-  background: var(--bg-sidebar);
+  background: var(--bg-app);
   flex-shrink: 0;
 }
 
@@ -344,9 +343,9 @@ select:focus-visible {
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px 16px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  border-radius: 12px;
+  padding: 15px 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
 
 .btn {
@@ -375,13 +374,13 @@ select:focus-visible {
 }
 
 .btn-secondary {
-  background: #232730;
-  border: 1px solid #2e3440;
-  color: var(--text-primary);
+  background: #4e5058;
+  border: none;
+  color: #ffffff;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: #2d323e;
+  background: #6d6f78;
 }
 
 .btn-success {
