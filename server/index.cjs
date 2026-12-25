@@ -105,8 +105,8 @@ function pruneExpiredContent() {
 setInterval(pruneExpiredContent, 5 * 60_000).unref();
 
 function capRoomMessages(room) {
-  if (Array.isArray(store.messages[room]) && store.messages[room].length > 200) {
-    store.messages[room] = store.messages[room].slice(-200);
+  if (Array.isArray(store.messages[room]) && store.messages[room].length > 600) {
+    store.messages[room] = store.messages[room].slice(-600);
   }
 }
 
@@ -1241,6 +1241,99 @@ app.post('/api/reports', (req, res) => {
   capReports();
   saveData(store);
   res.json({ ok: true, message: 'Đã gửi báo cáo tới quản trị viên!' });
+});
+
+function collectReferencedUploadNames() {
+  const used = new Set();
+  const addUrl = (val) => {
+    const s = String(val || '');
+    const m = s.match(/\/uploads\/([a-zA-Z0-9._-]+)/);
+    if (m && m[1]) used.add(m[1]);
+  };
+  for (const u of store.users || []) addUrl(u.avatar);
+  for (const p of store.posts || []) {
+    addUrl(p.imageUrl);
+    addUrl(p.videoUrl);
+    addUrl(p.audioUrl);
+  }
+  for (const s of store.stories || []) {
+    addUrl(s.imageUrl);
+    addUrl(s.videoUrl);
+  }
+  for (const r of store.reels || []) addUrl(r.videoUrl);
+  for (const m of store.memories || []) addUrl(m.imageUrl);
+  for (const list of Object.values(store.messages || {})) {
+    for (const msg of list || []) {
+      addUrl(msg.imageUrl);
+      addUrl(msg.audioUrl);
+      addUrl(msg.fileUrl);
+    }
+  }
+  return used;
+}
+
+function cleanupOrphanUploads(maxAgeMs = 24 * 60 * 60 * 1000) {
+  if (!fs.existsSync(UPLOADS_DIR)) return { checked: 0, deleted: 0 };
+  const used = collectReferencedUploadNames();
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  let checked = 0;
+  let deleted = 0;
+  for (const name of fs.readdirSync(UPLOADS_DIR)) {
+    const full = path.join(UPLOADS_DIR, name);
+    try {
+      const st = fs.statSync(full);
+      if (!st.isFile()) continue;
+      checked += 1;
+      if (!used.has(name) && st.mtimeMs <= cutoff) {
+        fs.unlinkSync(full);
+        deleted += 1;
+      }
+    } catch {
+      // ignore transient fs errors
+    }
+  }
+  return { checked, deleted };
+}
+
+app.get('/api/public/share', (req, res) => {
+  const postId = String(req.query.post || '').trim();
+  const roomName = String(req.query.room || '').trim();
+  if (postId) {
+    const post = (store.posts || []).find((p) => p.id === postId);
+    if (!post) return res.status(404).json({ error: 'Bài viết không tồn tại hoặc đã bị xóa.' });
+    return res.json({
+      type: 'post',
+      post: {
+        id: post.id,
+        author: post.author,
+        content: String(post.content || '').slice(0, 260),
+        imageUrl: post.imageUrl || '',
+        createdAt: post.createdAt,
+      },
+    });
+  }
+  if (roomName) {
+    if (roomName.startsWith('dm:') || roomName.startsWith('grp-')) {
+      return res.status(403).json({ error: 'Phòng trò chuyện riêng tư không hỗ trợ xem trước công khai.' });
+    }
+    const topicObj = store.roomTopics && store.roomTopics[roomName];
+    return res.json({
+      type: 'room',
+      room: {
+        name: roomName,
+        topic: topicObj?.topic || '',
+      },
+    });
+  }
+  return res.status(400).json({ error: 'Thiếu tham số post hoặc room.' });
+});
+
+app.post('/api/admin/cleanup-uploads', (req, res) => {
+  const user = getAuthUser(req);
+  if (!isAdminUser(user)) return res.status(403).json({ error: 'Chỉ Admin mới có quyền dọn file upload.' });
+  const maxAgeMs = Number.isFinite(Number(req.body?.maxAgeMs)) ? Number(req.body.maxAgeMs) : 24 * 60 * 60 * 1000;
+  const result = cleanupOrphanUploads(maxAgeMs);
+  res.json({ ok: true, ...result });
 });
 
 app.get('/api/admin/reports', (req, res) => {
@@ -2647,7 +2740,21 @@ app.get('/api/messages/:room', (req, res) => {
   const claimed = (req.query.username || req.query.sender || '').toString().trim();
   const access = checkRestRoomAccess(req, req.params.room, claimed);
   if (!access.ok) return res.status(access.status).json({ error: access.error });
-  res.json(store.messages[req.params.room] || []);
+  const allMsgs = store.messages[req.params.room] || [];
+  const beforeId = String(req.query.before || '').trim();
+  const limitRaw = req.query.limit !== undefined ? Number(req.query.limit) : null;
+  if (!beforeId && limitRaw === null) {
+    return res.json(allMsgs);
+  }
+  const limit = Math.min(100, Math.max(1, Number.isFinite(limitRaw) ? limitRaw : 50));
+  let endIdx = allMsgs.length;
+  if (beforeId) {
+    const foundIdx = allMsgs.findIndex((m) => m.id === beforeId);
+    endIdx = foundIdx >= 0 ? foundIdx : allMsgs.length;
+  }
+  const startIdx = Math.max(0, endIdx - limit);
+  const slice = allMsgs.slice(startIdx, endIdx);
+  return res.json({ messages: slice, hasMore: startIdx > 0 });
 });
 
 app.post('/api/messages/:room', (req, res) => {
@@ -3272,9 +3379,12 @@ io.on('connection', (socket) => {
     if (store.messages[roomName]) {
       store.messages[roomName] = store.messages[roomName].filter((m) => !m.expiresAt || m.expiresAt > now);
     }
+    const allRoomMsgs = store.messages[roomName] || [];
+    const initialSlice = allRoomMsgs.slice(-60);
     socket.emit('room-history', {
       room: roomName,
-      messages: store.messages[roomName] || [],
+      messages: initialSlice,
+      hasMore: allRoomMsgs.length > initialSlice.length,
       pinned: (store.pinnedMessages && store.pinnedMessages[roomName]) || null,
       pinnedList: (store.pinnedMessagesList && store.pinnedMessagesList[roomName]) || (store.pinnedMessages && store.pinnedMessages[roomName] ? [store.pinnedMessages[roomName]] : []),
       topic: (store.roomTopics && store.roomTopics[roomName]) || null,
@@ -4136,7 +4246,12 @@ async function startServer() {
 
   const scheduledTimer = setInterval(deliverDueScheduledMessages, 15000);
   if (typeof scheduledTimer.unref === 'function') scheduledTimer.unref();
-  server.on('close', () => clearInterval(scheduledTimer));
+  const cleanupUploadsTimer = setInterval(() => cleanupOrphanUploads(), 6 * 60 * 60 * 1000);
+  if (typeof cleanupUploadsTimer.unref === 'function') cleanupUploadsTimer.unref();
+  server.on('close', () => {
+    clearInterval(scheduledTimer);
+    clearInterval(cleanupUploadsTimer);
+  });
 
   server.listen(PORT, () => {
     const addr = server.address();

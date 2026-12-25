@@ -21,6 +21,40 @@ interface AiSettingsOverride {
   baseUrl?: string;
 }
 
+function VoiceMessageAudio({ src }: { src: string }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [rate, setRate] = useState<1 | 1.5 | 2>(1);
+
+  const cycleRate = () => {
+    const next: 1 | 1.5 | 2 = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
+    setRate(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  };
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, maxWidth: '100%' }}>
+      <audio
+        ref={audioRef}
+        src={src}
+        controls
+        onPlay={() => {
+          if (audioRef.current) audioRef.current.playbackRate = rate;
+        }}
+        style={{ maxWidth: '100%', width: 195, height: 34 }}
+      />
+      <button
+        type="button"
+        className="ghost-btn"
+        style={{ padding: '3px 7px', fontSize: 11, border: '1px solid var(--border)', flexShrink: 0 }}
+        onClick={cycleRate}
+        title="Đổi tốc độ phát"
+      >
+        {rate}x
+      </button>
+    </div>
+  );
+}
+
 interface Props {
   socket: Socket;
   serverUrl: string;
@@ -133,6 +167,10 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pinnedMsg, setPinnedMsg] = useState<ChatMessage | null>(null);
   const [pinnedList, setPinnedList] = useState<ChatMessage[]>([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [voiceSummary, setVoiceSummary] = useState<Record<string, any[]>>({});
+  const [liveCount, setLiveCount] = useState(0);
   const [showPinnedListModal, setShowPinnedListModal] = useState(false);
   const [roomError, setRoomError] = useState('');
   const [msgSearch, setMsgSearch] = useState('');
@@ -322,12 +360,14 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     const onHistory = ({
       room,
       messages: hist,
+      hasMore,
       pinned,
       pinnedList: pList,
       topic,
     }: {
       room: string;
       messages: ChatMessage[];
+      hasMore?: boolean;
       pinned?: ChatMessage | null;
       pinnedList?: ChatMessage[];
       topic?: RoomTopic | null;
@@ -335,6 +375,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       if (room === activeRoom) {
         setRoomError('');
         setMessages(hist);
+        setHasMoreMessages(Boolean(hasMore));
         setPinnedMsg(pinned || null);
         setPinnedList(Array.isArray(pList) ? pList : pinned ? [pinned] : []);
         setRoomTopic(topic || null);
@@ -421,6 +462,16 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       }
     };
 
+    const onVoiceSummary = (summary: Record<string, any[]>) => {
+      if (summary && typeof summary === 'object') setVoiceSummary(summary);
+    };
+    const onLiveList = (list: any[]) => {
+      setLiveCount(Array.isArray(list) ? list.length : 0);
+    };
+    socket.on('voice-rooms-state', onVoiceSummary);
+    socket.on('live-streams-state', onLiveList);
+    socket.emit('voice-get');
+
     window.addEventListener('omni-socket-registered', joinCurrentRoom);
     socket.on('room-history', onHistory);
     socket.on('room-topic-updated', onRoomTopicUpdated);
@@ -437,6 +488,8 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     socket.on('event:updated', onEventSync);
     return () => {
       window.removeEventListener('omni-socket-registered', joinCurrentRoom);
+      socket.off('voice-rooms-state', onVoiceSummary);
+      socket.off('live-streams-state', onLiveList);
       socket.off('room-history', onHistory);
       socket.off('room-topic-updated', onRoomTopicUpdated);
       socket.off('room-error', onRoomError);
@@ -676,6 +729,33 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       window.removeEventListener('omni-jump-room', onJumpRoom);
     };
   }, []);
+
+  const loadOlderMessages = async () => {
+    if (loadingOlder || messages.length === 0) return;
+    setLoadingOlder(true);
+    try {
+      const oldestId = messages[0]?.id;
+      const res = await fetch(
+        `${serverUrl}/api/messages/${encodeURIComponent(activeRoom)}?before=${encodeURIComponent(oldestId)}&limit=50&username=${encodeURIComponent(username)}`,
+        { headers: getAuthHeaders(false) }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const older = Array.isArray(data?.messages) ? data.messages : [];
+        setHasMoreMessages(Boolean(data?.hasMore));
+        if (older.length > 0) {
+          setMessages((prev) => {
+            const existingIds = new Set(prev.map((m) => m.id));
+            return [...older.filter((m: ChatMessage) => !existingIds.has(m.id)), ...prev];
+          });
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const loadScheduledMessages = async () => {
     try {
@@ -1329,7 +1409,9 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
             </button>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {rooms.map((r) => (
+            {rooms.map((r) => {
+              const voicePeersCount = Array.isArray(voiceSummary[r]) ? voiceSummary[r].length : 0;
+              return (
               <button
                 key={r}
                 className={`nav-btn ${activeRoom === r ? 'active' : ''}`}
@@ -1339,9 +1421,21 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                   setMobileDrawerOpen(false);
                 }}
               >
-                <Hash size={15} /> {r}
+                <Hash size={15} />
+                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r}</span>
+                {voicePeersCount > 0 && (
+                  <span className="badge badge-green" style={{ fontSize: 10, padding: '1px 5px' }}>
+                    Voice {voicePeersCount}
+                  </span>
+                )}
+                {r === 'chung' && liveCount > 0 && (
+                  <span className="badge badge-red" style={{ fontSize: 10, padding: '1px 5px' }}>
+                    LIVE
+                  </span>
+                )}
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -1845,6 +1939,19 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
         )}
 
         <div ref={messagesBoxRef} className="chat-messages">
+          {hasMoreMessages && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 6 }}>
+              <button
+                type="button"
+                className="ghost-btn"
+                style={{ fontSize: 12, border: '1px solid var(--border)', padding: '4px 12px' }}
+                disabled={loadingOlder}
+                onClick={() => void loadOlderMessages()}
+              >
+                {loadingOlder ? 'Đang tải...' : 'Tải tin nhắn cũ hơn'}
+              </button>
+            </div>
+          )}
           {messages.length === 0 && (
             <div style={{ color: 'var(--text-secondary)', fontSize: 13 }}>
               Chưa có tin nhắn nào. Hãy gửi lời chào đầu tiên!
@@ -2131,7 +2238,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                   />
                 )}
                 {m.audioUrl && (
-                  <audio src={m.audioUrl} controls style={{ maxWidth: '100%', width: 220, height: 34, marginTop: 4 }} />
+                  <VoiceMessageAudio src={m.audioUrl} />
                 )}
                 {m.fileUrl && (
                   <a

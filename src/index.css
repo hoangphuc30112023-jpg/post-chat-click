@@ -444,6 +444,13 @@ select:focus-visible {
   display: none;
 }
 
+@media (min-width: 769px) {
+  .tab-strip {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+}
+
 .tab-item {
   display: inline-flex;
   align-items: center;
@@ -521,6 +528,13 @@ select:focus-visible {
   grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
   gap: 16px;
   align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.live-stage-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chat-layout {

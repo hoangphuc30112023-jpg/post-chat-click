@@ -50,6 +50,11 @@ export function AuthGate({
   const [canInstall, setCanInstall] = useState(() => canInstallPwa());
   const [apkAvailable, setApkAvailable] = useState(true);
   const [shareFeedback, setShareFeedback] = useState('');
+  const [sharePreview, setSharePreview] = useState<
+    | { type: 'post'; post: { id: string; author: string; content: string; imageUrl?: string } }
+    | { type: 'room'; room: { name: string; topic?: string } }
+    | null
+  >(null);
 
   const nativeAndroid = isNativeAndroidApp();
   const electronApp = isElectronApp();
@@ -68,6 +73,21 @@ export function AuthGate({
           }
         })
         .catch(() => {});
+
+      const params = new URLSearchParams(window.location.search);
+      const postId = params.get('post') || sessionStorage.getItem('omni_pending_post') || '';
+      const roomName = params.get('room') || sessionStorage.getItem('omni_pending_room') || '';
+      if (postId || (roomName && !roomName.startsWith('dm:') && !roomName.startsWith('grp-'))) {
+        const qs = postId ? `post=${encodeURIComponent(postId)}` : `room=${encodeURIComponent(roomName)}`;
+        fetch(`${baseServerUrl}/api/public/share?${qs}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data && (data.type === 'post' || data.type === 'room')) {
+              setSharePreview(data);
+            }
+          })
+          .catch(() => {});
+      }
     }
     return unsub;
   }, [baseServerUrl]);
@@ -238,6 +258,53 @@ export function AuthGate({
         >
           {tApp.valueTagline}
         </div>
+
+        {sharePreview && (
+          <div
+            style={{
+              background: 'rgba(45, 136, 255, 0.1)',
+              border: '1px solid rgba(45, 136, 255, 0.35)',
+              borderRadius: 10,
+              padding: '9px 11px',
+              fontSize: 12.5,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+            }}
+          >
+            {sharePreview.type === 'post' ? (
+              <>
+                <div style={{ fontWeight: 700, color: '#93c5fd' }}>
+                  Bài viết được chia sẻ bởi {sharePreview.post.author}
+                </div>
+                {sharePreview.post.content && (
+                  <div style={{ color: 'var(--text-primary)', lineHeight: 1.4 }}>
+                    {sharePreview.post.content}
+                  </div>
+                )}
+                {sharePreview.post.imageUrl && (
+                  <img
+                    src={sharePreview.post.imageUrl}
+                    alt="Preview"
+                    style={{ maxHeight: 120, objectFit: 'cover', borderRadius: 8, marginTop: 4 }}
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <div style={{ fontWeight: 700, color: '#93c5fd' }}>
+                  Lời mời tham gia phòng #{sharePreview.room.name}
+                </div>
+                {sharePreview.room.topic && (
+                  <div style={{ color: 'var(--text-secondary)' }}>Chủ đề: {sharePreview.room.topic}</div>
+                )}
+              </>
+            )}
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              Đăng nhập hoặc bấm &quot;Dùng thử Khách&quot; bên dưới để xem đầy đủ.
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="badge badge-red" style={{ padding: '8px 12px', borderRadius: 8 }}>

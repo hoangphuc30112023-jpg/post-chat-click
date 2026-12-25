@@ -184,4 +184,37 @@ describe('Utility Features (File Upload, Notes & Checklist, Saved Collections, G
     assert.equal(pinRes.status, 200);
     assert.equal(pinRes.data.item.pinned, true);
   });
+
+  it('Public Share Preview & Message Pagination: returns public post/room preview, blocks private rooms, and paginates messages', async () => {
+    const postRes = await jsonFetch(`${srv.baseUrl}/api/posts`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: { author: 'test_alice', content: 'Bài viết công khai để chia sẻ' },
+    });
+    assert.equal(postRes.status, 201);
+
+    const sharePost = await jsonFetch(`${srv.baseUrl}/api/public/share?post=${encodeURIComponent(postRes.data.id)}`);
+    assert.equal(sharePost.status, 200);
+    assert.equal(sharePost.data.type, 'post');
+    assert.equal(sharePost.data.post.author, 'test_alice');
+
+    const shareDm = await jsonFetch(`${srv.baseUrl}/api/public/share?room=dm:test_alice:test_bob`);
+    assert.equal(shareDm.status, 403);
+
+    for (let i = 1; i <= 4; i++) {
+      await jsonFetch(`${srv.baseUrl}/api/messages/chung`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${aliceToken}` },
+        body: { sender: 'test_alice', text: `Paginated msg ${i}` },
+      });
+    }
+    const page1 = await jsonFetch(`${srv.baseUrl}/api/messages/chung?limit=2`);
+    assert.equal(page1.status, 200);
+    assert.equal(page1.data.messages.length, 2);
+    assert.equal(page1.data.hasMore, true);
+
+    const page2 = await jsonFetch(`${srv.baseUrl}/api/messages/chung?before=${encodeURIComponent(page1.data.messages[0].id)}&limit=2`);
+    assert.equal(page2.status, 200);
+    assert.equal(page2.data.messages.length, 2);
+  });
 });

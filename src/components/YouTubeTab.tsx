@@ -281,7 +281,7 @@ export function YouTubeTab({
   const currentVideo = videos.find((v) => v.id === videoId);
 
   return (
-    <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ width: '100%', maxWidth: 1080, minWidth: 0, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Mode Switcher */}
       <div className="tab-strip">
         <button className={`tab-item ${mediaMode === 'youtube' ? 'active' : ''}`} onClick={() => setMediaMode('youtube')}>
@@ -361,14 +361,14 @@ export function YouTubeTab({
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
               <input
                 className="input"
-                style={{ flex: 1, minWidth: 140 }}
+                style={{ flex: '1 1 140px', minWidth: 0 }}
                 placeholder="Tên phim / video..."
                 value={videoTitleInput}
                 onChange={(e) => setVideoTitleInput(e.target.value)}
               />
               <input
                 className="input"
-                style={{ flex: 2, minWidth: 200 }}
+                style={{ flex: '2 1 180px', minWidth: 0 }}
                 placeholder="Dán link .mp4 trực tiếp..."
                 value={videoUrlInput}
                 onChange={(e) => setVideoUrlInput(e.target.value)}
@@ -499,14 +499,14 @@ export function YouTubeTab({
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <input
                   className="input"
-                  style={{ flex: 1, minWidth: 160 }}
+                  style={{ flex: '1 1 140px', minWidth: 0 }}
                   placeholder="Tên bài hát..."
                   value={trackTitle}
                   onChange={(e) => setTrackTitle(e.target.value)}
                 />
                 <input
                   className="input"
-                  style={{ flex: 2, minWidth: 200 }}
+                  style={{ flex: '2 1 180px', minWidth: 0 }}
                   placeholder="Dán link .mp3 / audio..."
                   value={trackUrl}
                   onChange={(e) => setTrackUrl(e.target.value)}
