@@ -1,19 +1,19 @@
 :root {
-  --bg-app: #313338;
-  --bg-sidebar: #1e1f22;
-  --bg-card: #2b2d31;
-  --bg-card-solid: #2b2d31;
-  --bg-card-hover: #35373c;
-  --bg-input: #383a40;
-  --border: rgba(255, 255, 255, 0.07);
-  --border-bright: rgba(255, 255, 255, 0.14);
-  --text-primary: #f2f3f5;
-  --text-secondary: #b5bac1;
-  --accent: #5865f2;
-  --accent-hover: #4752c4;
-  --success: #23a559;
-  --danger: #da373c;
-  --warning: #f0b232;
+  --bg-app: #0b0e16;
+  --bg-sidebar: rgba(15, 19, 29, 0.84);
+  --bg-card: rgba(21, 26, 39, 0.82);
+  --bg-card-solid: #151a27;
+  --bg-card-hover: #1c2334;
+  --bg-input: rgba(13, 17, 26, 0.88);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-bright: rgba(56, 189, 248, 0.25);
+  --text-primary: #eef2f7;
+  --text-secondary: #94a3b8;
+  --accent: #2d88ff;
+  --accent-hover: #1b74e4;
+  --success: #22c55e;
+  --danger: #ef4444;
+  --warning: #f59e0b;
 }
 
 [data-theme="neon"] {
@@ -137,26 +137,35 @@ body {
 
 .app-shell::before,
 .app-shell::after {
-  display: none;
+  content: '';
+  position: fixed;
+  width: 58vmax;
+  height: 58vmax;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  filter: blur(85px);
+  opacity: 0.38;
 }
 
 .app-shell::before {
   top: -18vmax;
   left: -12vmax;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.65), rgba(168, 85, 247, 0.35), transparent 70%);
-  animation: bgOrbDriftA 10s ease-in-out infinite alternate;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.55), rgba(14, 165, 233, 0.22), transparent 70%);
+  animation: bgOrbDriftA 12s ease-in-out infinite alternate;
 }
 
 .app-shell::after {
   bottom: -20vmax;
   right: -12vmax;
-  background: radial-gradient(circle, rgba(14, 165, 233, 0.6), rgba(236, 72, 153, 0.3), transparent 70%);
-  animation: bgOrbDriftB 12s ease-in-out infinite alternate;
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.45), rgba(45, 136, 255, 0.2), transparent 70%);
+  animation: bgOrbDriftB 14s ease-in-out infinite alternate;
 }
 
 .sidebar {
   position: relative;
   z-index: 1;
+  backdrop-filter: blur(12px);
   width: 232px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -204,13 +213,13 @@ body {
 }
 
 .nav-btn:hover {
-  background: #35373c;
-  color: #dbdee1;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
 }
 
 .nav-btn.active {
-  background: #404249;
-  color: #ffffff;
+  background: rgba(45, 136, 255, 0.16);
+  color: #60a5fa;
   font-weight: 600;
 }
 
@@ -342,10 +351,12 @@ select:focus-visible {
 
 .card {
   background: var(--bg-card);
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 15px 16px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .btn {
