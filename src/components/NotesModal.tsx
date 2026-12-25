@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Bookmark, CheckSquare, Download, Pin, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bookmark, Check, CheckSquare, Download, Pencil, Pin, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import type { Socket } from 'socket.io-client';
 import { getAuthHeaders } from '../utils/notifications';
 import { downloadTextFile } from '../utils/exportData';
@@ -17,9 +17,11 @@ interface WorkspaceNote {
   content: string;
   items: ChecklistItem[];
   tags?: string[];
+  pinned?: boolean;
   shared: boolean;
   room: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 interface SavedItem {
@@ -55,7 +57,18 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
   const [checklistText, setChecklistText] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [tagFilter, setTagFilter] = useState('Tất cả');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'private' | 'shared'>('all');
   const [shared, setShared] = useState(true);
+
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const editingNoteIdRef = useRef<string | null>(null);
+  editingNoteIdRef.current = editingNoteId;
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [quickItemInputs, setQuickItemInputs] = useState<Record<string, string>>({});
+  const [addingItemNoteId, setAddingItemNoteId] = useState<string | null>(null);
 
   const [colTitle, setColTitle] = useState('');
   const [colUrl, setColUrl] = useState('');
@@ -87,7 +100,13 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
     loadAll();
     const onUpdated = () => loadAll();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (editingNoteIdRef.current) {
+          setEditingNoteId(null);
+          return;
+        }
+        onClose();
+      }
     };
     socket.on('workspace:notes-updated', onUpdated);
     window.addEventListener('keydown', onKey);
@@ -140,6 +159,95 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
       headers: getAuthHeaders(),
     });
     if (res.ok) loadAll();
+  };
+
+  const togglePinNote = async (noteId: string) => {
+    setErrorMsg('');
+    const res = await fetch(`${base}/api/workspace/notes/${noteId}/pin`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrorMsg(data.error || 'Không thể ghim ghi chú.');
+      return;
+    }
+    loadAll();
+  };
+
+  const startEditNote = (note: WorkspaceNote) => {
+    setErrorMsg('');
+    setEditingNoteId(note.id);
+    setEditTitle(note.title || '');
+    setEditContent(note.content || '');
+    setEditTags((note.tags || []).join(', '));
+  };
+
+  const saveEditNote = async (note: WorkspaceNote) => {
+    const tags = editTags
+      .split(',')
+      .map((s) => s.trim().replace(/^#/, ''))
+      .filter(Boolean)
+      .slice(0, 8);
+    if (!editTitle.trim() && !editContent.trim() && (note.items || []).length === 0) {
+      setErrorMsg('Ghi chú không được để trống hoàn toàn.');
+      return;
+    }
+    setErrorMsg('');
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`${base}/api/workspace/notes/${note.id}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          title: editTitle,
+          content: editContent,
+          tags,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể cập nhật ghi chú.');
+        return;
+      }
+      setEditingNoteId(null);
+      setStatusMsg('Đã cập nhật ghi chú!');
+      setTimeout(() => setStatusMsg(''), 2000);
+      loadAll();
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const addQuickChecklistItem = async (note: WorkspaceNote) => {
+    const rawText = (quickItemInputs[note.id] || '').trim();
+    if (!rawText) return;
+    setErrorMsg('');
+    setAddingItemNoteId(note.id);
+    try {
+      const nextItems = [
+        ...(note.items || []).map((it) => ({
+          id: it.id,
+          text: it.text,
+          done: Boolean(it.done),
+        })),
+        { text: rawText, done: false },
+      ];
+      const res = await fetch(`${base}/api/workspace/notes/${note.id}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ items: nextItems }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.error || 'Không thể thêm đầu việc.');
+        return;
+      }
+      setQuickItemInputs((prev) => ({ ...prev, [note.id]: '' }));
+      loadAll();
+    } finally {
+      setAddingItemNoteId(null);
+    }
   };
 
   const addCollection = async () => {
@@ -283,7 +391,12 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
   };
 
   const allNoteTags = Array.from(new Set(notes.flatMap((n) => n.tags || [])));
-  const visibleNotes = tagFilter === 'Tất cả' ? notes : notes.filter((n) => (n.tags || []).includes(tagFilter));
+  const visibleNotes = notes.filter((n) => {
+    if (scopeFilter === 'private' && n.shared) return false;
+    if (scopeFilter === 'shared' && !n.shared) return false;
+    if (tagFilter !== 'Tất cả' && !(n.tags || []).includes(tagFilter)) return false;
+    return true;
+  });
   const visibleSaved = folderFilter === 'Tất cả' ? saved : saved.filter((s) => s.folder === folderFilter);
 
   return (
@@ -364,6 +477,25 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
               </div>
             </div>
 
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              {(
+                [
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'private', label: 'Riêng tư' },
+                  { id: 'shared', label: 'Nhóm' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  className={`btn ${scopeFilter === opt.id ? '' : 'btn-secondary'}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => setScopeFilter(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             {allNoteTags.length > 0 && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {['Tất cả', ...allNoteTags].map((t) => (
@@ -382,55 +514,150 @@ export function NotesModal({ serverUrl, room, socket, initialTab = 'notes', onCl
             {visibleNotes.length === 0 ? (
               <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Chưa có ghi chú nào.</div>
             ) : (
-              visibleNotes.map((n) => (
-                <div key={n.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <div>
-                      <strong style={{ fontSize: 14 }}>{n.title}</strong>
-                      <span className="badge" style={{ marginLeft: 8, fontSize: 10.5 }}>
-                        {n.shared ? `Nhóm #${n.room}` : 'Riêng tư'}
-                      </span>
-                      {(n.tags || []).map((t) => (
-                        <span key={t} className="badge" style={{ marginLeft: 4, fontSize: 10 }}>
-                          #{t}
+              visibleNotes.map((n) => {
+                const isEditing = editingNoteId === n.id;
+                return (
+                  <div
+                    key={n.id}
+                    className="card"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      borderColor: n.pinned ? 'rgba(250, 204, 21, 0.45)' : undefined,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ minWidth: 0, flex: '1 1 180px' }}>
+                        <strong style={{ fontSize: 14 }}>{n.title}</strong>
+                        <span className="badge" style={{ marginLeft: 8, fontSize: 10.5 }}>
+                          {n.shared ? `Nhóm #${n.room}` : 'Riêng tư'}
                         </span>
-                      ))}
+                        {n.pinned && (
+                          <span className="badge" style={{ marginLeft: 4, fontSize: 10, color: '#facc15' }}>
+                            Đã ghim
+                          </span>
+                        )}
+                        {(n.tags || []).map((t) => (
+                          <span key={t} className="badge" style={{ marginLeft: 4, fontSize: 10 }}>
+                            #{t}
+                          </span>
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexShrink: 0 }}>
+                        <button
+                          className="ghost-btn"
+                          style={{ padding: '3px 7px', fontSize: 11.5 }}
+                          title="Gửi ghi chú vào phòng Chat"
+                          onClick={() => {
+                            const lines = [
+                              `📝 ${n.title}`,
+                              n.content,
+                              ...n.items.map((it) => `${it.done ? '✅' : '⬜'} ${it.text}`),
+                            ].filter(Boolean);
+                            socket.emit('send-message', { room, sender: n.owner, text: lines.join('\n') });
+                            onClose();
+                          }}
+                        >
+                          Gửi Chat
+                        </button>
+                        <button
+                          className="ghost-btn"
+                          aria-label={n.pinned ? 'Bỏ ghim ghi chú' : 'Ghim ghi chú'}
+                          title={n.pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}
+                          style={{ padding: 4, color: n.pinned ? '#facc15' : 'var(--text-secondary)' }}
+                          onClick={() => void togglePinNote(n.id)}
+                        >
+                          <Pin size={13} />
+                        </button>
+                        <button
+                          className="ghost-btn"
+                          aria-label="Sửa ghi chú"
+                          title="Sửa ghi chú"
+                          style={{ padding: 4, color: isEditing ? 'var(--accent)' : 'var(--text-secondary)' }}
+                          onClick={() => (isEditing ? setEditingNoteId(null) : startEditNote(n))}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button className="ghost-btn" aria-label="Xóa ghi chú" style={{ padding: 4 }} onClick={() => deleteNote(n.id)}>
+                          <Trash2 size={13} color="#ef4444" />
+                        </button>
+                      </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                      <button
-                        className="ghost-btn"
-                        style={{ padding: '3px 7px', fontSize: 11.5 }}
-                        title="Gửi ghi chú vào phòng Chat"
-                        onClick={() => {
-                          const lines = [
-                            `📝 ${n.title}`,
-                            n.content,
-                            ...n.items.map((it) => `${it.done ? '✅' : '⬜'} ${it.text}`),
-                          ].filter(Boolean);
-                          socket.emit('send-message', { room, sender: n.owner, text: lines.join('\n') });
-                          onClose();
-                        }}
-                      >
-                        Gửi Chat
-                      </button>
-                      <button className="ghost-btn" aria-label="Xóa ghi chú" style={{ padding: 4 }} onClick={() => deleteNote(n.id)}>
-                        <Trash2 size={13} color="#ef4444" />
-                      </button>
-                    </div>
+
+                    {isEditing ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--bg-input)', padding: 10, borderRadius: 8, border: '1px solid var(--border)' }}>
+                        <input
+                          className="input"
+                          placeholder="Tiêu đề ghi chú..."
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                        />
+                        <textarea
+                          className="input"
+                          rows={2}
+                          placeholder="Nội dung ghi chú..."
+                          value={editContent}
+                          onChange={(e) => setEditContent(e.target.value)}
+                        />
+                        <input
+                          className="input"
+                          placeholder="Thẻ (cách nhau dấu phẩy)..."
+                          value={editTags}
+                          onChange={(e) => setEditTags(e.target.value)}
+                        />
+                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                          <button type="button" className="btn btn-secondary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setEditingNoteId(null)}>
+                            Hủy
+                          </button>
+                          <button type="button" className="btn" style={{ padding: '5px 10px', fontSize: 12 }} disabled={savingEdit} onClick={() => void saveEditNote(n)}>
+                            <Check size={13} /> {savingEdit ? 'Đang lưu...' : 'Lưu'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {n.content && <div style={{ fontSize: 13, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>{n.content}</div>}
+                        {n.items.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {n.items.map((it) => (
+                              <label key={it.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', textDecoration: it.done ? 'line-through' : 'none', opacity: it.done ? 0.65 : 1 }}>
+                                <input type="checkbox" style={{ accentColor: 'var(--accent)' }} checked={it.done} onChange={() => toggleItem(n.id, it.id)} />
+                                {it.text}
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 2 }}>
+                          <input
+                            className="input"
+                            style={{ flex: 1, minWidth: 0, padding: '5px 9px', fontSize: 12 }}
+                            placeholder="+ Thêm đầu việc..."
+                            value={quickItemInputs[n.id] || ''}
+                            onChange={(e) => setQuickItemInputs((prev) => ({ ...prev, [n.id]: e.target.value }))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void addQuickChecklistItem(n);
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '5px 9px', fontSize: 12 }}
+                            disabled={addingItemNoteId === n.id || !(quickItemInputs[n.id] || '').trim()}
+                            onClick={() => void addQuickChecklistItem(n)}
+                            title="Thêm đầu việc"
+                          >
+                            <Plus size={13} /> Thêm
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
-                  {n.content && <div style={{ fontSize: 13, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>{n.content}</div>}
-                  {n.items.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {n.items.map((it) => (
-                        <label key={it.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', textDecoration: it.done ? 'line-through' : 'none', opacity: it.done ? 0.65 : 1 }}>
-                          <input type="checkbox" style={{ accentColor: 'var(--accent)' }} checked={it.done} onChange={() => toggleItem(n.id, it.id)} />
-                          {it.text}
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         ) : (

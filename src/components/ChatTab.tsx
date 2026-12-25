@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { AtSign, BarChart3, Calendar, Check, CheckSquare, Clock, FileText, Flag, Flame, FolderOpen, Heart, Hash, ImagePlus, Languages, Link2, MapPin, MessageSquareLock, Mic, Paperclip, PhoneCall, Pin, Plus, Reply, Search, Send, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import { AtSign, BarChart3, Bookmark, Calendar, Check, CheckSquare, Clock, Copy, Download, FileText, Flag, Flame, FolderOpen, Heart, Hash, ImagePlus, Languages, Link2, MapPin, MessageSquareLock, Mic, Paperclip, Pencil, PhoneCall, Pin, Plus, Reply, Search, Send, Share2, Smile, Sparkles, Square, Star, ThumbsUp, Timer, Trash2, Trophy, UserPlus, Users, X, Zap } from 'lucide-react';
+import QRCode from 'qrcode';
 import type { Socket } from 'socket.io-client';
-import type { AiChatSummaryResponse, AiTranslateResponse, ChatMessage, OnlineUser } from '../types';
+import type { AiChatSummaryResponse, AiTranslateResponse, ChatMessage, OnlineUser, RoomTopic } from '../types';
 import { AvatarView } from './AvatarView';
 import { MoodMascot } from './MoodMascot';
 import { getCurrentLocationTag } from '../utils/location';
 import { getAuthHeaders } from '../utils/notifications';
 import { uploadMediaDataUrl } from '../utils/upload';
+import { downloadTextFile } from '../utils/exportData';
+import { getRoomInviteUrl, isPublicShareableRoom, shareOrCopy } from '../utils/share';
 import { WhiteboardModal } from './WhiteboardModal';
 import { NotesModal } from './NotesModal';
+import { SharedPadModal } from './SharedPadModal';
 
 interface AiSettingsOverride {
   provider?: string;
@@ -137,9 +141,21 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [noteInput, setNoteInput] = useState('');
   const [showStickers, setShowStickers] = useState(false);
   const [showWhiteboard, setShowWhiteboard] = useState(false);
+  const [showSharedPad, setShowSharedPad] = useState(false);
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteQrUrl, setInviteQrUrl] = useState('');
+  const [inviteCopied, setInviteCopied] = useState(false);
   const [showNotesModal, setShowNotesModal] = useState(false);
   const [notesInitialTab, setNotesInitialTab] = useState<'notes' | 'collections'>('notes');
   const [summarySavedToast, setSummarySavedToast] = useState('');
+  const [collectionNotice, setCollectionNotice] = useState('');
+  const [roomTopic, setRoomTopic] = useState<RoomTopic | null>(null);
+  const [editingTopic, setEditingTopic] = useState(false);
+  const [topicDraft, setTopicDraft] = useState('');
+  const [topicSaving, setTopicSaving] = useState(false);
+  const [topicError, setTopicError] = useState('');
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingMsgText, setEditingMsgText] = useState('');
   const [showMediaGallery, setShowMediaGallery] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
@@ -159,6 +175,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   const [evStartsAt, setEvStartsAt] = useState('');
   const [evDesc, setEvDesc] = useState('');
   const [evError, setEvError] = useState('');
+  const [evSuccess, setEvSuccess] = useState('');
   const [showCoinDropModal, setShowCoinDropModal] = useState(false);
   const [dropAmt, setDropAmt] = useState('20');
   const [dropSlots, setDropSlots] = useState('5');
@@ -204,6 +221,10 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
         setShowMediaGallery(false);
         setShowEventModal(false);
         setShowCoinDropModal(false);
+        setShowInviteModal(false);
+        setShowSharedPad(false);
+        setEditingTopic(false);
+        setEditingMsgId(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -289,17 +310,40 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     setPinnedList([]);
     setSeenBy([]);
     setRoomError('');
+    setRoomTopic(null);
+    setEditingTopic(false);
+    setTopicError('');
+    setEditingMsgId(null);
+    setEditingMsgText('');
     setChatSummary(null);
     setSummaryError('');
     joinCurrentRoom();
 
-    const onHistory = ({ room, messages: hist, pinned, pinnedList: pList }: { room: string; messages: ChatMessage[]; pinned?: ChatMessage | null; pinnedList?: ChatMessage[] }) => {
+    const onHistory = ({
+      room,
+      messages: hist,
+      pinned,
+      pinnedList: pList,
+      topic,
+    }: {
+      room: string;
+      messages: ChatMessage[];
+      pinned?: ChatMessage | null;
+      pinnedList?: ChatMessage[];
+      topic?: RoomTopic | null;
+    }) => {
       if (room === activeRoom) {
         setRoomError('');
         setMessages(hist);
         setPinnedMsg(pinned || null);
         setPinnedList(Array.isArray(pList) ? pList : pinned ? [pinned] : []);
+        setRoomTopic(topic || null);
         socket.emit('room-seen', { room: activeRoom, username });
+      }
+    };
+    const onRoomTopicUpdated = ({ room, topic }: { room: string; topic: RoomTopic | null }) => {
+      if (room === activeRoom) {
+        setRoomTopic(topic || null);
       }
     };
     const onRoomError = ({ room, error }: { room?: string; error?: string }) => {
@@ -340,10 +384,15 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       })
       .catch(() => {});
     const onEventSync = () => {
-      fetch(`${serverUrl}/api/events?room=${encodeURIComponent(activeRoom)}`)
+      fetch(
+        `${serverUrl}/api/events?room=${encodeURIComponent(activeRoom)}&username=${encodeURIComponent(username)}`,
+        {
+          headers: getAuthHeaders(false),
+        }
+      )
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (d?.events) setRoomEvents(d.events);
+          setRoomEvents(Array.isArray(d?.events) ? d.events : []);
         })
         .catch(() => {});
     };
@@ -374,6 +423,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
 
     window.addEventListener('omni-socket-registered', joinCurrentRoom);
     socket.on('room-history', onHistory);
+    socket.on('room-topic-updated', onRoomTopicUpdated);
     socket.on('room-error', onRoomError);
     socket.on('new-message', onNewMsg);
     socket.on('message-updated', onMsgUpdated);
@@ -388,6 +438,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     return () => {
       window.removeEventListener('omni-socket-registered', joinCurrentRoom);
       socket.off('room-history', onHistory);
+      socket.off('room-topic-updated', onRoomTopicUpdated);
       socket.off('room-error', onRoomError);
       socket.off('new-message', onNewMsg);
       socket.off('message-updated', onMsgUpdated);
@@ -562,18 +613,58 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     return () => window.removeEventListener('keydown', onEsc);
   }, []);
 
+  const resolveRoomTitle = (roomName: string, groupList: ChatGroup[]) => {
+    if (roomName.startsWith('dm:')) {
+      const parts = roomName.slice(3).split(':').filter(Boolean);
+      const other = parts.find((p) => p.toLowerCase() !== username.toLowerCase()) || parts[0] || roomName;
+      return `🔒 Chat riêng: ${other}`;
+    }
+    if (roomName.startsWith('grp-')) {
+      const grp = groupList.find((g) => g.id === roomName);
+      return grp ? `👥 ${grp.name} (${grp.members.length})` : '👥 Nhóm chat';
+    }
+    return `# ${roomName}`;
+  };
+
   useEffect(() => {
+    setActiveTitle(resolveRoomTitle(activeRoom, groups));
+  }, [groups, activeRoom, username]);
+
+  useEffect(() => {
+    try {
+      const pendingRoom = sessionStorage.getItem('omni_pending_room');
+      if (pendingRoom && pendingRoom.trim()) {
+        sessionStorage.removeItem('omni_pending_room');
+        const cleanRoom = pendingRoom.trim();
+        setActiveRoom(cleanRoom);
+        setActiveTitle(resolveRoomTitle(cleanRoom, groups));
+        setRoomError('');
+      }
+    } catch {
+      // ignore storage errors
+    }
     const onOpenNotes = (e: Event) => {
       const detail = (e as CustomEvent).detail || {};
       setNotesInitialTab(detail.tab === 'collections' ? 'collections' : 'notes');
       setShowNotesModal(true);
     };
-    const onOpenEvents = () => setShowEventModal(true);
+    const onOpenEvents = () => {
+      setEvError('');
+      setEvSuccess('');
+      setShowEventModal(true);
+    };
     const onJumpRoom = (e: Event) => {
       const roomName = String((e as CustomEvent).detail?.room || '').trim();
       if (roomName) {
+        try {
+          sessionStorage.removeItem('omni_pending_room');
+        } catch {
+          // ignore
+        }
         setActiveRoom(roomName);
-        setActiveTitle(roomName.startsWith('dm:') ? roomName : `# ${roomName}`);
+        setActiveTitle(resolveRoomTitle(roomName, groups));
+        setRoomError('');
+        setMobileDrawerOpen(false);
       }
     };
     window.addEventListener('omni-open-notes', onOpenNotes);
@@ -629,8 +720,24 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     if (res.ok) void loadScheduledMessages();
   };
 
+  const hasAuthToken = () =>
+    Boolean(
+      typeof localStorage !== 'undefined' &&
+        (localStorage.getItem('omni_token') || localStorage.getItem('omni_auth_token'))
+    );
+
+  const showCollectionToast = (msg: string) => {
+    setCollectionNotice(msg);
+    window.setTimeout(() => setCollectionNotice(''), 2600);
+  };
+
   const saveSummaryAsNote = async () => {
     if (!chatSummary) return;
+    if (!hasAuthToken()) {
+      setSummarySavedToast('Vui lòng đăng nhập để lưu Ghi chú');
+      window.setTimeout(() => setSummarySavedToast(''), 2600);
+      return;
+    }
     const res = await fetch(`${serverUrl}/api/workspace/notes`, {
       method: 'POST',
       headers: getAuthHeaders(true),
@@ -648,6 +755,102 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
       window.setTimeout(() => setSummarySavedToast(''), 2200);
     }
   };
+
+  const saveRoomTopic = async (nextTopicValue: string) => {
+    if (topicSaving) return;
+    setTopicSaving(true);
+    setTopicError('');
+    try {
+      const res = await fetch(`${serverUrl}/api/rooms/${encodeURIComponent(activeRoom)}/topic`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({ topic: nextTopicValue.trim().slice(0, 180), username }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTopicError(data.error || 'Không thể cập nhật chủ đề phòng.');
+        return;
+      }
+      setRoomTopic(data.topic || null);
+      setEditingTopic(false);
+    } catch {
+      setTopicError('Lỗi kết nối khi lưu chủ đề phòng.');
+    } finally {
+      setTopicSaving(false);
+    }
+  };
+
+  const saveMessageEdit = (msg: ChatMessage) => {
+    const clean = editingMsgText.trim();
+    if (!clean) return;
+    if (clean !== msg.text) {
+      socket.emit('edit-message', { room: activeRoom, messageId: msg.id, text: clean.slice(0, 1000) });
+    }
+    setEditingMsgId(null);
+    setEditingMsgText('');
+  };
+
+  const saveMessageToCollection = async (msg: ChatMessage) => {
+    if (!hasAuthToken()) {
+      showCollectionToast('Vui lòng đăng nhập để lưu vào Bộ sưu tập.');
+      return;
+    }
+    const textUrlMatch = String(msg.text || '').match(/https?:\/\/[^\s]+/i);
+    const url = msg.fileUrl || msg.imageUrl || (textUrlMatch ? textUrlMatch[0] : '');
+    const content = (msg.text || msg.fileName || (msg.location ? msg.location.label : '') || '[Đính kèm]').slice(0, 600);
+    const title = `Tin nhắn từ ${msg.sender} (#${activeRoom})`.slice(0, 140);
+    try {
+      const res = await fetch(`${serverUrl}/api/workspace/collections`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          type: url ? 'link' : 'post',
+          folder: 'Công việc',
+          title,
+          content,
+          url,
+        }),
+      });
+      if (res.ok) {
+        showCollectionToast('Đã lưu vào Bộ sưu tập!');
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showCollectionToast(data.error || 'Không thể lưu vào Bộ sưu tập.');
+      }
+    } catch {
+      showCollectionToast('Lỗi kết nối khi lưu vào Bộ sưu tập.');
+    }
+  };
+
+  const exportEventIcs = async (eventId: string) => {
+    setEvError('');
+    try {
+      const res = await fetch(
+        `${serverUrl}/api/events/${encodeURIComponent(eventId)}/ics?username=${encodeURIComponent(username)}`,
+        {
+          headers: getAuthHeaders(false),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setEvError(data.error || 'Không thể xuất tệp .ICS.');
+        return;
+      }
+      const icsText = await res.text();
+      const safeId = String(eventId || 'event').replace(/[^a-zA-Z0-9_-]/g, '') || 'event';
+      downloadTextFile(`event-${safeId}.ics`, icsText, 'text/calendar;charset=utf-8');
+    } catch {
+      setEvError('Lỗi kết nối khi xuất tệp .ICS.');
+    }
+  };
+
+  useEffect(() => {
+    if (!showInviteModal) return;
+    const inviteUrl = getRoomInviteUrl(activeRoom);
+    QRCode.toDataURL(inviteUrl, { width: 200, margin: 2, color: { dark: '#0f172a', light: '#ffffff' } })
+      .then((url) => setInviteQrUrl(url))
+      .catch(() => setInviteQrUrl(''));
+  }, [showInviteModal, activeRoom]);
 
   const sendQuickPoll = () => {
     setPollError('');
@@ -733,6 +936,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
 
   const createGroupEvent = async () => {
     setEvError('');
+    setEvSuccess('');
     if (!evTitle.trim() || !evStartsAt) {
       setEvError('Vui lòng nhập tên buổi hẹn và chọn thời gian bắt đầu.');
       return;
@@ -751,7 +955,11 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
     setEvStartsAt('');
     setEvDesc('');
     setEvError('');
-    setShowEventModal(false);
+    setEvSuccess('Đã tạo lịch hẹn mới!');
+    window.setTimeout(() => setEvSuccess(''), 2500);
+    if (data?.event) {
+      setRoomEvents((prev) => [...prev.filter((e) => e.id !== data.event.id), data.event]);
+    }
     socket.emit('send-message', {
       room: activeRoom,
       sender: username,
@@ -760,13 +968,18 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
   };
 
   const rsvpEvent = async (eventId: string, status: 'going' | 'declined') => {
+    setEvError('');
     const res = await fetch(`${serverUrl}/api/events/${eventId}/rsvp`, {
       method: 'POST',
       headers: getAuthHeaders(true),
       body: JSON.stringify({ status }),
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.event) {
+    if (!res.ok) {
+      setEvError(data.error || 'Vui lòng đăng nhập để xác nhận tham gia.');
+      return;
+    }
+    if (data?.event) {
       setRoomEvents((prev) => prev.map((ev) => (ev.id === eventId ? data.event : ev)));
     }
   };
@@ -1235,13 +1448,138 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
               <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowMediaGallery(true)} title="Kho Ảnh & Tệp đã gửi">
                 <FolderOpen size={13} /> Kho tệp
               </button>
+              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowSharedPad(true)} title="Tài liệu nhóm realtime">
+                <FileText size={13} /> Tài liệu nhóm
+              </button>
               <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => { setNotesInitialTab('notes'); setShowNotesModal(true); }} title="Ghi chú, Checklist & Đã lưu">
                 <CheckSquare size={13} /> Ghi chú
               </button>
-              <button className="btn btn-secondary" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setShowEventModal(true)} title="Lịch hẹn nhóm">
+              <button
+                className="btn btn-secondary"
+                style={{ padding: '5px 9px', fontSize: 12 }}
+                onClick={() => {
+                  setEvError('');
+                  setEvSuccess('');
+                  setShowEventModal(true);
+                  fetch(
+                    `${serverUrl}/api/events?room=${encodeURIComponent(activeRoom)}&username=${encodeURIComponent(username)}`,
+                    {
+                      headers: getAuthHeaders(false),
+                    }
+                  )
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((d) => {
+                      if (d?.events) setRoomEvents(d.events);
+                    })
+                    .catch(() => {});
+                }}
+                title="Lịch hẹn nhóm"
+              >
                 <Calendar size={13} /> Lịch hẹn
               </button>
+              <button
+                className="btn btn-secondary"
+                style={{ padding: '5px 9px', fontSize: 12 }}
+                onClick={() => {
+                  setInviteCopied(false);
+                  setShowInviteModal(true);
+                }}
+                title="Mời vào phòng"
+                aria-label="Mời vào phòng"
+              >
+                <Share2 size={13} />
+              </button>
             </div>
+          </div>
+
+          {/* Room Topic Banner */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+              padding: '5px 10px',
+              borderRadius: 8,
+              background: 'var(--bg-input)',
+              border: '1px solid var(--border)',
+              fontSize: 12,
+              minWidth: 0,
+            }}
+          >
+            {editingTopic ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', width: '100%' }}>
+                <input
+                  className="input"
+                  style={{ flex: '1 1 180px', padding: '4px 8px', fontSize: 12, minWidth: 0 }}
+                  maxLength={180}
+                  placeholder="Nhập chủ đề hoặc mục tiêu phòng chat (tối đa 180 ký tự)..."
+                  value={topicDraft}
+                  onChange={(e) => setTopicDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void saveRoomTopic(topicDraft);
+                    if (e.key === 'Escape') setEditingTopic(false);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  disabled={topicSaving}
+                  onClick={() => void saveRoomTopic(topicDraft)}
+                >
+                  {topicSaving ? 'Đang lưu...' : 'Lưu'}
+                </button>
+                {roomTopic?.topic && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                    disabled={topicSaving}
+                    onClick={() => void saveRoomTopic('')}
+                  >
+                    Xóa chủ đề
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  style={{ padding: '4px 8px', fontSize: 11.5 }}
+                  onClick={() => {
+                    setEditingTopic(false);
+                    setTopicError('');
+                  }}
+                >
+                  Hủy
+                </button>
+                {topicError && <span style={{ color: '#fca5a5', fontSize: 11.5, width: '100%' }}>⚠️ {topicError}</span>}
+              </div>
+            ) : (
+              <>
+                <div style={{ minWidth: 0, flex: '1 1 200px', wordBreak: 'break-word', color: roomTopic?.topic ? 'var(--text-primary)' : 'var(--text-secondary)' }}>
+                  {roomTopic?.topic ? (
+                    <>
+                      📌 <strong>Chủ đề:</strong> {roomTopic.topic}
+                    </>
+                  ) : (
+                    <span>📌 Chưa đặt chủ đề phòng</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  style={{ padding: '2px 8px', fontSize: 11.5, flexShrink: 0 }}
+                  onClick={() => {
+                    setTopicDraft(roomTopic?.topic || '');
+                    setTopicError('');
+                    setEditingTopic(true);
+                  }}
+                >
+                  <Pencil size={11} /> {roomTopic?.topic ? 'Sửa chủ đề' : '+ Đặt chủ đề phòng'}
+                </button>
+              </>
+            )}
           </div>
 
           {/* R4 AI Toolbar: Summary & Realtime Translation */}
@@ -1384,8 +1722,17 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           </div>
         )}
 
+        {collectionNotice && (
+          <div
+            className={`badge ${collectionNotice.includes('đăng nhập') || collectionNotice.includes('Lỗi') || collectionNotice.includes('Không') ? 'badge-red' : 'badge-green'}`}
+            style={{ padding: '6px 10px', whiteSpace: 'normal', wordBreak: 'break-word' }}
+          >
+            {collectionNotice}
+          </div>
+        )}
+
         {roomError && (
-          <div className="badge badge-red" style={{ padding: '8px 10px', justifyContent: 'space-between', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="badge badge-red" style={{ padding: '8px 10px', justifyContent: 'space-between', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', whiteSpace: 'normal' }}>
             <span>⚠️ {roomError}</span>
             <button
               className="ghost-btn"
@@ -1518,6 +1865,15 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
             })
             .map((m) => {
             const isMe = m.sender === username;
+            const canEditMsg =
+              isMe &&
+              !m.poll &&
+              !m.sticker &&
+              m.sender !== 'Bot' &&
+              m.sender !== 'Hệ thống' &&
+              Boolean(m.text && m.text.trim());
+            const canSaveCollection = Boolean(m.text || m.fileUrl || m.imageUrl || m.location);
+            const isEditingThis = editingMsgId === m.id;
             const stickerObj = m.sticker ? STICKERS.find((s) => s.id === m.sticker) : undefined;
             const tKey = `${m.id}:${targetLang}`;
             const cachedTranslation = translations[tKey];
@@ -1528,6 +1884,7 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                 <div style={{ fontSize: 11, opacity: 0.75, marginBottom: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                   <span>
                     {m.sender} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                    {m.editedAt && <span style={{ marginLeft: 5, fontStyle: 'italic' }}>(đã chỉnh sửa)</span>}
                   </span>
                   <span style={{ display: 'inline-flex', gap: 4 }}>
                     <button
@@ -1537,6 +1894,16 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                     >
                       <Reply size={11} />
                     </button>
+                    {canSaveCollection && (
+                      <button
+                        onClick={() => void saveMessageToCollection(m)}
+                        style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
+                        title="Lưu vào Bộ sưu tập"
+                        aria-label="Lưu vào Bộ sưu tập"
+                      >
+                        <Bookmark size={11} />
+                      </button>
+                    )}
                     <button
                       onClick={() => socket.emit('pin-message', { room: activeRoom, message: m })}
                       style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
@@ -1566,6 +1933,19 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                         title="Báo cáo tin nhắn"
                       >
                         <Flag size={11} />
+                      </button>
+                    )}
+                    {canEditMsg && (
+                      <button
+                        onClick={() => {
+                          setEditingMsgId(m.id);
+                          setEditingMsgText(m.text || '');
+                        }}
+                        style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', opacity: 0.75 }}
+                        title="Chỉnh sửa tin nhắn"
+                        aria-label="Chỉnh sửa tin nhắn"
+                      >
+                        <Pencil size={11} />
                       </button>
                     )}
                     {isMe && (
@@ -1599,27 +1979,70 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                     <Timer size={11} /> Tự hủy sau 30s
                   </div>
                 )}
-                {m.text && (
-                  <div>
-                    {m.text.split(/(@[A-Za-z0-9_\u00C0-\u024F]+)/g).map((part, idx) =>
-                      part.startsWith('@') ? (
-                        <span
-                          key={idx}
-                          style={{
-                            background: part.slice(1).trim().toLowerCase() === username.toLowerCase() ? 'rgba(250,204,21,0.28)' : 'rgba(139,92,246,0.25)',
-                            color: part.slice(1).trim().toLowerCase() === username.toLowerCase() ? '#fde047' : '#c4b5fd',
-                            padding: '1px 4px',
-                            borderRadius: 4,
-                            fontWeight: 700,
-                          }}
-                        >
-                          {part}
-                        </span>
-                      ) : (
-                        <span key={idx}>{part}</span>
-                      )
-                    )}
+                {isEditingThis ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                    <input
+                      className="input"
+                      autoFocus
+                      maxLength={1000}
+                      value={editingMsgText}
+                      onChange={(e) => setEditingMsgText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          saveMessageEdit(m);
+                        } else if (e.key === 'Escape') {
+                          setEditingMsgId(null);
+                          setEditingMsgText('');
+                        }
+                      }}
+                      style={{ padding: '6px 8px', fontSize: 13, background: 'rgba(15, 23, 42, 0.75)', color: '#fff' }}
+                    />
+                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setEditingMsgId(null);
+                          setEditingMsgText('');
+                        }}
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-success"
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        onClick={() => saveMessageEdit(m)}
+                      >
+                        Lưu
+                      </button>
+                    </div>
                   </div>
+                ) : (
+                  m.text && (
+                    <div>
+                      {m.text.split(/(@[A-Za-z0-9_\u00C0-\u024F]+)/g).map((part, idx) =>
+                        part.startsWith('@') ? (
+                          <span
+                            key={idx}
+                            style={{
+                              background: part.slice(1).trim().toLowerCase() === username.toLowerCase() ? 'rgba(250,204,21,0.28)' : 'rgba(139,92,246,0.25)',
+                              color: part.slice(1).trim().toLowerCase() === username.toLowerCase() ? '#fde047' : '#c4b5fd',
+                              padding: '1px 4px',
+                              borderRadius: 4,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {part}
+                          </span>
+                        ) : (
+                          <span key={idx}>{part}</span>
+                        )
+                      )}
+                    </div>
+                  )
                 )}
                 {stickerObj && (() => {
                   const StIcon = stickerObj.Icon;
@@ -2175,24 +2598,193 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           </div>
         </div>
       )}
+      {showSharedPad && (
+        <SharedPadModal
+          socket={socket}
+          room={activeRoom}
+          roomTitle={activeTitle}
+          serverUrl={serverUrl}
+          username={username}
+          onSendToChat={(text) => {
+            socket.emit('send-message', { room: activeRoom, sender: username, text });
+          }}
+          onClose={() => setShowSharedPad(false)}
+        />
+      )}
+      {showInviteModal && (() => {
+        const inviteUrl = getRoomInviteUrl(activeRoom);
+        const publicRoom = isPublicShareableRoom(activeRoom);
+        return (
+          <div className="modal-backdrop" onClick={() => setShowInviteModal(false)}>
+            <div
+              className="modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Mời bạn bè vào phòng"
+              style={{ width: 'min(390px, 94vw)', gap: 12, textAlign: 'center', alignItems: 'center' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <Share2 size={16} color="#38bdf8" /> Mời vào phòng ({activeTitle})
+                </strong>
+                <button className="ghost-btn" aria-label="Đóng hộp thoại mời" style={{ padding: 4 }} onClick={() => setShowInviteModal(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                Quét mã QR hoặc gửi liên kết bên dưới để mời mọi người tham gia phòng chat.
+              </div>
+              {!publicRoom && (
+                <div className="badge" style={{ padding: '6px 10px', whiteSpace: 'normal', fontSize: 11.5, color: '#fbbf24' }}>
+                  Phòng riêng tư (DM/Nhóm) không công khai link trực tiếp; đã dùng link mời ứng dụng chung.
+                </div>
+              )}
+              {inviteQrUrl && (
+                <div style={{ background: '#fff', padding: 10, borderRadius: 14, boxShadow: '0 8px 24px rgba(0,0,0,0.35)' }}>
+                  <img src={inviteQrUrl} alt={`QR ${activeRoom}`} style={{ width: 184, height: 184, display: 'block' }} />
+                </div>
+              )}
+              <input
+                className="input"
+                readOnly
+                value={inviteUrl}
+                style={{ fontSize: 11.5, textAlign: 'center', padding: '7px 10px' }}
+                onClick={(e) => (e.target as HTMLInputElement).select()}
+              />
+              <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ flex: 1 }}
+                  onClick={async () => {
+                    const res = await shareOrCopy({
+                      title: `Tham gia ${activeTitle} trên Post Chat Click`,
+                      text: `Mời bạn tham gia phòng ${activeTitle} trên Post Chat Click!`,
+                      url: inviteUrl,
+                    });
+                    if (res.ok) {
+                      setInviteCopied(true);
+                      window.setTimeout(() => setInviteCopied(false), 2200);
+                    }
+                  }}
+                >
+                  {inviteCopied ? <Check size={14} /> : <Copy size={14} />}
+                  {inviteCopied ? 'Đã sao chép!' : 'Sao chép / Chia sẻ'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {showEventModal && (
         <div className="modal-backdrop" onClick={() => setShowEventModal(false)}>
-          <div className="modal" style={{ width: 'min(440px, 95vw)', gap: 10 }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Lịch hẹn phòng"
+            style={{ width: 'min(540px, 95vw)', maxHeight: '86vh', overflowY: 'auto', overflowX: 'hidden', gap: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontSize: 15.5, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Calendar size={17} color="#38bdf8" /> Tạo Lịch hẹn nhóm (#{activeRoom})
+                <Calendar size={17} color="#38bdf8" /> Lịch hẹn phòng ({activeTitle})
               </strong>
               <button className="ghost-btn" aria-label="Đóng lịch hẹn" style={{ padding: 4 }} onClick={() => setShowEventModal(false)}>
                 <X size={16} />
               </button>
             </div>
-            {evError && <div className="badge badge-red" style={{ padding: '6px 10px' }}>{evError}</div>}
-            <input className="input" placeholder="Tên buổi hẹn / sự kiện..." value={evTitle} onChange={(e) => setEvTitle(e.target.value)} />
-            <input className="input" type="datetime-local" style={{ colorScheme: 'dark' }} value={evStartsAt} onChange={(e) => setEvStartsAt(e.target.value)} />
-            <textarea className="input" rows={2} placeholder="Mô tả thêm (tùy chọn)..." value={evDesc} onChange={(e) => setEvDesc(e.target.value)} />
-            <button className="btn" onClick={createGroupEvent}>
-              <Calendar size={14} /> Tạo Lịch hẹn
-            </button>
+            {evError && <div className="badge badge-red" style={{ padding: '6px 10px', whiteSpace: 'normal' }}>{evError}</div>}
+            {evSuccess && <div className="badge badge-green" style={{ padding: '6px 10px', whiteSpace: 'normal' }}>{evSuccess}</div>}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>Danh sách lịch hẹn ({roomEvents.length})</div>
+              {roomEvents.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', padding: '6px 0' }}>
+                  Chưa có lịch hẹn nào trong phòng này.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 240, overflowY: 'auto' }}>
+                  {roomEvents.map((ev) => {
+                    const isGoing = (ev.going || []).some((u) => u.toLowerCase() === username.toLowerCase());
+                    const isDeclined = (ev.declined || []).some((u) => u.toLowerCase() === username.toLowerCase());
+                    const isCreator = ev.creator.toLowerCase() === username.toLowerCase();
+                    return (
+                      <div
+                        key={ev.id}
+                        className="card"
+                        style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--bg-input)' }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
+                          <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                            <div style={{ fontWeight: 700, fontSize: 13.5, wordBreak: 'break-word' }}>{ev.title}</div>
+                            <div style={{ fontSize: 11.5, color: '#38bdf8' }}>
+                              🕒 {new Date(ev.startsAt).toLocaleString('vi-VN')} · Tạo bởi {ev.creator}
+                            </div>
+                            {ev.description && (
+                              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2, wordBreak: 'break-word' }}>
+                                {ev.description}
+                              </div>
+                            )}
+                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                              {ev.going?.length || 0} tham gia · {ev.declined?.length || 0} từ chối
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className={`btn ${isGoing ? 'btn-success' : 'btn-secondary'}`}
+                            style={{ padding: '4px 9px', fontSize: 11.5 }}
+                            onClick={() => void rsvpEvent(ev.id, 'going')}
+                          >
+                            {isGoing ? '✓ Tham gia' : 'Tham gia'}
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn ${isDeclined ? 'btn-danger' : 'btn-secondary'}`}
+                            style={{ padding: '4px 9px', fontSize: 11.5 }}
+                            onClick={() => void rsvpEvent(ev.id, 'declined')}
+                          >
+                            {isDeclined ? '✕ Đã từ chối' : 'Từ chối'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '4px 9px', fontSize: 11.5 }}
+                            onClick={() => void exportEventIcs(ev.id)}
+                          >
+                            <Download size={12} /> Xuất .ICS
+                          </button>
+                          {isCreator && (
+                            <button
+                              type="button"
+                              className="ghost-btn"
+                              aria-label={`Xóa lịch hẹn ${ev.title}`}
+                              style={{ padding: '4px 8px', fontSize: 11.5, color: '#ef4444' }}
+                              onClick={() => void deleteGroupEvent(ev.id)}
+                            >
+                              <Trash2 size={12} /> Xóa
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>Tạo Lịch hẹn mới</div>
+              <input className="input" placeholder="Tên buổi hẹn / sự kiện..." value={evTitle} onChange={(e) => setEvTitle(e.target.value)} />
+              <input className="input" type="datetime-local" style={{ colorScheme: 'dark' }} value={evStartsAt} onChange={(e) => setEvStartsAt(e.target.value)} />
+              <textarea className="input" rows={2} placeholder="Mô tả thêm (tùy chọn)..." value={evDesc} onChange={(e) => setEvDesc(e.target.value)} />
+              <button className="btn" onClick={() => void createGroupEvent()}>
+                <Calendar size={14} /> Tạo Lịch hẹn
+              </button>
+            </div>
           </div>
         </div>
       )}

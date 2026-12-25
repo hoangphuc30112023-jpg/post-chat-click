@@ -8,6 +8,8 @@ import {
   Eye,
   Film,
   Flag,
+  FolderCheck,
+  FolderPlus,
   Heart,
   ImagePlus,
   Link2,
@@ -36,6 +38,7 @@ import type { ApiSettings } from './ApiHubModal';
 import { AvatarView } from './AvatarView';
 import { getCurrentLocationTag } from '../utils/location';
 import { getAuthHeaders } from '../utils/notifications';
+import { getPostShareUrl, shareOrCopy } from '../utils/share';
 import { MemoriesModal } from './MemoriesModal';
 
 const ReelsPanel = lazy(() => import('./ReelsPanel').then((m) => ({ default: m.ReelsPanel })));
@@ -165,6 +168,21 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
 
   const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
   const [shareMsg, setShareMsg] = useState('');
+  const [sharedPostId, setSharedPostId] = useState<string | null>(() => {
+    try {
+      const pending = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('omni_pending_post') : null;
+      if (pending && pending.trim()) {
+        return pending.trim();
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const [postsLoaded, setPostsLoaded] = useState(false);
+  const [savedCollectionIds, setSavedCollectionIds] = useState<Record<string, boolean>>({});
+  const [savingCollectionId, setSavingCollectionId] = useState<string | null>(null);
+  const sharedPostRef = useRef<HTMLDivElement | null>(null);
   const [following, setFollowing] = useState<string[]>([]);
   const [followersCount, setFollowersCount] = useState<Record<string, number>>({});
   const [stories, setStories] = useState<StoryItem[]>([]);
@@ -214,10 +232,54 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
   };
 
   useEffect(() => {
+    try {
+      const pending = sessionStorage.getItem('omni_pending_post');
+      if (pending && pending.trim()) {
+        sessionStorage.removeItem('omni_pending_post');
+        setSharedPostId(pending.trim());
+        setFeedSection('posts');
+        setFeedFilter('all');
+        setFeedTypeFilter('all');
+        setSelectedAuthor(null);
+      }
+    } catch {
+      // ignore
+    }
+    const onOpenPost = (e: Event) => {
+      const detail = (e as CustomEvent<string | { postId?: string; id?: string }>).detail;
+      const pid = typeof detail === 'string' ? detail : detail?.postId || detail?.id || '';
+      const clean = String(pid || '').trim();
+      if (!clean) return;
+      try {
+        if (sessionStorage.getItem('omni_pending_post') === clean) {
+          sessionStorage.removeItem('omni_pending_post');
+        }
+      } catch {
+        // ignore
+      }
+      setSharedPostId(clean);
+      setFeedSection('posts');
+      setFeedFilter('all');
+      setFeedTypeFilter('all');
+      setSelectedAuthor(null);
+      setSearch('');
+    };
+    window.addEventListener('omni-open-post', onOpenPost);
+    return () => window.removeEventListener('omni-open-post', onOpenPost);
+  }, []);
+
+  useEffect(() => {
+    if (sharedPostId && sharedPostRef.current) {
+      sharedPostRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [sharedPostId, posts.length]);
+
+  useEffect(() => {
     fetch(`${apiSettings.serverUrl}/api/posts`)
       .then((r) => r.json())
       .then((data) => Array.isArray(data) && setPosts(data))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setPostsLoaded(true));
 
     loadFollows();
     loadStories();
@@ -439,23 +501,69 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
     }
   };
 
-  const filteredPosts = posts.filter((p) => {
-    if (blockedUsers.includes(p.author)) return false;
-    if (selectedAuthor && p.author !== selectedAuthor) return false;
-    const matchesSearch =
-      !search.trim() ||
-      p.content.toLowerCase().includes(search.toLowerCase()) ||
-      p.author.toLowerCase().includes(search.toLowerCase());
-    if (!matchesSearch) return false;
-    if (feedTypeFilter === 'media' && !p.imageUrl && !p.videoUrl) return false;
-    if (feedTypeFilter === 'poll' && !p.poll) return false;
-    if (feedTypeFilter === 'location' && !p.location) return false;
-    if (feedFilter === 'others') return p.author !== username;
-    if (feedFilter === 'following') return following.includes(p.author);
-    if (feedFilter === 'mine') return p.author === username;
-    if (feedFilter === 'saved') return bookmarks.includes(p.id);
-    return true;
-  });
+  const sharedPost = sharedPostId ? posts.find((p) => p.id === sharedPostId) || null : null;
+
+  const filteredPosts = sharedPostId
+    ? sharedPost
+      ? [sharedPost]
+      : []
+    : posts.filter((p) => {
+        if (blockedUsers.includes(p.author)) return false;
+        if (selectedAuthor && p.author !== selectedAuthor) return false;
+        const matchesSearch =
+          !search.trim() ||
+          p.content.toLowerCase().includes(search.toLowerCase()) ||
+          p.author.toLowerCase().includes(search.toLowerCase());
+        if (!matchesSearch) return false;
+        if (feedTypeFilter === 'media' && !p.imageUrl && !p.videoUrl) return false;
+        if (feedTypeFilter === 'poll' && !p.poll) return false;
+        if (feedTypeFilter === 'location' && !p.location) return false;
+        if (feedFilter === 'others') return p.author !== username;
+        if (feedFilter === 'following') return following.includes(p.author);
+        if (feedFilter === 'mine') return p.author === username;
+        if (feedFilter === 'saved') return bookmarks.includes(p.id);
+        return true;
+      });
+
+  const savePostToCollection = async (post: Post) => {
+    const hasAuth = Boolean(localStorage.getItem('omni_token') || localStorage.getItem('omni_auth_token'));
+    if (!hasAuth) {
+      setShareMsg('Vui lòng đăng nhập tài khoản để lưu bài viết vào Bộ sưu tập.');
+      setTimeout(() => setShareMsg(''), 3000);
+      return;
+    }
+    if (savingCollectionId === post.id) return;
+    setSavingCollectionId(post.id);
+    try {
+      const res = await fetch(`${apiSettings.serverUrl}/api/workspace/collections`, {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          type: 'post',
+          folder: 'Yêu thích',
+          title: `Bài viết của ${post.author}`,
+          content:
+            (post.content || '').trim().slice(0, 500) ||
+            (post.imageUrl ? '[Bài viết có ảnh]' : post.videoUrl ? '[Bài viết có video]' : 'Bài viết từ Bảng tin'),
+          url: getPostShareUrl(post.id),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setShareMsg(data.error || 'Không thể lưu vào Bộ sưu tập.');
+        setTimeout(() => setShareMsg(''), 2800);
+        return;
+      }
+      setSavedCollectionIds((prev) => ({ ...prev, [post.id]: true }));
+      setShareMsg('Đã lưu vào Bộ sưu tập (Yêu thích)!');
+      setTimeout(() => setShareMsg(''), 2500);
+    } catch {
+      setShareMsg('Lỗi kết nối khi lưu vào Bộ sưu tập.');
+      setTimeout(() => setShareMsg(''), 2500);
+    } finally {
+      setSavingCollectionId(null);
+    }
+  };
 
   const toggleBookmark = async (postId: string) => {
     const res = await fetch(`${apiSettings.serverUrl}/api/bookmarks/toggle`, {
@@ -1314,7 +1422,39 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         </div>
       )}
 
-      {feedFilter !== 'leaderboard' && filteredPosts.length === 0 && (
+      {sharedPostId && (
+        <div
+          className="card"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            borderColor: 'var(--accent)',
+            background: 'rgba(56, 189, 248, 0.08)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13.5 }}>
+              <Share2 size={15} color="var(--accent)" /> Đang xem bài viết được chia sẻ
+            </strong>
+            <button className="btn btn-secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setSharedPostId(null)}>
+              Xem tất cả
+            </button>
+          </div>
+          {!sharedPost && postsLoaded && (
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              Bài viết được chia sẻ không còn tồn tại hoặc đã bị xóa.
+            </div>
+          )}
+          {!sharedPost && !postsLoaded && (
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              Đang tải bài viết được chia sẻ...
+            </div>
+          )}
+        </div>
+      )}
+
+      {!sharedPostId && feedFilter !== 'leaderboard' && filteredPosts.length === 0 && (
         <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
           Chưa có bài đăng nào trong mục này.
         </div>
@@ -1325,9 +1465,22 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
         const isFollowing = following.includes(post.author);
         const followerTotal = followersCount[post.author] || 0;
         const ytId = post.videoUrl ? extractYouTubeId(post.videoUrl) : null;
+        const isHighlightedShared = sharedPostId === post.id;
 
         return (
-          <div key={post.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+          <div
+            key={post.id}
+            ref={isHighlightedShared ? sharedPostRef : undefined}
+            className="card"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              minWidth: 0,
+              borderColor: isHighlightedShared ? 'var(--accent)' : undefined,
+              boxShadow: isHighlightedShared ? '0 0 0 1px var(--accent)' : undefined,
+            }}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
               <div
                 style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', minWidth: 0, flex: '1 1 180px' }}
@@ -1543,6 +1696,19 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 <Bookmark size={14} /> {bookmarks.includes(post.id) ? 'Đã lưu' : 'Lưu'}
               </button>
               <button
+                className={`ghost-btn ${savedCollectionIds[post.id] ? 'active' : ''}`}
+                disabled={savingCollectionId === post.id}
+                onClick={() => void savePostToCollection(post)}
+                title="Lưu bài viết vào Bộ sưu tập (Yêu thích)"
+              >
+                {savedCollectionIds[post.id] ? (
+                  <FolderCheck size={14} color="#4ade80" />
+                ) : (
+                  <FolderPlus size={14} color="#38bdf8" />
+                )}
+                {savedCollectionIds[post.id] ? 'Đã lưu BST' : 'Lưu Bộ sưu tập'}
+              </button>
+              <button
                 className="ghost-btn"
                 disabled={Boolean(postSummaryLoading[post.id])}
                 onClick={() => void summarizePost(post.id)}
@@ -1554,13 +1720,18 @@ export function FeedTab({ socket, apiSettings, username, avatar, linkedAccounts 
                 className="ghost-btn"
                 onClick={() => {
                   navigator.vibrate?.(10);
-                  if (navigator.share) {
-                    navigator.share({ title: `${post.author} — Post Chat Click`, text: post.content }).catch(() => {});
-                  } else {
-                    navigator.clipboard?.writeText(`${post.author}: ${post.content}`);
-                    setShareMsg('Đã copy nội dung bài viết!');
-                    setTimeout(() => setShareMsg(''), 2500);
-                  }
+                  const url = getPostShareUrl(post.id);
+                  const excerpt = post.content ? post.content.slice(0, 120) : '';
+                  void shareOrCopy({
+                    title: `${post.author} — Post Chat Click`,
+                    text: excerpt || `${post.author} trên Post Chat Click`,
+                    url,
+                  }).then((res) => {
+                    if (res.ok) {
+                      setShareMsg(res.method === 'clipboard' ? 'Đã sao chép liên kết bài viết!' : 'Đã chia sẻ bài viết!');
+                      setTimeout(() => setShareMsg(''), 2500);
+                    }
+                  });
                 }}
               >
                 <Share2 size={14} /> Chia sẻ

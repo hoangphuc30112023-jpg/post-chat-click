@@ -88,7 +88,33 @@ export interface ChatMessage {
   reactions?: Record<string, string>;
   expiresAt?: number;
   scheduled?: boolean;
+  editedAt?: string;
   createdAt: string;
+}
+
+export interface RoomTopic {
+  topic: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface RoomPad {
+  room: string;
+  title: string;
+  content: string;
+  updatedBy: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface AppOverview {
+  appName: string;
+  version: string;
+  apkAvailable: boolean;
+  apkUrl: string;
+  publicRoomsCount: number;
+  onlineCount: number;
+  postsCount: number;
 }
 
 export interface Story {

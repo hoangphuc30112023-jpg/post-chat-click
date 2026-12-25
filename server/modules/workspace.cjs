@@ -2,6 +2,34 @@ const crypto = require('crypto');
 
 const ALLOWED_FOLDERS = new Set(['Công việc', 'Học tập', 'Giải trí', 'Yêu thích']);
 
+function escapeIcsText(val) {
+  return String(val || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+function formatIcsUtc(dateInput) {
+  const d = new Date(dateInput);
+  const pad = (n) => String(n).padStart(2, '0');
+  return (
+    d.getUTCFullYear() +
+    pad(d.getUTCMonth() + 1) +
+    pad(d.getUTCDate()) +
+    'T' +
+    pad(d.getUTCHours()) +
+    pad(d.getUTCMinutes()) +
+    pad(d.getUTCSeconds()) +
+    'Z'
+  );
+}
+
+function isRestrictedRoomName(roomName) {
+  const clean = String(roomName || '').trim();
+  return clean.startsWith('dm:') || clean.startsWith('grp-');
+}
+
 function initWorkspaceModule(app, io, ctx) {
   const {
     store,
@@ -9,23 +37,67 @@ function initWorkspaceModule(app, io, ctx) {
     getAuthUser,
     resolveCanonicalUsername,
     emitAppNotification,
+    checkRestRoomAccess,
+    checkSocketRoomAccess,
+    requireOwnerOrGuest,
+    requireSocketOwnerOrGuest,
   } = ctx;
 
   if (!Array.isArray(store.workspaceNotes)) store.workspaceNotes = [];
   if (!store.savedCollections || typeof store.savedCollections !== 'object') store.savedCollections = {};
   if (!Array.isArray(store.events)) store.events = [];
   if (!Array.isArray(store.memories)) store.memories = [];
+  if (!store.roomPads || typeof store.roomPads !== 'object') store.roomPads = {};
+
+  function checkRoomAccess(req, roomName, claimedActor = '') {
+    const cleanRoom = String(roomName || '').trim();
+    if (!cleanRoom) return { ok: true };
+    if (typeof checkRestRoomAccess === 'function') {
+      return checkRestRoomAccess(req, cleanRoom, claimedActor);
+    }
+    return { ok: true };
+  }
+
+  function getPadSnapshot(roomName) {
+    const existing = store.roomPads[roomName];
+    if (existing && typeof existing === 'object') {
+      return existing;
+    }
+    return {
+      room: roomName,
+      title: `Tài liệu phòng #${roomName}`,
+      content: '',
+      updatedBy: '',
+      updatedAt: new Date().toISOString(),
+      version: 0,
+    };
+  }
 
   // 1. Notes & Checklist (Personal & Room-shared)
   app.get('/api/workspace/notes', (req, res) => {
     const user = getAuthUser(req);
     const room = String(req.query.room || '').trim();
-    const ownerLower = user ? resolveCanonicalUsername(user.username).toLowerCase() : '';
+    const ownerCanonical = user ? resolveCanonicalUsername(user.username) : '';
+    const ownerLower = ownerCanonical.toLowerCase();
+    const claimed = ownerCanonical || String(req.query.username || '').trim();
+    if (room && isRestrictedRoomName(room)) {
+      const access = checkRoomAccess(req, room, claimed);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
     const notes = (store.workspaceNotes || []).filter((n) => {
-      if (n.shared && (!room || n.room === room)) return true;
-      return Boolean(ownerLower && String(n.owner || '').toLowerCase() === ownerLower);
+      if (ownerLower && String(n.owner || '').toLowerCase() === ownerLower) return true;
+      if (n.shared && (!room || n.room === room)) {
+        if (isRestrictedRoomName(n.room)) {
+          return checkRoomAccess(req, n.room, claimed).ok;
+        }
+        return true;
+      }
+      return false;
     });
-    res.json({ notes: [...notes].reverse() });
+    const sorted = [...notes]
+      .reverse()
+      .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+    res.json({ notes: sorted });
   });
 
   app.post('/api/workspace/notes', (req, res) => {
@@ -34,6 +106,12 @@ function initWorkspaceModule(app, io, ctx) {
     const owner = resolveCanonicalUsername(user.username);
     const title = String(req.body?.title || '').trim().slice(0, 100);
     const content = String(req.body?.content || '').trim().slice(0, 1000);
+    const shared = Boolean(req.body?.shared);
+    const room = String(req.body?.room || 'chung').trim() || 'chung';
+    if (shared || isRestrictedRoomName(room)) {
+      const access = checkRoomAccess(req, room, owner);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
     const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
     const items = rawItems
       .slice(0, 30)
@@ -60,8 +138,9 @@ function initWorkspaceModule(app, io, ctx) {
       content,
       items,
       tags,
-      shared: Boolean(req.body?.shared),
-      room: String(req.body?.room || 'chung').trim() || 'chung',
+      pinned: Boolean(req.body?.pinned),
+      shared,
+      room,
       createdAt: new Date().toISOString(),
     };
     store.workspaceNotes.push(note);
@@ -73,14 +152,111 @@ function initWorkspaceModule(app, io, ctx) {
     res.json({ ok: true, note });
   });
 
+  app.patch('/api/workspace/notes/:id', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập để chỉnh sửa ghi chú.' });
+    const actor = resolveCanonicalUsername(user.username);
+    const note = (store.workspaceNotes || []).find((n) => n.id === req.params.id);
+    if (!note) return res.status(404).json({ error: 'Không tìm thấy ghi chú.' });
+    const isOwner = String(note.owner || '').toLowerCase() === actor.toLowerCase();
+    if (!isOwner) {
+      if (note.shared !== true) {
+        return res.status(403).json({ error: 'Bạn không có quyền sửa ghi chú riêng tư này.' });
+      }
+      const access = checkRoomAccess(req, note.room, actor);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
+
+    if ((req.body?.items !== undefined && !Array.isArray(req.body.items)) || (req.body?.tags !== undefined && !Array.isArray(req.body.tags))) {
+      return res.status(400).json({ error: 'Invalid items or tags format.' });
+    }
+
+    const nextTitle =
+      req.body?.title !== undefined ? String(req.body.title || '').trim().slice(0, 100) : String(note.title || '');
+    const nextContent =
+      req.body?.content !== undefined
+        ? String(req.body.content || '').trim().slice(0, 1000)
+        : String(note.content || '');
+
+    let nextTags = Array.isArray(note.tags) ? note.tags : [];
+    if (req.body?.tags !== undefined) {
+      nextTags = req.body.tags
+        .map((t) => String(t || '').trim().replace(/^#/, '').slice(0, 24))
+        .filter(Boolean)
+        .slice(0, 8);
+    }
+
+    let nextItems = Array.isArray(note.items) ? note.items : [];
+    if (req.body?.items !== undefined) {
+      const existingMap = new Map(nextItems.map((i) => [i.id, i]));
+      nextItems = req.body.items
+        .slice(0, 30)
+        .map((it, idx) => {
+          const existingId = typeof it === 'object' && it?.id ? String(it.id).trim() : '';
+          const prev = existingId ? existingMap.get(existingId) : null;
+          const text = String(typeof it === 'string' ? it : it?.text || '').trim().slice(0, 160);
+          const done =
+            typeof it === 'object' && typeof it?.done === 'boolean'
+              ? it.done
+              : prev
+              ? Boolean(prev.done)
+              : false;
+          return {
+            id: prev ? prev.id : existingId || `chk-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+            text,
+            done,
+          };
+        })
+        .filter((it) => it.text);
+    }
+
+    if (!nextTitle && !nextContent && nextItems.length === 0) {
+      return res.status(400).json({ error: 'Ghi chú không được để trống hoàn toàn.' });
+    }
+
+    note.title = nextTitle || 'Ghi chú nhanh';
+    note.content = nextContent;
+    note.tags = nextTags;
+    note.items = nextItems;
+    note.updatedAt = new Date().toISOString();
+    saveData(store);
+    if (note.shared) io.to(`chat:${note.room}`).emit('workspace:notes-updated', { room: note.room });
+    res.json({ ok: true, note });
+  });
+
+  app.post('/api/workspace/notes/:id/pin', (req, res) => {
+    const user = getAuthUser(req);
+    if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
+    const actor = resolveCanonicalUsername(user.username);
+    const note = (store.workspaceNotes || []).find((n) => n.id === req.params.id);
+    if (!note) return res.status(404).json({ error: 'Không tìm thấy ghi chú.' });
+    const isOwner = String(note.owner || '').toLowerCase() === actor.toLowerCase();
+    if (!isOwner) {
+      if (note.shared !== true) {
+        return res.status(403).json({ error: 'Bạn không có quyền ghim ghi chú riêng tư này.' });
+      }
+      const access = checkRoomAccess(req, note.room, actor);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
+    note.pinned = !note.pinned;
+    saveData(store);
+    if (note.shared) io.to(`chat:${note.room}`).emit('workspace:notes-updated', { room: note.room });
+    res.json({ ok: true, note });
+  });
+
   app.post('/api/workspace/notes/:id/toggle', (req, res) => {
     const user = getAuthUser(req);
     if (!user) return res.status(401).json({ error: 'Vui lòng đăng nhập.' });
     const actor = resolveCanonicalUsername(user.username);
     const note = (store.workspaceNotes || []).find((n) => n.id === req.params.id);
     if (!note) return res.status(404).json({ error: 'Không tìm thấy ghi chú.' });
-    if (!note.shared && String(note.owner).toLowerCase() !== actor.toLowerCase()) {
-      return res.status(403).json({ error: 'Bạn không có quyền sửa ghi chú riêng tư này.' });
+    const isOwner = String(note.owner).toLowerCase() === actor.toLowerCase();
+    if (!isOwner) {
+      if (!note.shared) {
+        return res.status(403).json({ error: 'Bạn không có quyền sửa ghi chú riêng tư này.' });
+      }
+      const access = checkRoomAccess(req, note.room, actor);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
     }
     const itemId = String(req.body?.itemId || '').trim();
     const item = (note.items || []).find((i) => i.id === itemId);
@@ -174,9 +350,115 @@ function initWorkspaceModule(app, io, ctx) {
   // 3. Group Events & Meeting Scheduler
   app.get('/api/events', (req, res) => {
     const room = String(req.query.room || '').trim();
-    const list = (store.events || []).filter((e) => !room || e.room === room);
+    const user = getAuthUser(req);
+    const claimed = user ? resolveCanonicalUsername(user.username) : String(req.query.username || '').trim();
+    if (room && isRestrictedRoomName(room)) {
+      const access = checkRoomAccess(req, room, claimed);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
+    const list = (store.events || []).filter((e) => {
+      if (room && e.room !== room) return false;
+      if (isRestrictedRoomName(e.room)) {
+        return checkRoomAccess(req, e.room, claimed).ok;
+      }
+      return true;
+    });
     res.json({ events: [...list].sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()) });
   });
+
+  app.get('/api/events/:id/ics', (req, res) => {
+    const ev = (store.events || []).find((e) => e.id === req.params.id);
+    if (!ev) return res.status(404).json({ error: 'Không tìm thấy lịch hẹn.' });
+    const user = getAuthUser(req);
+    const claimed = user ? resolveCanonicalUsername(user.username) : String(req.query.username || '').trim();
+    if (isRestrictedRoomName(ev.room)) {
+      const access = checkRoomAccess(req, ev.room, claimed);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
+    const startMs = new Date(ev.startsAt).getTime();
+    const validStart = Number.isNaN(startMs) ? Date.now() : startMs;
+    const endMs = ev.endsAt && !Number.isNaN(new Date(ev.endsAt).getTime()) ? new Date(ev.endsAt).getTime() : validStart + 60 * 60 * 1000;
+    const dtStamp = formatIcsUtc(new Date());
+    const dtStart = formatIcsUtc(validStart);
+    const dtEnd = formatIcsUtc(endMs);
+    const roomLabel = `#${ev.room || 'chung'}`;
+    const desc = ev.description
+      ? `${ev.description}\nPhòng: ${roomLabel} - Tạo bởi ${ev.creator || 'Thành viên'}`
+      : `Phòng: ${roomLabel} - Tạo bởi ${ev.creator || 'Thành viên'}`;
+    const icsLines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Post Chat Click//Workspace Events//VI',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'BEGIN:VEVENT',
+      `UID:${escapeIcsText(ev.id)}@postchatclick.app`,
+      `DTSTAMP:${dtStamp}`,
+      `DTSTART:${dtStart}`,
+      `DTEND:${dtEnd}`,
+      `SUMMARY:${escapeIcsText(ev.title)}`,
+      `DESCRIPTION:${escapeIcsText(desc)}`,
+      `LOCATION:${escapeIcsText(roomLabel)}`,
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    const safeId = String(ev.id || 'event').replace(/[^a-zA-Z0-9_-]/g, '') || 'event';
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="event-${safeId}.ics"`);
+    res.send(icsLines);
+  });
+
+  function getRestrictedRoomRecipients(roomName) {
+    const clean = String(roomName || '').trim();
+    if (clean.startsWith('dm:')) {
+      const seen = new Set();
+      const out = [];
+      for (const part of clean.slice(3).split(':')) {
+        const canon = resolveCanonicalUsername(part.trim());
+        const lower = canon.toLowerCase();
+        if (canon && !seen.has(lower)) {
+          seen.add(lower);
+          out.push(canon);
+        }
+      }
+      return out;
+    }
+    if (clean.startsWith('grp-')) {
+      const grp = (store.groups || []).find((g) => g.id === clean);
+      if (!grp) return [];
+      const seen = new Set();
+      const out = [];
+      const rawList = [
+        ...(Array.isArray(grp.members) ? grp.members : []),
+        ...(grp.createdBy ? [grp.createdBy] : []),
+      ];
+      for (const member of rawList) {
+        const canon = resolveCanonicalUsername(String(member || '').trim());
+        const lower = canon.toLowerCase();
+        if (canon && !seen.has(lower)) {
+          seen.add(lower);
+          out.push(canon);
+        }
+      }
+      return out;
+    }
+    return null;
+  }
+
+  function emitEventNotification(roomName, payload, excludeActor = '') {
+    if (typeof emitAppNotification !== 'function') return;
+    if (isRestrictedRoomName(roomName)) {
+      const recipients = getRestrictedRoomRecipients(roomName) || [];
+      const excludeLower = String(excludeActor || '').trim().toLowerCase();
+      for (const target of recipients) {
+        if (excludeLower && target.toLowerCase() === excludeLower) continue;
+        emitAppNotification(target, payload);
+      }
+      return;
+    }
+    emitAppNotification(null, payload);
+  }
 
   app.post('/api/events', (req, res) => {
     const user = getAuthUser(req);
@@ -184,6 +466,10 @@ function initWorkspaceModule(app, io, ctx) {
     const creator = resolveCanonicalUsername(user.username);
     const title = String(req.body?.title || '').trim().slice(0, 120);
     const room = String(req.body?.room || 'chung').trim() || 'chung';
+    if (isRestrictedRoomName(room)) {
+      const access = checkRoomAccess(req, room, creator);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
     const startsAtRaw = String(req.body?.startsAt || '').trim();
     const startsAtDate = new Date(startsAtRaw);
     if (!title || Number.isNaN(startsAtDate.getTime())) {
@@ -204,14 +490,16 @@ function initWorkspaceModule(app, io, ctx) {
     if (store.events.length > 100) store.events = store.events.slice(-100);
     saveData(store);
     io.to(`chat:${room}`).emit('event:created', ev);
-    if (typeof emitAppNotification === 'function') {
-      emitAppNotification(null, {
+    emitEventNotification(
+      room,
+      {
         type: 'event',
         title: `Lịch hẹn mới: ${ev.title}`,
         message: `${creator} vừa tạo lịch hẹn lúc ${startsAtDate.toLocaleString('vi-VN')} tại #${room}`,
         tab: 'chat',
-      });
-    }
+      },
+      isRestrictedRoomName(room) ? creator : ''
+    );
     res.json({ ok: true, event: ev });
   });
 
@@ -221,6 +509,10 @@ function initWorkspaceModule(app, io, ctx) {
     const actor = resolveCanonicalUsername(user.username);
     const ev = (store.events || []).find((e) => e.id === req.params.id);
     if (!ev) return res.status(404).json({ error: 'Không tìm thấy lịch hẹn.' });
+    if (isRestrictedRoomName(ev.room)) {
+      const access = checkRoomAccess(req, ev.room, actor);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
     const status = req.body?.status === 'declined' ? 'declined' : 'going';
     ev.going = (ev.going || []).filter((u) => u.toLowerCase() !== actor.toLowerCase());
     ev.declined = (ev.declined || []).filter((u) => u.toLowerCase() !== actor.toLowerCase());
@@ -238,6 +530,10 @@ function initWorkspaceModule(app, io, ctx) {
     const idx = (store.events || []).findIndex((e) => e.id === req.params.id);
     if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy lịch hẹn.' });
     const ev = store.events[idx];
+    if (isRestrictedRoomName(ev.room)) {
+      const access = checkRoomAccess(req, ev.room, actor);
+      if (!access.ok) return res.status(access.status).json({ error: access.error });
+    }
     if (String(ev.creator).toLowerCase() !== actor.toLowerCase() && !ctx.isAdminUser?.(user)) {
       return res.status(403).json({ error: 'Chỉ người tạo lịch hẹn hoặc Admin mới có thể xóa.' });
     }
@@ -386,6 +682,8 @@ function initWorkspaceModule(app, io, ctx) {
         const tags = Array.isArray(raw.tags)
           ? raw.tags.map((t) => String(t || '').trim().replace(/^#/, '').slice(0, 24)).filter(Boolean).slice(0, 8)
           : [];
+        const importRoom = String(raw.room || 'chung').trim() || 'chung';
+        const isShared = Boolean(raw.shared) && checkRoomAccess(req, importRoom, actor).ok;
         store.workspaceNotes.push({
           id: `note-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
           owner: actor,
@@ -393,8 +691,9 @@ function initWorkspaceModule(app, io, ctx) {
           content,
           items: checklist,
           tags,
-          shared: Boolean(raw.shared),
-          room: String(raw.room || 'chung').trim() || 'chung',
+          pinned: Boolean(raw.pinned),
+          shared: isShared,
+          room: importRoom,
           createdAt: new Date().toISOString(),
         });
         imported += 1;
@@ -461,7 +760,162 @@ function initWorkspaceModule(app, io, ctx) {
     res.json({ ok: true, imported });
   });
 
-  // 6. Background 15-minute Event Reminder
+  // 6. Collaborative Room Pad (REST + Socket.IO)
+  const padViewers = new Map(); // Map<room, Map<socketId, username>>
+
+  function emitPadEditors(roomName) {
+    const viewersMap = padViewers.get(roomName);
+    const editors = viewersMap ? Array.from(new Set(viewersMap.values())) : [];
+    io.to(`pad:${roomName}`).emit('pad:editors', { room: roomName, editors });
+  }
+
+  function leavePadRooms(socket, exceptRoom = '') {
+    for (const [r, viewersMap] of padViewers.entries()) {
+      if (r === exceptRoom) continue;
+      if (viewersMap.has(socket.id)) {
+        viewersMap.delete(socket.id);
+        socket.leave(`pad:${r}`);
+        if (viewersMap.size === 0) {
+          padViewers.delete(r);
+        } else {
+          emitPadEditors(r);
+        }
+      }
+    }
+    if (socket.rooms) {
+      for (const sr of socket.rooms) {
+        if (sr.startsWith('pad:') && sr !== `pad:${exceptRoom}`) {
+          socket.leave(sr);
+        }
+      }
+    }
+  }
+
+  app.get('/api/workspace/pad/:room', (req, res) => {
+    const room = String(req.params.room || '').trim();
+    if (!room) return res.status(400).json({ error: 'Thiếu tên phòng.' });
+    const user = getAuthUser(req);
+    const claimed = user ? resolveCanonicalUsername(user.username) : String(req.query.username || '').trim();
+    const access = checkRoomAccess(req, room, claimed);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+    res.json({ pad: getPadSnapshot(room) });
+  });
+
+  app.post('/api/workspace/pad/:room', (req, res) => {
+    const room = String(req.params.room || '').trim();
+    if (!room) return res.status(400).json({ error: 'Thiếu tên phòng.' });
+    const user = getAuthUser(req);
+    let actor = '';
+    if (user) {
+      actor = resolveCanonicalUsername(user.username);
+    } else {
+      const rawActor = String(req.body?.username || '').trim();
+      const guard =
+        typeof requireOwnerOrGuest === 'function'
+          ? requireOwnerOrGuest(req, rawActor)
+          : { ok: false, status: 401, error: 'Vui lòng đăng nhập.' };
+      if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+      actor = guard.canonicalUsername;
+    }
+    const access = checkRoomAccess(req, room, actor);
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+    const prev = getPadSnapshot(room);
+    const nextTitle =
+      req.body?.title !== undefined ? String(req.body.title || '').trim().slice(0, 120) : prev.title;
+    const nextContent =
+      req.body?.content !== undefined ? String(req.body.content || '').slice(0, 20000) : prev.content;
+    const pad = {
+      room,
+      title: nextTitle || `Tài liệu phòng #${room}`,
+      content: nextContent,
+      updatedBy: actor,
+      updatedAt: new Date().toISOString(),
+      version: (Number(prev.version) || 0) + 1,
+    };
+    store.roomPads[room] = pad;
+    saveData(store);
+    io.to(`pad:${room}`).emit('pad:updated', { room, pad });
+    res.json({ ok: true, pad });
+  });
+
+  function attachSocket(socket) {
+    socket.on('pad:join', ({ room } = {}) => {
+      const roomName = String(room || '').trim();
+      if (!roomName) return;
+      if (typeof checkSocketRoomAccess === 'function') {
+        const access = checkSocketRoomAccess(socket, roomName);
+        if (!access.ok) {
+          socket.emit('pad:error', { room: roomName, error: access.error });
+          return;
+        }
+      }
+      const actor = String(socket.data?.username || ctx.onlineUsers?.get(socket.id)?.username || 'Khách').trim();
+      leavePadRooms(socket, roomName);
+      socket.join(`pad:${roomName}`);
+      if (!padViewers.has(roomName)) padViewers.set(roomName, new Map());
+      padViewers.get(roomName).set(socket.id, actor);
+      const pad = getPadSnapshot(roomName);
+      socket.emit('pad:state', { room: roomName, pad });
+      emitPadEditors(roomName);
+    });
+
+    socket.on('pad:leave', ({ room } = {}) => {
+      const roomName = String(room || '').trim();
+      if (!roomName) {
+        leavePadRooms(socket);
+        return;
+      }
+      const viewersMap = padViewers.get(roomName);
+      if (viewersMap && viewersMap.has(socket.id)) {
+        viewersMap.delete(socket.id);
+        if (viewersMap.size === 0) padViewers.delete(roomName);
+        else emitPadEditors(roomName);
+      }
+      socket.leave(`pad:${roomName}`);
+    });
+
+    socket.on('pad:update', ({ room, title, content } = {}) => {
+      const roomName = String(room || '').trim();
+      if (!roomName) return;
+      if (typeof checkSocketRoomAccess === 'function') {
+        const access = checkSocketRoomAccess(socket, roomName);
+        if (!access.ok) {
+          socket.emit('pad:error', { room: roomName, error: access.error });
+          return;
+        }
+      }
+      let actor = String(socket.data?.username || ctx.onlineUsers?.get(socket.id)?.username || '').trim();
+      if (typeof requireSocketOwnerOrGuest === 'function') {
+        const guard = requireSocketOwnerOrGuest(socket, actor);
+        if (!guard.ok) {
+          socket.emit('pad:error', { room: roomName, error: guard.error });
+          return;
+        }
+        actor = guard.canonicalUsername;
+      }
+      const prev = getPadSnapshot(roomName);
+      const nextTitle = title !== undefined ? String(title || '').trim().slice(0, 120) : prev.title;
+      const nextContent = content !== undefined ? String(content || '').slice(0, 20000) : prev.content;
+      const pad = {
+        room: roomName,
+        title: nextTitle || `Tài liệu phòng #${roomName}`,
+        content: nextContent,
+        updatedBy: actor || 'Thành viên',
+        updatedAt: new Date().toISOString(),
+        version: (Number(prev.version) || 0) + 1,
+      };
+      store.roomPads[roomName] = pad;
+      saveData(store);
+      socket.to(`pad:${roomName}`).emit('pad:updated', { room: roomName, pad });
+    });
+
+    socket.on('disconnect', () => {
+      leavePadRooms(socket);
+    });
+  }
+
+  // 7. Background 15-minute Event Reminder
   const checkUpcomingEvents = () => {
     const now = Date.now();
     let changed = false;
@@ -471,15 +925,13 @@ function initWorkspaceModule(app, io, ctx) {
       if (diffMs > 0 && diffMs <= 15 * 60 * 1000) {
         ev.reminded15m = true;
         changed = true;
-        if (typeof emitAppNotification === 'function') {
-          const mins = Math.max(1, Math.round(diffMs / 60000));
-          emitAppNotification(null, {
-            type: 'event',
-            title: `Sắp diễn ra (còn ${mins} phút): ${ev.title}`,
-            message: `Lịch hẹn tại #${ev.room || 'chung'} sắp bắt đầu.`,
-            tab: 'chat',
-          });
-        }
+        const mins = Math.max(1, Math.round(diffMs / 60000));
+        emitEventNotification(ev.room, {
+          type: 'event',
+          title: `Sắp diễn ra (còn ${mins} phút): ${ev.title}`,
+          message: `Lịch hẹn tại #${ev.room || 'chung'} sắp bắt đầu.`,
+          tab: 'chat',
+        });
       }
     }
     if (changed) saveData(store);
@@ -488,6 +940,7 @@ function initWorkspaceModule(app, io, ctx) {
   if (typeof eventReminderTimer.unref === 'function') eventReminderTimer.unref();
 
   return {
+    attachSocket,
     stopBackgroundTimers: () => clearInterval(eventReminderTimer),
   };
 }

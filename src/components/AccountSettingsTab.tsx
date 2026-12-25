@@ -4,7 +4,10 @@ import {
   Bell,
   BellRing,
   Camera,
+  Check,
   CheckCircle2,
+  Copy,
+  Download,
   Globe,
   ImagePlus,
   KeyRound,
@@ -15,7 +18,9 @@ import {
   QrCode,
   Save,
   Settings,
+  Share2,
   Shield,
+  Smartphone,
   Unlink,
   User,
   Webhook,
@@ -33,6 +38,15 @@ import {
   subscribeWebPush,
   unsubscribeWebPush,
 } from '../utils/notifications';
+import {
+  canInstallPwa,
+  isElectronApp,
+  isNativeAndroidApp,
+  isStandalonePwa,
+  subscribePwaInstall,
+  triggerPwaInstall,
+} from '../utils/pwa';
+import { getAppShareUrl, shareOrCopy } from '../utils/share';
 
 export interface AccountSettingsTabProps {
   apiSettings: ApiSettings;
@@ -173,10 +187,68 @@ export function AccountSettingsTab({
   const [localPushSubscribed, setLocalPushSubscribed] = useState(false);
   const [localPushBusy, setLocalPushBusy] = useState(false);
   const [pushFeedback, setPushFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [canInstall, setCanInstall] = useState(() => canInstallPwa());
+  const [apkAvailable, setApkAvailable] = useState(true);
+  const [appLinkCopied, setAppLinkCopied] = useState(false);
 
   const notifCopy = TRANSLATIONS[lang].notifications;
+  const appCopy = TRANSLATIONS[lang].appDownload;
+  const shareCopy = TRANSLATIONS[lang].share;
+  const nativeAndroid = isNativeAndroidApp();
+  const electronApp = isElectronApp();
+  const standalonePwa = isStandalonePwa();
+  const baseServerUrl = (draft.serverUrl || '').trim().replace(/\/$/, '');
+  const appShareUrl = getAppShareUrl(user?.username || undefined);
   const effectivePushSubscribed = typeof pushSubscribedProp === 'boolean' ? pushSubscribedProp : localPushSubscribed;
   const isPushBusy = Boolean(pushBusy || localPushBusy);
+
+  useEffect(() => {
+    const unsub = subscribePwaInstall((avail) => setCanInstall(avail));
+    if (baseServerUrl) {
+      fetch(`${baseServerUrl}/api/app/overview`)
+        .then((r) => (r.ok ? r.json() : fetch(`${baseServerUrl}/api/config/public`).then((r2) => (r2.ok ? r2.json() : null))))
+        .then((data) => {
+          if (data && typeof data.apkAvailable === 'boolean') {
+            setApkAvailable(data.apkAvailable);
+          }
+        })
+        .catch(() => {});
+    }
+    return unsub;
+  }, [baseServerUrl]);
+
+  const copyAppLink = async () => {
+    try {
+      await navigator.clipboard.writeText(appShareUrl);
+      setAppLinkCopied(true);
+      setTimeout(() => setAppLinkCopied(false), 2200);
+    } catch {
+      const res = await shareOrCopy({ title: 'Post Chat Click', text: appCopy.inviteCardDesc, url: appShareUrl });
+      if (res.ok) {
+        setAppLinkCopied(true);
+        setTimeout(() => setAppLinkCopied(false), 2200);
+      }
+    }
+  };
+
+  const handleShareApp = async () => {
+    const res = await shareOrCopy({
+      title: 'Post Chat Click',
+      text: appCopy.inviteCardDesc,
+      url: appShareUrl,
+    });
+    if (res.ok && res.method === 'clipboard') {
+      setAppLinkCopied(true);
+      setTimeout(() => setAppLinkCopied(false), 2200);
+    }
+  };
+
+  const handleInstallPwa = async () => {
+    const outcome = await triggerPwaInstall();
+    if (outcome === 'accepted') {
+      setStatus(appCopy.pwaInstalled);
+    }
+  };
 
   const authHeaders = (includeJson = false): Record<string, string> => {
     const headers: Record<string, string> = {};
@@ -869,6 +941,90 @@ export function AccountSettingsTab({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* App Download & Referral Hub */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
+              <Smartphone size={16} color="#38bdf8" /> {appCopy.sectionTitle}
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              {appCopy.inviteCardDesc}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {!nativeAndroid && (
+                apkAvailable ? (
+                  <a
+                    className="btn"
+                    href={`${baseServerUrl}/download/PostChatClick.apk`}
+                    target="_blank"
+                    rel="noreferrer"
+                    download="PostChatClick.apk"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <Smartphone size={14} /> {appCopy.downloadApk}
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled
+                    title={appCopy.apkUnavailable}
+                    style={{ opacity: 0.7 }}
+                  >
+                    <Smartphone size={14} /> {appCopy.apkUnavailable}
+                  </button>
+                )
+              )}
+
+              {!nativeAndroid && !electronApp && (
+                standalonePwa ? (
+                  <span className="badge badge-green" style={{ padding: '7px 10px' }}>
+                    <CheckCircle2 size={14} /> {appCopy.pwaInstalled}
+                  </span>
+                ) : canInstall ? (
+                  <button type="button" className="btn btn-success" onClick={() => void handleInstallPwa()}>
+                    <Download size={14} /> {appCopy.installPwa}
+                  </button>
+                ) : (
+                  <span
+                    className="badge"
+                    style={{
+                      padding: '6px 10px',
+                      whiteSpace: 'normal',
+                      textAlign: 'left',
+                      lineHeight: 1.35,
+                    }}
+                  >
+                    {lang === 'vi'
+                      ? 'Mở bằng Chrome / Edge / Safari để cài PWA lên màn hình chính'
+                      : 'Open in Chrome / Edge / Safari to install PWA to Home Screen'}
+                  </span>
+                )
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="input"
+                readOnly
+                aria-label={appCopy.sectionTitle}
+                value={appShareUrl}
+                style={{ flex: '1 1 220px', minWidth: 0, fontSize: 12.5 }}
+                onClick={(e) => (e.target as HTMLInputElement).select()}
+              />
+              <button type="button" className="btn btn-secondary" onClick={() => void copyAppLink()}>
+                {appLinkCopied ? <Check size={14} /> : <Copy size={14} />}
+                {appLinkCopied ? shareCopy.copied : shareCopy.copyLink}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => void handleShareApp()}>
+                <Share2 size={14} /> {appCopy.shareAppBtn}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setShowQr(true)}>
+                <QrCode size={14} /> {shareCopy.openQr}
+              </button>
             </div>
           </div>
 

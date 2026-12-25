@@ -1,3 +1,4 @@
+import './utils/pwa';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
@@ -298,10 +299,41 @@ export default function App() {
       urlMutated = true;
     }
 
+    const postParam = (params.get('post') || '').trim();
+    if (postParam) {
+      try {
+        sessionStorage.setItem('omni_pending_post', postParam);
+      } catch {
+        // ignore storage errors
+      }
+      setActiveTab('feed');
+      params.delete('post');
+      urlMutated = true;
+    }
+
+    const roomParam = (params.get('room') || '').trim();
+    if (roomParam) {
+      try {
+        sessionStorage.setItem('omni_pending_room', roomParam);
+      } catch {
+        // ignore storage errors
+      }
+      setActiveTab('chat');
+      params.delete('room');
+      urlMutated = true;
+    }
+
     if (urlMutated) {
       const remaining = params.toString();
       const nextUrl = window.location.pathname + (remaining ? `?${remaining}` : '') + window.location.hash;
       window.history.replaceState({}, '', nextUrl);
+    }
+
+    if (postParam) {
+      window.dispatchEvent(new CustomEvent('omni-open-post', { detail: { postId: postParam } }));
+    }
+    if (roomParam) {
+      window.dispatchEvent(new CustomEvent('omni-jump-room', { detail: { room: roomParam } }));
     }
 
     const onOpenProfile = (e: Event) => {

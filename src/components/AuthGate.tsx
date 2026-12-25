@@ -1,8 +1,17 @@
-import { useState } from 'react';
-import { AlertCircle, CheckCircle2, Globe, Phone, User } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertCircle, CheckCircle2, Download, Globe, Phone, Share2, Smartphone, User } from 'lucide-react';
 import { TRANSLATIONS, type Lang } from '../i18n';
 import type { UserProfile } from '../types';
 import { GoogleIcon } from './GoogleIcon';
+import {
+  canInstallPwa,
+  isElectronApp,
+  isNativeAndroidApp,
+  isStandalonePwa,
+  subscribePwaInstall,
+  triggerPwaInstall,
+} from '../utils/pwa';
+import { getAppShareUrl, shareOrCopy } from '../utils/share';
 
 interface Props {
   serverUrl: string;
@@ -23,6 +32,8 @@ export function AuthGate({
   onGuestLogin,
 }: Props) {
   const t = TRANSLATIONS[lang].auth;
+  const tApp = TRANSLATIONS[lang].appDownload;
+  const tShare = TRANSLATIONS[lang].share;
   const [mode, setMode] = useState<'social' | 'phone' | 'password'>('social');
   const [subMode, setSubMode] = useState<'register' | 'login'>('register');
   const [username, setUsername] = useState('');
@@ -36,6 +47,50 @@ export function AuthGate({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [canInstall, setCanInstall] = useState(() => canInstallPwa());
+  const [apkAvailable, setApkAvailable] = useState(true);
+  const [shareFeedback, setShareFeedback] = useState('');
+
+  const nativeAndroid = isNativeAndroidApp();
+  const electronApp = isElectronApp();
+  const standalonePwa = isStandalonePwa();
+  const showPwaInstall = canInstall && !nativeAndroid && !electronApp && !standalonePwa;
+  const baseServerUrl = (serverUrl || '').trim().replace(/\/$/, '');
+
+  useEffect(() => {
+    const unsub = subscribePwaInstall((avail) => setCanInstall(avail));
+    if (baseServerUrl) {
+      fetch(`${baseServerUrl}/api/app/overview`)
+        .then((r) => (r.ok ? r.json() : fetch(`${baseServerUrl}/api/config/public`).then((r2) => (r2.ok ? r2.json() : null))))
+        .then((data) => {
+          if (data && typeof data.apkAvailable === 'boolean') {
+            setApkAvailable(data.apkAvailable);
+          }
+        })
+        .catch(() => {});
+    }
+    return unsub;
+  }, [baseServerUrl]);
+
+  const handleInstallPwa = async () => {
+    const outcome = await triggerPwaInstall();
+    if (outcome === 'accepted') {
+      setInfo(tApp.pwaInstalled);
+    }
+  };
+
+  const handleShareApp = async () => {
+    const url = getAppShareUrl();
+    const res = await shareOrCopy({
+      title: 'Post Chat Click',
+      text: tApp.valueTagline,
+      url,
+    });
+    if (res.ok) {
+      setShareFeedback(tShare.copied);
+      setTimeout(() => setShareFeedback(''), 2400);
+    }
+  };
 
   const handleGoogle = async () => {
     if (googleOAuthReady) {
@@ -169,6 +224,21 @@ export function AuthGate({
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{t.subtitle}</div>
         </div>
 
+        <div
+          style={{
+            fontSize: 11.5,
+            color: 'var(--text-secondary)',
+            background: 'var(--bg-input)',
+            border: '1px solid var(--border)',
+            borderRadius: 10,
+            padding: '7px 10px',
+            textAlign: 'center',
+            lineHeight: 1.45,
+          }}
+        >
+          {tApp.valueTagline}
+        </div>
+
         {error && (
           <div className="badge badge-red" style={{ padding: '8px 12px', borderRadius: 8 }}>
             <AlertCircle size={14} /> {error}
@@ -258,7 +328,7 @@ export function AuthGate({
           </div>
         )}
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <button
             className="btn btn-secondary"
             style={{ width: '100%' }}
@@ -269,6 +339,51 @@ export function AuthGate({
           >
             <User size={15} /> {t.guestBtn}
           </button>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {!nativeAndroid && (
+              apkAvailable ? (
+                <a
+                  className="btn btn-secondary"
+                  href={`${baseServerUrl}/download/PostChatClick.apk`}
+                  target="_blank"
+                  rel="noreferrer"
+                  download="PostChatClick.apk"
+                  style={{ flex: '1 1 auto', fontSize: 12, padding: '6px 10px', textDecoration: 'none' }}
+                >
+                  <Smartphone size={14} /> {tApp.downloadApk}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled
+                  title={tApp.apkUnavailable}
+                  style={{ flex: '1 1 auto', fontSize: 12, padding: '6px 10px', opacity: 0.65 }}
+                >
+                  <Smartphone size={14} /> {tApp.apkUnavailable}
+                </button>
+              )
+            )}
+            {showPwaInstall && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ flex: '1 1 auto', fontSize: 12, padding: '6px 10px' }}
+                onClick={() => void handleInstallPwa()}
+              >
+                <Download size={14} /> {tApp.installPwa}
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ flex: '1 1 auto', fontSize: 12, padding: '6px 10px' }}
+              onClick={() => void handleShareApp()}
+            >
+              <Share2 size={14} /> {shareFeedback || tApp.shareAppBtn}
+            </button>
+          </div>
         </div>
       </div>
     </div>

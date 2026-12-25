@@ -17,6 +17,68 @@ const PRIORITY_RANK: Record<string, number> = {
   low: 1,
 };
 
+const DISMISSED_STORAGE_KEY = 'omni_dismissed_reminders';
+const MAX_DISMISSED_PER_USER = 100;
+
+function getUserStorageKey(username: string): string {
+  return (username || '').trim().toLowerCase() || '_guest';
+}
+
+function loadDismissedIds(username: string): Record<string, boolean> {
+  if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'function') {
+    return {};
+  }
+  try {
+    const raw = localStorage.getItem(DISMISSED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const list = (parsed as Record<string, unknown>)[getUserStorageKey(username)];
+    if (!Array.isArray(list)) return {};
+    const map: Record<string, boolean> = {};
+    for (const item of list.slice(-MAX_DISMISSED_PER_USER)) {
+      if (typeof item === 'string' && item) {
+        map[item] = true;
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+function persistDismissedId(username: string, reminderId: string): void {
+  if (
+    !reminderId ||
+    typeof localStorage === 'undefined' ||
+    typeof localStorage.getItem !== 'function' ||
+    typeof localStorage.setItem !== 'function'
+  ) {
+    return;
+  }
+  try {
+    let map: Record<string, string[]> = {};
+    const raw = localStorage.getItem(DISMISSED_STORAGE_KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          map = parsed as Record<string, string[]>;
+        }
+      } catch {
+        map = {};
+      }
+    }
+    const key = getUserStorageKey(username);
+    const prev = Array.isArray(map[key]) ? map[key].filter((x) => typeof x === 'string' && x) : [];
+    const next = [...prev.filter((id) => id !== reminderId), reminderId].slice(-MAX_DISMISSED_PER_USER);
+    map[key] = next;
+    localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota/mock errors
+  }
+}
+
 function getReminderTab(reminder: SmartReminder & { tab?: TabId }): TabId {
   return reminder.actionTab || reminder.tab || 'shop';
 }
@@ -72,7 +134,9 @@ export function SmartReminderBanner({
   onNavigateTab,
 }: SmartReminderBannerProps) {
   const [reminders, setReminders] = useState<SmartReminder[]>([]);
-  const [dismissedLocal, setDismissedLocal] = useState<Record<string, boolean>>({});
+  const [dismissedLocal, setDismissedLocal] = useState<Record<string, boolean>>(() =>
+    loadDismissedIds(username)
+  );
   const [dismissingId, setDismissingId] = useState<string | null>(null);
 
   const base = (serverUrl || '').replace(/\/$/, '');
@@ -157,9 +221,9 @@ export function SmartReminderBanner({
   }, [base, username]);
 
   useEffect(() => {
-    setDismissedLocal({});
+    setDismissedLocal(loadDismissedIds(username));
     void loadReminders();
-  }, [loadReminders]);
+  }, [loadReminders, username]);
 
   useEffect(() => {
     if (!socket?.on || !socket?.off) return;
@@ -220,6 +284,7 @@ export function SmartReminderBanner({
 
   const handleDismiss = async () => {
     const id = activeReminder.id;
+    persistDismissedId(username, id);
     setDismissedLocal((prev) => ({ ...prev, [id]: true }));
     setReminders((prev) => prev.filter((r) => r.id !== id));
     setDismissingId(id);

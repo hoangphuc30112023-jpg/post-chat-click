@@ -53,7 +53,7 @@ setInterval(() => {
   let pruned = false;
   if (Array.isArray(store.stories)) {
     const before = store.stories.length;
-    store.stories = store.stories.filter((s) => !s.expiresAt || s.expiresAt > now);
+    store.stories = store.stories.filter((s) => !s.expiresAt || new Date(s.expiresAt).getTime() > now);
     if (store.stories.length !== before) pruned = true;
   }
   if (store.notes && typeof store.notes === 'object') {
@@ -525,6 +525,14 @@ function maskKey(k) {
   return `${k.slice(0, 5)}...${k.slice(-3)}`;
 }
 
+function findApkPath() {
+  const candidates = [
+    path.join(__dirname, '..', 'PostChatClick.apk'),
+    path.join(__dirname, '..', 'releases', 'PostChatClick.apk'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
 app.get('/api/config/public', (_req, res) => {
   const gKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
   const iceServers = [
@@ -541,12 +549,25 @@ app.get('/api/config/public', (_req, res) => {
   }
   res.json({
     appVersion: APP_VERSION,
+    apkAvailable: Boolean(findApkPath()),
     aiReady: Boolean(gKey || process.env.OPENAI_API_KEY || process.env.GROQ_API_KEY),
     youtubeReady: Boolean(gKey),
     googleOAuthReady: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
     facebookOAuthReady: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
     rateLimitPerMin: 25,
     iceServers,
+  });
+});
+
+app.get('/api/app/overview', (_req, res) => {
+  res.json({
+    appName: 'Post Chat Click',
+    version: APP_VERSION,
+    apkAvailable: Boolean(findApkPath()),
+    apkUrl: '/download/PostChatClick.apk',
+    publicRoomsCount: Array.isArray(store.rooms) ? store.rooms.length : 0,
+    onlineCount: onlineUsers.size,
+    postsCount: Array.isArray(store.posts) ? store.posts.length : 0,
   });
 });
 
@@ -1820,11 +1841,7 @@ app.post('/api/notes', (req, res) => {
 
 // Direct Android APK Download
 app.get('/download/PostChatClick.apk', (req, res) => {
-  const candidates = [
-    path.join(__dirname, '..', 'PostChatClick.apk'),
-    path.join(__dirname, '..', 'releases', 'PostChatClick.apk'),
-  ];
-  const apkPath = candidates.find((p) => fs.existsSync(p));
+  const apkPath = findApkPath();
   if (!apkPath) {
     return res.status(404).json({ error: 'Chưa tìm thấy file PostChatClick.apk.' });
   }
@@ -1861,9 +1878,17 @@ app.get('/api/search', (req, res) => {
     .filter((p) => (p.content || '').toLowerCase().includes(q) || p.author.toLowerCase().includes(q))
     .slice(0, 5);
 
+  const claimedActor = canonicalAuth || String(req.query.username || '').trim();
   const notes = (store.workspaceNotes || [])
     .filter((n) => {
-      if (!n.shared && (!authLower || String(n.owner || '').toLowerCase() !== authLower)) return false;
+      const isOwner = Boolean(authLower && String(n.owner || '').toLowerCase() === authLower);
+      if (!isOwner) {
+        if (!n.shared) return false;
+        const nRoom = String(n.room || '').trim();
+        if ((nRoom.startsWith('dm:') || nRoom.startsWith('grp-')) && !checkRestRoomAccess(req, nRoom, claimedActor).ok) {
+          return false;
+        }
+      }
       const inTags = Array.isArray(n.tags) && n.tags.some((t) => String(t).toLowerCase().includes(q));
       return (
         String(n.title || '').toLowerCase().includes(q) ||
@@ -1901,12 +1926,17 @@ app.get('/api/search', (req, res) => {
         .reverse();
 
   const events = (store.events || [])
-    .filter(
-      (ev) =>
+    .filter((ev) => {
+      const evRoom = String(ev.room || '').trim();
+      if ((evRoom.startsWith('dm:') || evRoom.startsWith('grp-')) && !checkRestRoomAccess(req, evRoom, claimedActor).ok) {
+        return false;
+      }
+      return (
         String(ev.title || '').toLowerCase().includes(q) ||
         String(ev.description || '').toLowerCase().includes(q) ||
-        String(ev.room || '').toLowerCase().includes(q)
-    )
+        evRoom.toLowerCase().includes(q)
+      );
+    })
     .slice(0, 5);
 
   const messages = [];
@@ -2645,6 +2675,44 @@ app.post('/api/messages/:room', (req, res) => {
   res.status(201).json(msg);
 });
 
+app.post('/api/rooms/:room/topic', (req, res) => {
+  const room = String(req.params.room || '').trim();
+  if (!room) return res.status(400).json({ error: 'Thiếu tên phòng.' });
+  const authUser = getAuthUser(req);
+  let actor = '';
+  if (authUser) {
+    actor = resolveCanonicalUsername(authUser.username);
+  } else {
+    const rawActor = String(req.body?.username || '').trim();
+    const guard = requireOwnerOrGuest(req, rawActor);
+    if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
+    actor = guard.canonicalUsername;
+  }
+  const access = checkRestRoomAccess(req, room, actor);
+  if (!access.ok) return res.status(access.status).json({ error: access.error });
+
+  if (!store.roomTopics || typeof store.roomTopics !== 'object') {
+    store.roomTopics = {};
+  }
+  const cleanTopic = String(req.body?.topic || '').trim().slice(0, 180);
+  if (!cleanTopic) {
+    delete store.roomTopics[room];
+    saveData(store);
+    io.to(`chat:${room}`).emit('room-topic-updated', { room, topic: null });
+    return res.json({ ok: true, room, topic: null });
+  }
+
+  const entry = {
+    topic: cleanTopic,
+    updatedBy: actor,
+    updatedAt: new Date().toISOString(),
+  };
+  store.roomTopics[room] = entry;
+  saveData(store);
+  io.to(`chat:${room}`).emit('room-topic-updated', { room, topic: entry });
+  return res.json({ ok: true, room, topic: entry });
+});
+
 // Friends & Group Chat APIs
 app.get('/api/friends', (req, res) => {
   const username = resolveCanonicalUsername((req.query.username || '').toString().trim());
@@ -3014,6 +3082,7 @@ const moduleCtx = {
   requireOwnerOrGuest,
   requireSocketOwnerOrGuest,
   checkRestRoomAccess,
+  checkSocketRoomAccess: (...args) => checkSocketRoomAccess(...args),
   validateAiBaseUrl,
   DEFAULT_AI_SYSTEM_PROMPT,
   checkRateLimit,
@@ -3208,7 +3277,47 @@ io.on('connection', (socket) => {
       messages: store.messages[roomName] || [],
       pinned: (store.pinnedMessages && store.pinnedMessages[roomName]) || null,
       pinnedList: (store.pinnedMessagesList && store.pinnedMessagesList[roomName]) || (store.pinnedMessages && store.pinnedMessages[roomName] ? [store.pinnedMessages[roomName]] : []),
+      topic: (store.roomTopics && store.roomTopics[roomName]) || null,
     });
+  });
+
+  socket.on('edit-message', ({ room, messageId, text } = {}) => {
+    const roomName = String(room || '').trim();
+    if (!roomName || !messageId) return;
+    const access = checkSocketRoomAccess(socket, roomName);
+    if (!access.ok) {
+      socket.emit('room-error', { room: roomName, error: access.error });
+      return;
+    }
+    const list = store.messages[roomName] || [];
+    const targetMsg = list.find((m) => m.id === messageId);
+    if (!targetMsg) {
+      socket.emit('room-error', { room: roomName, error: 'Không tìm thấy tin nhắn.' });
+      return;
+    }
+    if (
+      targetMsg.poll ||
+      targetMsg.sticker ||
+      targetMsg.sender === 'Bot' ||
+      targetMsg.sender === 'Hệ thống'
+    ) {
+      socket.emit('room-error', { room: roomName, error: 'Không thể chỉnh sửa loại tin nhắn này.' });
+      return;
+    }
+    const guard = requireSocketOwnerOrGuest(socket, targetMsg.sender);
+    if (!guard.ok) {
+      socket.emit('room-error', { room: roomName, error: guard.error });
+      return;
+    }
+    const cleanText = String(text || '').trim().slice(0, 1000);
+    if (!cleanText) {
+      socket.emit('room-error', { room: roomName, error: 'Nội dung tin nhắn không được để trống.' });
+      return;
+    }
+    targetMsg.text = cleanText;
+    targetMsg.editedAt = new Date().toISOString();
+    saveData(store);
+    io.to(`chat:${roomName}`).emit('message-updated', targetMsg);
   });
 
   socket.on('delete-message', ({ room, messageId } = {}) => {

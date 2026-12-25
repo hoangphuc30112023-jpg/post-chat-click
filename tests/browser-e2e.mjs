@@ -233,11 +233,27 @@ const TAB_CONFIG = {
   voice: { primaryMobile: false, desktopLabels: ['voice & gọi điện', 'voice'], mobileLabels: ['gọi', 'call'] },
   games: { primaryMobile: false, desktopLabels: ['mini-games', 'mini-game'], mobileLabels: ['game', 'games'] },
   ai: { primaryMobile: false, desktopLabels: ['nhắn tin với ai', 'ai assistant'], mobileLabels: ['ai'] },
-  automation: { primaryMobile: false, desktopLabels: ['auto click & treo game', 'auto click'], mobileLabels: ['auto'] },
+  automation: { primaryMobile: false, desktopLabels: ['auto & treo ứng dụng', 'auto click & treo game', 'auto click'], mobileLabels: ['auto'] },
   shop: { primaryMobile: false, desktopLabels: ['xu shop & xếp hạng', 'xu shop'], mobileLabels: ['shop'] },
   account: { primaryMobile: false, desktopLabels: ['tài khoản & cài đặt', 'account'], mobileLabels: ['tôi', 'me'] },
   chat: { primaryMobile: true, desktopLabels: ['nhắn tin', 'chat'], mobileLabels: ['chat'] },
 };
+
+async function setReactInputValue(cdp, selector, value) {
+  return evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      setter.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`
+  );
+}
 
 async function switchToTab(cdp, viewportName, isMobile, tabKey) {
   const tab = TAB_CONFIG[tabKey];
@@ -364,7 +380,7 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
       })()`
     );
 
-    // Wait for AuthGate Guest button and click it
+    // AuthGate checks: practical value tagline + APK download/unavailable + Mời bạn bè footer
     await waitForCondition(
       cdp,
       `Array.from(document.querySelectorAll('button')).some(b => {
@@ -374,6 +390,22 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
       'AuthGate Guest button',
       8000
     );
+
+    const authGateCheck = await evalJs(
+      cdp,
+      `(() => {
+        const txt = document.body.innerText || '';
+        const hasTagline = txt.includes('Nhắn tin & Tài liệu nhóm');
+        const hasApk = txt.includes('Tải Android (.apk)') || txt.includes('APK đang được cập nhật');
+        const hasInvite = txt.includes('Mời bạn bè');
+        const noOverflow = document.documentElement.scrollWidth <= window.innerWidth + 1;
+        return { hasTagline, hasApk, hasInvite, noOverflow };
+      })()`
+    );
+    assert.ok(authGateCheck.hasTagline, `${name}: AuthGate missing practical value tagline`);
+    assert.ok(authGateCheck.hasApk, `${name}: AuthGate missing APK download / unavailable control`);
+    assert.ok(authGateCheck.hasInvite, `${name}: AuthGate missing Mời bạn bè button`);
+    assert.ok(authGateCheck.noOverflow, `${name}: AuthGate horizontal overflow`);
 
     const guestBtnText = await clickByText(cdp, 'button', ['tiếp tục với tài khoản khách', 'continue as guest']);
     assert.ok(guestBtnText, 'Failed to click Guest login button');
@@ -409,6 +441,15 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
       await switchToTab(cdp, name, isMobile, tabKey);
       await assertNoCrash(tabKey);
       await assertNoOverflow(tabKey);
+
+      if (tabKey === 'account') {
+        await waitForCondition(
+          cdp,
+          `(document.body.innerText || '').includes('Tải ứng dụng & Mời bạn bè')`,
+          'AccountSettingsTab appDownload card',
+          5000
+        );
+      }
 
       if (tabKey === 'feed') {
         const hasStoryBtn = await evalJs(
@@ -580,9 +621,135 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
     await assertNoCrash('chat-ai-companion');
     await assertNoOverflow('chat-ai-companion');
 
+    // Practical Chat checks: Topic, Message Edit, Collection Guest Guard (no 401), Invite QR, SharedPad, Events/.ICS
+    console.log(`[browser-e2e] ${name}: testing Chat practical features (Topic, Edit, Invite, SharedPad, Events .ICS)`);
+    const topicTrigger = await clickByText(cdp, 'button', ['+ đặt chủ đề phòng', 'sửa chủ đề']);
+    assert.ok(topicTrigger, `${name}: failed to open Room Topic editor`);
+    assert.ok(
+      await setReactInputValue(cdp, 'input[placeholder*="Nhập chủ đề"]', `Sprint ${name} Topic`),
+      `${name}: failed to type room topic`
+    );
+    await evalJs(
+      cdp,
+      `(() => {
+        const inp = document.querySelector('input[placeholder*="Nhập chủ đề"]');
+        const row = inp?.parentElement;
+        const btn = row ? Array.from(row.querySelectorAll('button')).find(b => (b.innerText || '').trim() === 'Lưu') : null;
+        if (btn) btn.click();
+      })()`
+    );
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes(${JSON.stringify(`Sprint ${name} Topic`)})`,
+      'Room topic saved and rendered',
+      6000
+    );
+
+    // Inline message edit on newly sent message
+    const editTrigger = await clickByText(cdp, '.msg-bubble button', ['chỉnh sửa tin nhắn']);
+    assert.ok(editTrigger, `${name}: failed to click inline message edit button`);
+    assert.ok(
+      await setReactInputValue(cdp, '.msg-bubble input.input', 'Hello AI translation edited'),
+      `${name}: failed to type edited message`
+    );
+    const editSaved = await clickByText(cdp, '.msg-bubble button', ['lưu']);
+    assert.ok(editSaved, `${name}: failed to click Lưu on message edit`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Hello AI translation edited') && (document.body.innerText || '').includes('(đã chỉnh sửa)')`,
+      'Edited message with (đã chỉnh sửa) tag',
+      6000
+    );
+
+    // Guest 1-click Collection save guard (must NOT fire HTTP 401)
+    const chatSaveColBtn = await clickByText(cdp, '.msg-bubble button', ['lưu vào bộ sưu tập']);
+    assert.ok(chatSaveColBtn, `${name}: failed to click message Save to Collection button`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Vui lòng đăng nhập để lưu vào Bộ sưu tập.')`,
+      'Chat guest collection guard toast',
+      5000
+    );
+
+    // Room Invite Link / QR modal
+    const inviteOpenBtn = await clickByText(cdp, 'button', ['mời vào phòng']);
+    assert.ok(inviteOpenBtn, `${name}: failed to open Room Invite modal`);
+    await waitForCondition(
+      cdp,
+      `Boolean(document.querySelector('[role="dialog"][aria-label="Mời bạn bè vào phòng"]'))`,
+      'Room Invite modal rendered',
+      5000
+    );
+    await assertNoOverflow('chat-invite-modal');
+    await clickByText(cdp, 'button', ['đóng hộp thoại mời']);
+    await sleep(150);
+
+    // SharedPadModal (Tài liệu nhóm)
+    const padOpenBtn = await clickByText(cdp, 'button', ['tài liệu nhóm']);
+    assert.ok(padOpenBtn, `${name}: failed to open SharedPadModal`);
+    await waitForCondition(
+      cdp,
+      `Boolean(document.querySelector('[role="dialog"][aria-label="Tài liệu nhóm realtime"]'))`,
+      'SharedPadModal rendered',
+      6000
+    );
+    assert.ok(
+      await setReactInputValue(cdp, 'input[aria-label="Tiêu đề tài liệu nhóm"]', `Pad ${name}`),
+      `${name}: failed to type SharedPad title`
+    );
+    assert.ok(
+      await setReactInputValue(cdp, 'textarea[aria-label="Nội dung tài liệu nhóm"]', `Shared pad content ${name}`),
+      `${name}: failed to type SharedPad content`
+    );
+    const padSaveBtn = await clickByText(cdp, '[role="dialog"] button', ['lưu đồng bộ']);
+    assert.ok(padSaveBtn, `${name}: failed to click Lưu đồng bộ in SharedPadModal`);
+    await waitForCondition(
+      cdp,
+      `(() => {
+        const dlg = document.querySelector('[role="dialog"][aria-label="Tài liệu nhóm realtime"]');
+        const txt = dlg ? dlg.innerText : '';
+        return txt.includes('Xuất .MD') && (txt.includes('v1') || txt.includes('v2') || txt.includes('v3') || txt.includes('Đã lưu'));
+      })()`,
+      'SharedPadModal saved & export UI visible',
+      6000
+    );
+    await assertNoOverflow('chat-shared-pad-modal');
+    await clickByText(cdp, 'button', ['đóng tài liệu nhóm']);
+    await sleep(150);
+
+    // Room Events modal + .ICS export button
+    const eventsOpenBtn = await clickByText(cdp, 'button', ['lịch hẹn']);
+    assert.ok(eventsOpenBtn, `${name}: failed to open Room Events modal`);
+    await waitForCondition(
+      cdp,
+      `Boolean(document.querySelector('[role="dialog"][aria-label="Lịch hẹn phòng"]')) && (document.body.innerText || '').includes('Xuất .ICS')`,
+      'Room Events modal with .ICS button rendered',
+      6000
+    );
+    const icsBtn = await clickByText(cdp, '[role="dialog"] button', ['xuất .ics']);
+    assert.ok(icsBtn, `${name}: failed to click Xuất .ICS button`);
+    await sleep(300);
+    await assertNoOverflow('chat-events-modal');
+    await clickByText(cdp, 'button', ['đóng lịch hẹn']);
+    await sleep(150);
+
     await switchToTab(cdp, name, isMobile, 'feed');
     await clickByText(cdp, '.tab-strip .tab-item', ['bài viết']);
     await sleep(200);
+
+    // Feed: Post share button & guest Collection save guard (no HTTP 401)
+    const feedSaveColBtn = await clickByText(cdp, 'button', ['lưu bộ sưu tập']);
+    assert.ok(feedSaveColBtn, `${name}: failed to click Feed Lưu Bộ sưu tập`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Vui lòng đăng nhập tài khoản để lưu bài viết vào Bộ sưu tập.')`,
+      'Feed guest collection guard toast',
+      5000
+    );
+    const feedShareBtn = await clickByText(cdp, 'button', ['chia sẻ']);
+    assert.ok(feedShareBtn, `${name}: failed to click Feed Chia sẻ button`);
+    await sleep(250);
+
     const feedSummaryBtn = await clickByText(cdp, 'button', ['✨ tóm tắt bảng tin', 'tóm tắt bảng tin']);
     assert.ok(feedSummaryBtn, `${name}: failed to click Feed AI summary`);
     await waitForCondition(
@@ -593,6 +760,230 @@ async function checkViewport(baseUrl, { name, width, height, isMobile }) {
     );
     await assertNoCrash('feed-ai-summary');
     await assertNoOverflow('feed-ai-summary');
+
+    // Deep-link routing checks: /?tab=feed&post=post-seed-1 and /?tab=chat&room=chung
+    console.log(`[browser-e2e] ${name}: testing deep-link routing (?tab=feed&post= & ?tab=chat&room=)`);
+    const navigateAndWaitApp = async (targetUrl) => {
+      const navLoaded = new Promise((resolve) => {
+        const timer = setTimeout(resolve, 6000);
+        cdp.on('Page.loadEventFired', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      await cdp.send('Page.navigate', { url: targetUrl });
+      await navLoaded;
+      await waitForCondition(
+        cdp,
+        `(() => {
+          const splash = Array.from(document.querySelectorAll('div')).find(d => d.style && d.style.zIndex === '200');
+          if (splash) splash.click();
+          return Boolean(document.querySelector('.app-shell'));
+        })()`,
+        `app-shell mount for ${targetUrl}`,
+        10000
+      );
+    };
+
+    await navigateAndWaitApp(`${baseUrl}/?tab=feed&post=post-seed-1`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes('Đang xem bài viết được chia sẻ') && (document.body.innerText || '').includes('Seeded post from Alice')`,
+      'Deep-link shared post banner & post rendered',
+      10000
+    );
+    await assertNoCrash('deeplink-feed-post');
+    await assertNoOverflow('deeplink-feed-post');
+    await clickByText(cdp, 'button', ['xem tất cả']);
+    await sleep(200);
+
+    await navigateAndWaitApp(`${baseUrl}/?tab=chat&room=chung`);
+    await waitForCondition(
+      cdp,
+      `Boolean(document.querySelector('input[placeholder="Nhập tin nhắn..."]')) && (document.body.innerText || '').includes('#chung')`,
+      'Deep-link chat room #chung rendered',
+      10000
+    );
+    await assertNoCrash('deeplink-chat-room');
+    await assertNoOverflow('deeplink-chat-room');
+
+    // Sign in as test_alice via AccountSettingsTab to exercise NotesModal Pin, inline Edit & + Thêm đầu việc without 401
+    console.log(`[browser-e2e] ${name}: signing in as test_alice for NotesModal (Filter, Pin, Edit, Checklist)`);
+    await switchToTab(cdp, name, isMobile, 'account');
+    await clickByText(cdp, 'button', ['tài khoản & mật khẩu']);
+    await sleep(150);
+    await evalJs(
+      cdp,
+      `(() => {
+        const btn = Array.from(document.querySelectorAll('button.btn-secondary')).find(b => (b.innerText || '').trim() === 'Đăng nhập');
+        if (btn) btn.click();
+      })()`
+    );
+    await sleep(150);
+    assert.ok(await setReactInputValue(cdp, 'input[placeholder="Tên tài khoản"]', 'test_alice'), `${name}: login username input`);
+    assert.ok(await setReactInputValue(cdp, 'input[placeholder*="Mật khẩu"]', 'Password123!'), `${name}: login password input`);
+    await evalJs(
+      cdp,
+      `(() => {
+        const btns = Array.from(document.querySelectorAll('button.btn:not(.btn-secondary)')).filter(b => (b.innerText || '').trim() === 'Đăng nhập');
+        const submit = btns[btns.length - 1];
+        if (submit) submit.click();
+      })()`
+    );
+    await waitForCondition(
+      cdp,
+      `Boolean(localStorage.getItem('omni_token')) && (document.body.innerText || '').includes('Đăng xuất')`,
+      'test_alice signed in via AccountSettingsTab',
+      8000
+    );
+
+    await switchToTab(cdp, name, isMobile, 'chat');
+    const notesOpenBtn = await clickByText(cdp, 'button', ['ghi chú']);
+    assert.ok(notesOpenBtn, `${name}: failed to open NotesModal`);
+    await waitForCondition(
+      cdp,
+      `Boolean(document.querySelector('input[placeholder="Tiêu đề ghi chú / công việc..."]'))`,
+      'NotesModal rendered',
+      6000
+    );
+    assert.ok(
+      await setReactInputValue(cdp, 'input[placeholder="Tiêu đề ghi chú / công việc..."]', `E2E Note ${name}`),
+      `${name}: failed to type Note title`
+    );
+    assert.ok(
+      await setReactInputValue(cdp, 'textarea[placeholder="Nội dung ghi chú (tùy chọn)..."]', 'E2E Note Body'),
+      `${name}: failed to type Note body`
+    );
+    await clickByText(cdp, 'button', ['lưu ghi chú']);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes(${JSON.stringify(`E2E Note ${name}`)})`,
+      'Created note visible in NotesModal',
+      6000
+    );
+
+    // Private/Shared filter
+    await clickByText(cdp, 'button', ['riêng tư']);
+    await sleep(150);
+    await clickByText(cdp, 'button', ['nhóm']);
+    await sleep(150);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes(${JSON.stringify(`E2E Note ${name}`)})`,
+      'Shared filter shows created note',
+      5000
+    );
+    await clickByText(cdp, 'button', ['tất cả']);
+    await sleep(150);
+
+    // Pin button (scoped to the created note card)
+    const pinNoteBtn = await evalJs(
+      cdp,
+      `(() => {
+        const card = Array.from(document.querySelectorAll('.modal .card')).find(c => (c.innerText || '').includes(${JSON.stringify(`E2E Note ${name}`)}));
+        const btn = card ? card.querySelector('button[aria-label="Ghim ghi chú"]') : null;
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`
+    );
+    assert.ok(pinNoteBtn, `${name}: failed to click NotesModal Pin button`);
+    await waitForCondition(
+      cdp,
+      `(() => {
+        const card = Array.from(document.querySelectorAll('.modal .card')).find(c => (c.innerText || '').includes(${JSON.stringify(`E2E Note ${name}`)}));
+        return Boolean(card && (card.innerText || '').includes('Đã ghim'));
+      })()`,
+      'Note pinned badge rendered',
+      5000
+    );
+
+    // Inline Edit (scoped to the created note card)
+    const editNoteBtn = await evalJs(
+      cdp,
+      `(() => {
+        const card = Array.from(document.querySelectorAll('.modal .card')).find(c => (c.innerText || '').includes(${JSON.stringify(`E2E Note ${name}`)}));
+        const btn = card ? card.querySelector('button[aria-label="Sửa ghi chú"]') : null;
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`
+    );
+    assert.ok(editNoteBtn, `${name}: failed to click Sửa ghi chú button`);
+    await waitForCondition(
+      cdp,
+      `Boolean(document.querySelector('input[placeholder="Tiêu đề ghi chú..."]'))`,
+      'Note inline edit form rendered',
+      5000
+    );
+    assert.ok(
+      await setReactInputValue(cdp, 'input[placeholder="Tiêu đề ghi chú..."]', `E2E Note Edited ${name}`),
+      `${name}: failed to edit Note title`
+    );
+    await evalJs(
+      cdp,
+      `(() => {
+        const inp = document.querySelector('input[placeholder="Tiêu đề ghi chú..."]');
+        const box = inp?.parentElement;
+        const saveBtn = box ? Array.from(box.querySelectorAll('button')).find(b => (b.innerText || '').includes('Lưu')) : null;
+        if (saveBtn) saveBtn.click();
+      })()`
+    );
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes(${JSON.stringify(`E2E Note Edited ${name}`)})`,
+      'Edited note title saved',
+      6000
+    );
+
+    // + Thêm đầu việc (scoped to the edited note card)
+    assert.ok(
+      await evalJs(
+        cdp,
+        `(() => {
+          const card = Array.from(document.querySelectorAll('.modal .card')).find(c => (c.innerText || '').includes(${JSON.stringify(`E2E Note Edited ${name}`)}));
+          const el = card ? card.querySelector('input[placeholder="+ Thêm đầu việc..."]') : null;
+          if (!el) return false;
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(el, ${JSON.stringify(`Task ${name}`)});
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })()`
+      ),
+      `${name}: failed to type + Thêm đầu việc`
+    );
+    const addTaskBtn = await evalJs(
+      cdp,
+      `(() => {
+        const card = Array.from(document.querySelectorAll('.modal .card')).find(c => (c.innerText || '').includes(${JSON.stringify(`E2E Note Edited ${name}`)}));
+        const btn = card ? card.querySelector('button[title="Thêm đầu việc"]') : null;
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`
+    );
+    assert.ok(addTaskBtn, `${name}: failed to click Thêm đầu việc button`);
+    await waitForCondition(
+      cdp,
+      `(document.body.innerText || '').includes(${JSON.stringify(`Task ${name}`)})`,
+      'Quick checklist item added',
+      6000
+    );
+    await assertNoOverflow('notes-modal');
+
+    // Clean up created note so subsequent viewports stay isolated
+    await evalJs(
+      cdp,
+      `(() => {
+        const card = Array.from(document.querySelectorAll('.modal .card')).find(c => (c.innerText || '').includes(${JSON.stringify(`E2E Note Edited ${name}`)}));
+        const btn = card ? card.querySelector('button[aria-label="Xóa ghi chú"]') : null;
+        if (btn) btn.click();
+      })()`
+    );
+    await sleep(150);
+    await clickByText(cdp, 'button', ['đóng ghi chú']);
+    await sleep(150);
 
     await switchToTab(cdp, name, isMobile, 'ai');
     await waitForCondition(
@@ -728,6 +1119,19 @@ async function main() {
   try {
     srv = await startTestServer({ nodeArgs: ['--jitless'] });
     console.log(`[browser-e2e] Test server listening at ${srv.baseUrl}`);
+
+    // Seed a room event in #chung so Room Events modal & .ICS export can be tested cleanly in guest mode
+    const seedEvRes = await jsonFetch(`${srv.baseUrl}/api/events`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${srv.tokens.alice}` },
+      body: {
+        title: 'E2E Seeded Meeting',
+        description: 'Demo meeting for ICS export',
+        room: 'chung',
+        startsAt: new Date(Date.now() + 3600_000).toISOString(),
+      },
+    });
+    assert.equal(seedEvRes.status, 200, 'Failed to seed E2E room event');
 
     await checkViewport(srv.baseUrl, { name: 'Desktop', width: 1280, height: 800, isMobile: false });
     await checkViewport(srv.baseUrl, { name: 'Mobile', width: 390, height: 844, isMobile: true });
