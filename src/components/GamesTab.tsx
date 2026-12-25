@@ -86,7 +86,7 @@ type RpsChoice = 'rock' | 'paper' | 'scissors';
 
 const BET_OPTIONS = [0, 10, 25, 50];
 const REFLEX_DURATION_MS = 5000;
-const MEMORY_EMOJIS = ['🔥', '⚡', '💎', '🚀', '🎮', '👑', '🐉', '🌈'];
+const MEMORY_EMOJIS = ['♠', '♥', '♦', '♣', '★', '◆', '▲', '●'];
 
 interface MemoryCard {
   id: number;
@@ -524,9 +524,9 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
               <Gamepad2 size={22} />
             </div>
             <div>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>Mini-Game Tương Tác</div>
+              <div style={{ fontSize: 16, fontWeight: 700 }}>Trò chơi</div>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                Thắng PvP nhận gấp đôi Xu cược • Chơi Solo & Bot nhận Xu mỗi ngày
+                Caro, Oẳn tù tì, Phản xạ &amp; Lật thẻ
               </div>
             </div>
           </div>
@@ -567,7 +567,7 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
                 width: `${dailyPct}%`,
                 height: '100%',
                 borderRadius: 99,
-                background: dailyPct >= 100 ? 'var(--warning)' : 'linear-gradient(90deg, #3b82f6, #22c55e)',
+                background: dailyPct >= 100 ? 'var(--warning)' : 'var(--accent)',
                 transition: 'width 0.25s ease',
               }}
             />
@@ -920,13 +920,12 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
                 width: 210,
                 height: 210,
                 borderRadius: '50%',
-                border: '4px solid rgba(56, 189, 248, 0.7)',
-                background: 'radial-gradient(circle at 30% 30%, #3b82f6, #1d4ed8)',
+                border: '3px solid var(--border-bright)',
+                background: 'var(--accent)',
                 color: '#fff',
                 fontSize: 24,
                 fontWeight: 800,
                 cursor: 'pointer',
-                boxShadow: '0 0 36px rgba(59, 130, 246, 0.45)',
                 userSelect: 'none',
               }}
             >
@@ -942,7 +941,7 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
           {reflexResult && (
             <div className="badge badge-green" style={{ padding: '8px 14px', fontSize: 13.5 }}>
               Kết quả: {reflexResult.score} clicks ({reflexResult.cps} CPS) • +{reflexResult.reward} Xu{' '}
-              {reflexResult.isNewBest ? '🏆 KỶ LỤC MỚI!' : ''}
+              {reflexResult.isNewBest ? '· Kỷ lục mới!' : ''}
             </div>
           )}
         </div>
@@ -953,7 +952,7 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center' }}>
           <div style={{ width: '100%', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <div>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>🃏 Lật thẻ trí nhớ (4x4)</div>
+              <div style={{ fontSize: 16, fontWeight: 700 }}>Lật thẻ trí nhớ (4x4)</div>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                 Tìm đủ 8 cặp thẻ giống nhau nhanh nhất! Kỷ lục:{' '}
                 <strong>{stats.memoryBestMs > 0 ? `${(stats.memoryBestMs / 1000).toFixed(1)}s` : 'Chưa có'}</strong>
@@ -1008,7 +1007,7 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
                     transition: 'transform 0.15s ease',
                   }}
                 >
-                  {revealed ? card.emoji : '❓'}
+                  {revealed ? card.emoji : ''}
                 </button>
               );
             })}
@@ -1018,7 +1017,7 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
           {memoryResult && (
             <div className="badge badge-green" style={{ padding: '8px 14px', fontSize: 13.5 }}>
               Hoàn thành: {memoryResult.moves} lượt • {(memoryResult.durationMs / 1000).toFixed(1)}s • +{memoryResult.reward} Xu{' '}
-              {memoryResult.isNewBest ? '🏆 KỶ LỤC MỚI!' : ''}
+              {memoryResult.isNewBest ? '· Kỷ lục mới!' : ''}
             </div>
           )}
         </div>
@@ -1028,7 +1027,7 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
       {subTab === 'dice' && (
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontWeight: 700, fontSize: 15.5, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Dices size={18} color="#38bdf8" /> Xúc xắc May Mắn (Thắng x2 Lớn/Nhỏ · x5 Số chính xác)
+            <Dices size={18} color="var(--accent)" /> Xúc xắc (Lớn/Nhỏ x2 · Đúng số x5)
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Cược:</span>
