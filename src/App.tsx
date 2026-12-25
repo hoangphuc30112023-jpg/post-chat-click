@@ -12,7 +12,6 @@ import {
   MessageCircle,
   MoreHorizontal,
   Newspaper,
-  Palette,
   PhoneCall,
   PhoneIncoming,
   PhoneOff,
@@ -148,10 +147,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
   const [theme, setTheme] = useState<'dark' | 'light' | 'neon' | 'emerald'>(() => {
-    if (localStorage.getItem('omni_ui_v3_clean') !== '1') {
-      localStorage.setItem('omni_ui_v3_clean', '1');
+    if (localStorage.getItem('omni_ui_v4_clean') !== '1') {
+      localStorage.setItem('omni_ui_v4_clean', '1');
       if (localStorage.getItem('omni_theme') === 'neon') localStorage.setItem('omni_theme', 'dark');
       localStorage.setItem('omni_anim_bg', '0');
+      localStorage.setItem('omni_accent', '#2d88ff');
     }
     return (localStorage.getItem('omni_theme') as 'dark' | 'light' | 'neon' | 'emerald') || 'dark';
   });
@@ -205,7 +205,6 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [showOnboarding, setShowOnboarding] = useState(() => localStorage.getItem('omni_onboarding_done') !== '1');
   const [showMobileSearch, setShowMobileSearch] = useState(false);
-  const [themeToast, setThemeToast] = useState('');
   const [incomingCall, setIncomingCall] = useState<IncomingCallPayload | null>(null);
   const [pendingAcceptedCall, setPendingAcceptedCall] = useState<IncomingCallPayload | null>(null);
 
@@ -220,20 +219,6 @@ export default function App() {
     setTheme(next);
     localStorage.setItem('omni_theme', next);
     document.documentElement.setAttribute('data-theme', next);
-  };
-
-  const cycleTheme = () => {
-    const order: Array<'dark' | 'neon' | 'emerald' | 'light'> = ['dark', 'neon', 'emerald', 'light'];
-    const labels: Record<'dark' | 'neon' | 'emerald' | 'light', string> = {
-      dark: 'Midnight Dark',
-      neon: 'Cyberpunk Neon',
-      emerald: 'Emerald Gaming',
-      light: 'Clean Light',
-    };
-    const next = order[(order.indexOf(theme) + 1) % order.length];
-    changeTheme(next);
-    setThemeToast(`Giao diện: ${labels[next]}`);
-    window.setTimeout(() => setThemeToast(''), 1800);
   };
 
   const changeAccent = (hex: string) => {
@@ -1196,15 +1181,6 @@ export default function App() {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', position: 'relative' }}>
             <button
               className="ghost-btn"
-              style={{ padding: '6px 8px' }}
-              title={`Đổi giao diện (${theme})`}
-              aria-label="Đổi giao diện Theme"
-              onClick={cycleTheme}
-            >
-              <Palette size={16} />
-            </button>
-            <button
-              className="ghost-btn"
               style={{ position: 'relative', padding: '6px 8px' }}
               title={notifCopy.title}
               aria-label={notifCopy.title}
@@ -1320,7 +1296,7 @@ export default function App() {
               </div>
             )}
 
-            {userCoins !== null && (
+            {userCoins !== null && (activeTab === 'shop' || activeTab === 'games') && (
               <button
                 className="ghost-btn"
                 title="Xu Shop & Nhiệm vụ"
@@ -1390,11 +1366,6 @@ export default function App() {
                   ))}
                 </div>
               )}
-            </div>
-          )}
-          {themeToast && (
-            <div className="badge" style={{ position: 'fixed', top: 60, right: 16, zIndex: 95, background: 'var(--bg-card-solid)', border: '1px solid var(--accent)', padding: '6px 12px', boxShadow: '0 8px 24px rgba(0,0,0,0.4)' }}>
-              🎨 {themeToast}
             </div>
           )}
           {!isOnline && !offlineBannerDismissed && (

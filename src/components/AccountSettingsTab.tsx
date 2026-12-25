@@ -757,22 +757,17 @@ export function AccountSettingsTab({
   return (
     <div style={{ width: '100%', maxWidth: 860, minWidth: 0, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Sub-navigation */}
-      <div className="card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <button className={`btn ${section === 'account' ? '' : 'btn-secondary'}`} onClick={() => setSection('account')}>
-          <User size={15} /> Tài khoản & Liên kết
+      <div className="tab-strip">
+        <button className={`tab-item ${section === 'account' ? 'active' : ''}`} onClick={() => setSection('account')}>
+          <User size={15} /> Tài khoản
         </button>
-        <button className={`btn ${section === 'settings' ? '' : 'btn-secondary'}`} onClick={() => setSection('settings')}>
-          <Settings size={15} /> Cài đặt & API Hub
+        <button className={`tab-item ${section === 'settings' ? 'active' : ''}`} onClick={() => setSection('settings')}>
+          <Settings size={15} /> Cài đặt
         </button>
         {user?.isAdmin && (
-          <button className={`btn ${section === 'admin' ? '' : 'btn-secondary'}`} onClick={() => { setSection('admin'); loadAdminReports(); }}>
+          <button className={`tab-item ${section === 'admin' ? 'active' : ''}`} onClick={() => { setSection('admin'); loadAdminReports(); }}>
             <Shield size={15} /> Quản trị
           </button>
-        )}
-        {serverAiReady && (
-          <span className="badge badge-green" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>
-            <CheckCircle2 size={13} /> Server API Ready
-          </span>
         )}
       </div>
 
@@ -791,49 +786,50 @@ export function AccountSettingsTab({
         <>
           {/* Avatar */}
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-              <AvatarView avatar={user?.avatar || avatar} name={user ? user.username : draft.guestName} size={64} />
-              <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <AvatarView avatar={user?.avatar || avatar} name={user ? user.username : draft.guestName} size={56} />
+              <div style={{ flex: 1, minWidth: 160 }}>
                 <div style={{ fontWeight: 700, fontSize: 16 }}>
                   {user ? user.username : draft.guestName}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', wordBreak: 'break-all' }}>
                   {user ? (user.email || user.linkedAccounts?.phone || 'Đã đăng nhập') : 'Chế độ Khách (chưa đăng nhập)'}
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button className="btn btn-secondary" onClick={openCamera}>
-                    <Camera size={14} /> Chụp ảnh
-                  </button>
-                  <button className="btn btn-secondary" onClick={() => fileInputRef.current?.click()}>
-                    <ImagePlus size={14} /> Chọn ảnh / GIF từ ĐT
-                  </button>
-                  <button className="btn btn-secondary" onClick={() => setShowQr(true)}>
-                    <QrCode size={14} /> Mã QR kết bạn
-                  </button>
-                  <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFilePick} />
-                  <input ref={cameraCaptureRef} type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={handleFilePick} />
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center', width: '100%' }}>
-                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', width: '100%' }}>Avatar động:</span>
-                  {Object.entries(ANIMATED_AVATAR_PRESETS).map(([key, preset]) => (
-                    <button
-                      key={key}
-                      className={`ghost-btn ${(user?.avatar || avatar) === key ? 'active' : ''}`}
-                      style={{ padding: '4px 9px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
-                      onClick={() => applyNewAvatar(key)}
-                    >
-                      <span className="avatar-anim-bg" style={{ width: 12, height: 12, borderRadius: '50%', background: preset.gradient, display: 'inline-block' }} />
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
               </div>
-
-            {user && (
-                <button className="btn btn-danger" onClick={onLogout}>
+              {user && (
+                <button className="btn btn-danger" style={{ padding: '6px 12px', fontSize: 12.5 }} onClick={onLogout}>
                   <LogOut size={14} /> Đăng xuất
                 </button>
               )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button className="btn btn-secondary" style={{ padding: '6px 11px', fontSize: 12.5 }} onClick={openCamera}>
+                <Camera size={14} /> Chụp ảnh
+              </button>
+              <button className="btn btn-secondary" style={{ padding: '6px 11px', fontSize: 12.5 }} onClick={() => fileInputRef.current?.click()}>
+                <ImagePlus size={14} /> Chọn ảnh / GIF
+              </button>
+              <button className="btn btn-secondary" style={{ padding: '6px 11px', fontSize: 12.5 }} onClick={() => setShowQr(true)}>
+                <QrCode size={14} /> Mã QR
+              </button>
+              <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleFilePick} />
+              <input ref={cameraCaptureRef} type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={handleFilePick} />
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginRight: 4 }}>Avatar màu:</span>
+              {Object.entries(ANIMATED_AVATAR_PRESETS).map(([key, preset]) => (
+                <button
+                  key={key}
+                  className={`ghost-btn ${(user?.avatar || avatar) === key ? 'active' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap', border: '1px solid var(--border)' }}
+                  onClick={() => applyNewAvatar(key)}
+                >
+                  <span className="avatar-anim-bg" style={{ width: 11, height: 11, borderRadius: '50%', background: preset.gradient, display: 'inline-block' }} />
+                  {preset.label}
+                </button>
+              ))}
             </div>
 
             {cameraOpen && (
