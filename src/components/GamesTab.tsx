@@ -502,7 +502,7 @@ export function GamesTab({ serverUrl, username, avatar: _avatar, socket }: Games
   const activeMatchesSubTab = activeRoom && activeRoom.gameType === subTab;
 
   return (
-    <div style={{ maxWidth: 1020, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={{ width: '100%', maxWidth: 1020, minWidth: 0, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Top Stats & Daily Xu Cap */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
