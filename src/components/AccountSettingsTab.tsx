@@ -842,21 +842,6 @@ export function AccountSettingsTab({
               </div>
             )}
 
-            {/* Daily Check-in & Gamification */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 12 }}>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-                  Huy hiệu: <span style={{ color: 'var(--accent)' }}>{gamification.badge}</span> · {gamification.points} điểm
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Chuỗi điểm danh: {gamification.streak} ngày
-                </div>
-              </div>
-              <button className={`btn ${gamification.checkedInToday ? 'btn-secondary' : 'btn-success'}`} disabled={gamification.checkedInToday} onClick={doDailyCheckIn}>
-                {gamification.checkedInToday ? 'Đã điểm danh hôm nay' : 'Điểm danh nhận +20 điểm'}
-              </button>
-            </div>
-
             {/* Profile Stats */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12, textAlign: 'center' }}>
               <div><div style={{ fontWeight: 700, fontSize: 16 }}>{stats.postsCount}</div><div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Bài viết</div></div>
@@ -867,7 +852,7 @@ export function AccountSettingsTab({
 
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>Trạng thái:</span>
-              {['Đang rảnh', 'Đang chơi game', 'Đang treo máy', 'Bận'].map((st) => (
+              {['Đang rảnh', 'Đang làm việc', 'Bận'].map((st) => (
                 <button
                   key={st}
                   className={`ghost-btn ${userStatus === st ? 'active' : ''}`}
@@ -884,60 +869,73 @@ export function AccountSettingsTab({
                 <input
                   className="input"
                   style={{ flex: 1, minWidth: 160 }}
-                  placeholder="Viết tiểu sử (Bio) giới thiệu bản thân..."
+                  placeholder="Giới thiệu ngắn về bạn..."
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                 />
-                <button className="btn btn-secondary" style={{ whiteSpace: 'nowrap' }} onClick={saveBio}>Lưu Bio</button>
+                <button className="btn btn-secondary" style={{ whiteSpace: 'nowrap' }} onClick={saveBio}>Lưu</button>
               </div>
             )}
 
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <span style={{ fontWeight: 700, fontSize: 13.5 }}>Linh thú biểu thị cảm xúc</span>
-                <MoodMascot mascot={mascot} size={34} showLabel />
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {MASCOT_PETS.map((p) => (
-                  <button
-                    key={p.id}
-                    className={`ghost-btn ${mascot.pet === p.id ? 'active' : ''}`}
-                    style={{ padding: '4px 9px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 8 }}
-                    onClick={async () => {
-                      const next = { ...mascot, pet: p.id };
-                      setMascot(next);
-                      await fetch(`${draft.serverUrl}/api/mascots`, {
-                        method: 'POST',
-                        headers: authHeaders(true),
-                        body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
-                      });
-                    }}
-                  >
-                    {p.label}
+            <details style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Điểm danh &amp; Biểu tượng cảm xúc ({gamification.points} điểm)
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    Huy hiệu: <strong>{gamification.badge}</strong> · Chuỗi {gamification.streak} ngày
+                  </div>
+                  <button className={`btn ${gamification.checkedInToday ? 'btn-secondary' : 'btn-success'}`} style={{ padding: '5px 10px', fontSize: 12 }} disabled={gamification.checkedInToday} onClick={doDailyCheckIn}>
+                    {gamification.checkedInToday ? 'Đã điểm danh hôm nay' : 'Điểm danh +20 điểm'}
                   </button>
-                ))}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <span style={{ fontWeight: 600, fontSize: 12.5 }}>Biểu tượng tâm trạng</span>
+                  <MoodMascot mascot={mascot} size={30} showLabel />
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {MASCOT_PETS.map((p) => (
+                    <button
+                      key={p.id}
+                      className={`ghost-btn ${mascot.pet === p.id ? 'active' : ''}`}
+                      style={{ padding: '4px 9px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 8 }}
+                      onClick={async () => {
+                        const next = { ...mascot, pet: p.id };
+                        setMascot(next);
+                        await fetch(`${draft.serverUrl}/api/mascots`, {
+                          method: 'POST',
+                          headers: authHeaders(true),
+                          body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
+                        });
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {MASCOT_MOODS.map((m) => (
+                    <button
+                      key={m.id}
+                      className={`ghost-btn ${mascot.mood === m.id ? 'active' : ''}`}
+                      style={{ padding: '4px 9px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 8 }}
+                      onClick={async () => {
+                        const next = { ...mascot, mood: m.id };
+                        setMascot(next);
+                        await fetch(`${draft.serverUrl}/api/mascots`, {
+                          method: 'POST',
+                          headers: authHeaders(true),
+                          body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
+                        });
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {MASCOT_MOODS.map((m) => (
-                  <button
-                    key={m.id}
-                    className={`ghost-btn ${mascot.mood === m.id ? 'active' : ''}`}
-                    style={{ padding: '4px 9px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 8 }}
-                    onClick={async () => {
-                      const next = { ...mascot, mood: m.id };
-                      setMascot(next);
-                      await fetch(`${draft.serverUrl}/api/mascots`, {
-                        method: 'POST',
-                        headers: authHeaders(true),
-                        body: JSON.stringify({ username: user ? user.username : draft.guestName, ...next }),
-                      });
-                    }}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            </details>
           </div>
 
           {/* App Download & Referral Hub */}

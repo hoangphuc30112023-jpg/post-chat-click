@@ -2282,45 +2282,21 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
           >
             <Timer size={14} /> {selfDestruct ? 'Tự hủy 30s: Bật' : 'Tự hủy 30s'}
           </button>
-          <button
-            className="btn btn-secondary"
-            style={{ padding: '4px 8px', fontSize: 12 }}
-            onClick={() => setInput((prev) => (prev.endsWith('@') ? prev : `${prev}@`))}
-            title="Nhắc tên bạn bè"
-          >
-            <AtSign size={13} /> Tag
+          <button className="ghost-btn" style={{ padding: '5px 7px' }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
+            <ImagePlus size={16} />
+          </button>
+          <button className="ghost-btn" style={{ padding: '5px 7px' }} onClick={() => fileInputRef.current?.click()} title="Đính kèm tệp (PDF, TXT, DOCX, ZIP)">
+            <Paperclip size={16} />
+          </button>
+          <button className="ghost-btn" style={{ padding: '5px 7px' }} onClick={sendLocation} disabled={locSending} title="Gửi vị trí đang đứng">
+            <MapPin size={16} color={locSending ? '#facc15' : undefined} />
+          </button>
+          <button className="ghost-btn" style={{ padding: '5px 7px' }} onClick={sendQuickPoll} title="Tạo bình chọn">
+            <BarChart3 size={16} />
           </button>
           <button
-            className="btn btn-secondary"
-            style={{ padding: '4px 8px', fontSize: 12 }}
-            onClick={createCoinDrop}
-            title="Thả Lì xì Xu cho cả phòng"
-          >
-            Lì xì Xu
-          </button>
-          <button
-            className={`btn ${showQuickTools ? '' : 'btn-secondary'}`}
-            style={{ padding: '4px 8px', fontSize: 12 }}
-            onClick={() => setShowQuickTools((v) => !v)}
-            title="Emoji nhanh & Lệnh (/dice, /rps, /ai, /poll)"
-          >
-            <Plus size={13} /> Emoji &amp; Lệnh
-          </button>
-          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => imgInputRef.current?.click()} title="Gửi ảnh">
-            <ImagePlus size={14} />
-          </button>
-          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => fileInputRef.current?.click()} title="Đính kèm tệp (PDF, TXT, DOCX, ZIP)">
-            <Paperclip size={14} />
-          </button>
-          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={sendLocation} disabled={locSending} title="Gửi vị trí đang đứng">
-            <MapPin size={14} color={locSending ? '#facc15' : undefined} />
-          </button>
-          <button className="btn btn-secondary" style={{ padding: '4px 8px', fontSize: 12 }} onClick={sendQuickPoll} title="Tạo bình chọn">
-            <BarChart3 size={14} />
-          </button>
-          <button
-            className="btn btn-secondary"
-            style={{ padding: '4px 8px', fontSize: 12 }}
+            className="ghost-btn"
+            style={{ padding: '5px 7px' }}
             onClick={() => {
               setSchedError('');
               void loadScheduledMessages();
@@ -2328,25 +2304,25 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
             }}
             title="Hẹn giờ gửi tin nhắn"
           >
-            <Clock size={14} />
+            <Clock size={16} />
           </button>
           <input ref={imgInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageSend} />
           <input ref={fileInputRef} type="file" accept=".pdf,.txt,.docx,.zip,image/*" style={{ display: 'none' }} onChange={handleFileSend} />
           <button
-            className={`btn ${recording ? 'btn-danger' : 'btn-secondary'}`}
-            style={{ padding: '4px 8px', fontSize: 12 }}
+            className={`ghost-btn ${recording ? 'active' : ''}`}
+            style={{ padding: '5px 7px', color: recording ? '#ef4444' : undefined }}
             onClick={toggleVoiceRecord}
             title="Ghi âm tin nhắn thoại"
           >
-            {recording ? <Square size={14} /> : <Mic size={14} />}
+            {recording ? <Square size={16} /> : <Mic size={16} />}
           </button>
           <button
-            className="btn btn-secondary"
-            style={{ padding: '4px 8px', fontSize: 12 }}
-            onClick={() => setShowWhiteboard(true)}
-            title="Mở bảng vẽ chung realtime"
+            className={`ghost-btn ${showQuickTools ? 'active' : ''}`}
+            style={{ padding: '5px 7px' }}
+            onClick={() => setShowQuickTools((v) => !v)}
+            title="Thêm công cụ (Emoji, Tag, Tự hủy, Bảng vẽ, Lì xì)"
           >
-            🎨 Bảng vẽ
+            <Plus size={16} />
           </button>
         </div>
 
@@ -2376,6 +2352,36 @@ export function ChatTab({ socket, serverUrl, username, onlineUsers, onOpenVoice,
                 {cmd.label}
               </button>
             ))}
+            <button
+              className="ghost-btn"
+              style={{ padding: '3px 7px', fontSize: 11.5 }}
+              onClick={() => {
+                setInput((prev) => (prev.endsWith('@') ? prev : `${prev}@`));
+                setShowQuickTools(false);
+              }}
+            >
+              <AtSign size={12} /> Tag
+            </button>
+            <button
+              className="ghost-btn"
+              style={{ padding: '3px 7px', fontSize: 11.5 }}
+              onClick={() => {
+                setShowWhiteboard(true);
+                setShowQuickTools(false);
+              }}
+            >
+              Bảng vẽ
+            </button>
+            <button
+              className="ghost-btn"
+              style={{ padding: '3px 7px', fontSize: 11.5 }}
+              onClick={() => {
+                createCoinDrop();
+                setShowQuickTools(false);
+              }}
+            >
+              Lì xì Xu
+            </button>
           </div>
         )}
 

@@ -147,15 +147,15 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
   const [theme, setTheme] = useState<'dark' | 'light' | 'neon' | 'emerald'>(() => {
-    if (localStorage.getItem('omni_ui_v4_clean') !== '1') {
-      localStorage.setItem('omni_ui_v4_clean', '1');
-      if (localStorage.getItem('omni_theme') === 'neon') localStorage.setItem('omni_theme', 'dark');
+    if (localStorage.getItem('omni_ui_v5_clean') !== '1') {
+      localStorage.setItem('omni_ui_v5_clean', '1');
+      localStorage.setItem('omni_theme', 'light');
       localStorage.setItem('omni_anim_bg', '0');
-      localStorage.setItem('omni_accent', '#2d88ff');
+      localStorage.setItem('omni_accent', '#0866ff');
     }
-    return (localStorage.getItem('omni_theme') as 'dark' | 'light' | 'neon' | 'emerald') || 'dark';
+    return (localStorage.getItem('omni_theme') as 'dark' | 'light' | 'neon' | 'emerald') || 'light';
   });
-  const [accentColor, setAccentColor] = useState(() => localStorage.getItem('omni_accent') || '#2d88ff');
+  const [accentColor, setAccentColor] = useState(() => localStorage.getItem('omni_accent') || '#0866ff');
   const [animatedBg, setAnimatedBg] = useState(() => localStorage.getItem('omni_anim_bg') === '1');
   const [profileTarget, setProfileTarget] = useState<string | null>(null);
   const [userStatus, setUserStatus] = useState(() => localStorage.getItem('omni_status') || 'Đang rảnh');

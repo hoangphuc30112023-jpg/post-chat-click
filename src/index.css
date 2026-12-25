@@ -47,18 +47,28 @@
 }
 
 [data-theme="light"] {
-  --bg-app: #eef2f7;
-  --bg-sidebar: rgba(255, 255, 255, 0.86);
-  --bg-card: rgba(255, 255, 255, 0.86);
+  --bg-app: #f0f2f5;
+  --bg-sidebar: #ffffff;
+  --bg-card: #ffffff;
   --bg-card-solid: #ffffff;
   --bg-card-hover: #f2f4f7;
-  --bg-input: rgba(240, 242, 245, 0.9);
-  --border: #dfe3e8;
-  --border-bright: #cbd5e1;
-  --text-primary: #0f172a;
-  --text-secondary: #64748b;
-  --accent: #1877f2;
-  --accent-hover: #166fe5;
+  --bg-input: #f0f2f5;
+  --border: #e4e6eb;
+  --border-bright: #ced0d4;
+  --text-primary: #050505;
+  --text-secondary: #65676b;
+  --accent: #0866ff;
+  --accent-hover: #0055d4;
+}
+
+[data-theme="light"] .card {
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .nav-btn:hover,
+[data-theme="light"] .ghost-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
 }
 
 [data-theme="light"] .msg-bubble {
