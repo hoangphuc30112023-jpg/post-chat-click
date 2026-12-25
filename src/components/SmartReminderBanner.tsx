@@ -263,8 +263,14 @@ export function SmartReminderBanner({
   }, [socket, username, loadReminders]);
 
   const visibleReminders = useMemo(
-    () => reminders.filter((r) => r && r.id && !dismissedLocal[r.id]),
-    [reminders, dismissedLocal]
+    () =>
+      reminders.filter((r) => {
+        if (!r || !r.id || dismissedLocal[r.id]) return false;
+        const isPractical = r.type === 'event' || r.type === 'note';
+        if (!isPractical && activeTab !== 'shop' && activeTab !== 'games') return false;
+        return true;
+      }),
+    [reminders, dismissedLocal, activeTab]
   );
 
   const activeReminder = useMemo(() => {

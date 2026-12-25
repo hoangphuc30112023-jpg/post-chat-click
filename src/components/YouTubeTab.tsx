@@ -283,18 +283,18 @@ export function YouTubeTab({
   return (
     <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Mode Switcher */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button className={`btn ${mediaMode === 'youtube' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('youtube')}>
-          <Youtube size={15} /> Xem YouTube Chung
+      <div className="tab-strip">
+        <button className={`tab-item ${mediaMode === 'youtube' ? 'active' : ''}`} onClick={() => setMediaMode('youtube')}>
+          <Youtube size={15} /> YouTube
         </button>
-        <button className={`btn ${mediaMode === 'karaoke' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('karaoke')}>
-          <Mic size={15} /> Phòng Karaoke
+        <button className={`tab-item ${mediaMode === 'karaoke' ? 'active' : ''}`} onClick={() => setMediaMode('karaoke')}>
+          <Mic size={15} /> Karaoke
         </button>
-        <button className={`btn ${mediaMode === 'music' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('music')}>
-          <Music size={15} /> Phòng Nghe Nhạc Chung
+        <button className={`tab-item ${mediaMode === 'music' ? 'active' : ''}`} onClick={() => setMediaMode('music')}>
+          <Music size={15} /> Nghe nhạc
         </button>
-        <button className={`btn ${mediaMode === 'video' ? '' : 'btn-secondary'}`} onClick={() => setMediaMode('video')}>
-          <Film size={15} /> Xem Phim MP4 Chung
+        <button className={`tab-item ${mediaMode === 'video' ? 'active' : ''}`} onClick={() => setMediaMode('video')}>
+          <Film size={15} /> Phim MP4
         </button>
       </div>
 
@@ -590,28 +590,32 @@ export function YouTubeTab({
       ) : (
         <>
       {/* Search Bar */}
-      <div className="card" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Youtube size={22} color="#ef4444" />
-        <input
-          className="input"
-          style={{ flex: 1, minWidth: 200 }}
-          placeholder="Tìm kiếm video YouTube..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && searchQuery.trim() && fetchVideos(searchQuery)}
-        />
-        <button className="btn" disabled={loading} onClick={() => searchQuery.trim() && fetchVideos(searchQuery)}>
-          <Search size={14} /> {loading ? 'Đang tìm...' : 'Tìm kiếm'}
-        </button>
-        <button className="btn btn-secondary" onClick={syncWithRoom}>
-          <Share2 size={14} /> Xem cùng bạn
-        </button>
-        <button
-          className={`btn ${miniPlayer ? 'btn-success' : 'btn-secondary'}`}
-          onClick={() => onToggleMiniPlayer(!miniPlayer)}
-        >
-          <PictureInPicture2 size={14} /> {miniPlayer ? 'Đang thu nhỏ' : 'Thu nhỏ'}
-        </button>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 220px', minWidth: 0 }}>
+          <input
+            className="input"
+            style={{ flex: 1, minWidth: 0 }}
+            placeholder="Tìm kiếm video YouTube..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && searchQuery.trim() && fetchVideos(searchQuery)}
+          />
+          <button className="btn" style={{ flexShrink: 0 }} disabled={loading} onClick={() => searchQuery.trim() && fetchVideos(searchQuery)}>
+            <Search size={14} /> {loading ? 'Đang tìm...' : 'Tìm'}
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button className="ghost-btn" style={{ border: '1px solid var(--border)', padding: '6px 10px' }} onClick={syncWithRoom}>
+            <Share2 size={14} /> Xem cùng
+          </button>
+          <button
+            className={`ghost-btn ${miniPlayer ? 'active' : ''}`}
+            style={{ border: '1px solid var(--border)', padding: '6px 10px' }}
+            onClick={() => onToggleMiniPlayer(!miniPlayer)}
+          >
+            <PictureInPicture2 size={14} /> {miniPlayer ? 'Đang thu nhỏ' : 'Thu nhỏ'}
+          </button>
+        </div>
       </div>
 
       {/* Category Strip */}

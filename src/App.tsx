@@ -147,7 +147,14 @@ function isValidTab(val: string | null): val is TabId {
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('omni_lang') as Lang) || 'vi');
-  const [theme, setTheme] = useState<'dark' | 'light' | 'neon' | 'emerald'>(() => (localStorage.getItem('omni_theme') as 'dark' | 'light' | 'neon' | 'emerald') || 'dark');
+  const [theme, setTheme] = useState<'dark' | 'light' | 'neon' | 'emerald'>(() => {
+    if (localStorage.getItem('omni_ui_v3_clean') !== '1') {
+      localStorage.setItem('omni_ui_v3_clean', '1');
+      if (localStorage.getItem('omni_theme') === 'neon') localStorage.setItem('omni_theme', 'dark');
+      localStorage.setItem('omni_anim_bg', '0');
+    }
+    return (localStorage.getItem('omni_theme') as 'dark' | 'light' | 'neon' | 'emerald') || 'dark';
+  });
   const [accentColor, setAccentColor] = useState(() => localStorage.getItem('omni_accent') || '#2d88ff');
   const [animatedBg, setAnimatedBg] = useState(() => localStorage.getItem('omni_anim_bg') === '1');
   const [profileTarget, setProfileTarget] = useState<string | null>(null);
